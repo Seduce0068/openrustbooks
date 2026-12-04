@@ -4,6 +4,6 @@
 
 # EXC-BL-001 / EXC-BL-002（旧 515 / 528 行目のエントリ）は削除。
 # 対象は validate_base_url() の userinfo 拒否 test に置いたダミー URL で、
-# 現在は .betterleaks.toml:69-79 の path + ダミーリテラル限定 filter で
-# 明示的に除外している（行番号変更に依存しない）。有効期限 2027-03-31。
-# 現行の該当行: core/src/ai_markdown/client.rs:677,690（参考値、ignore には使わない）。
+# 現在は .betterleaks.toml の「EXC-BL-001/002」節（path + match 完全一致 filter）で
+# 明示的に除外している（行番号・コミットハッシュに依存しない）。有効期限 2027-03-31。
+# 対象ファイル: core/src/ai_markdown/client.rs（行番号は ignore に使わない）。

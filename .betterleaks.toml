@@ -66,15 +66,13 @@ isInstructionalPlaceholder
   `(?:\$\{|#\{|\{\{|%\{)`
 ])
 
-// EXC-BL-001/002: 既定判定を維持しつつ、テスト用 URI のみ除外する。
-// ホスト名単体の一致は避け、ダミー値を含む完全なリテラルのみを対象にする。
+// EXC-BL-001/002: validate_base_url() の userinfo 拒否 test に置いた
+// ダミー URL だけを match の完全一致で除外する（行番号・ハッシュに依存しない）。
 || (
   attributes["path"] == "core/src/ai_markdown/client.rs"
-  && filter.containsAny(finding["match"], [
-    "user:secret@",
-    "user:REDACTED@",
-    "user:secret@api.openai.com/v1",
-    "localhost:11434"
+  && filter.matchesAny(finding["match"], [
+    `^https://user:secret@api\.openai\.com/v1"$`,
+    `^http://user:secret@localhost:11434"$`
   ])
 )
 '''
