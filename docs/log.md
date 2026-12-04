@@ -1,5 +1,10 @@
 # log
 
+## 2026-12-04
+
+- README / architecture の陳腐化を更新（ADR 一覧の件数導線、E2E 件数、Tauri 版、
+  architecture の ADR 相対リンク）。
+
 ## 2026-11-28
 
 - save_document を desktop UI へ接続（ADR-0363、R4 の競合指摘を修正）。

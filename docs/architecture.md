@@ -21,7 +21,7 @@ status: proposed
 | --- | --- | --- |
 | Rustの活用 | 利用者方針 | 文書処理などで積極的に利用する |
 | デスクトップ基盤 | 決定 | TauriのOS WebView方式（wry） |
-| Tauriのバージョン | 未決定 | 実装開始時に選定する |
+| Tauriのバージョン | 決定 | Tauri 2 系（実装は `desktop/Cargo.toml`） |
 | Web画面 | 候補 | Leptos。Yewも比較候補 |
 | 共通処理 | 提案 | OS依存を分離したRustの共通コア |
 | サーバー | 候補 | 必要になった場合にaxumを検討 |
@@ -157,7 +157,7 @@ OS WebViewの差に影響する表示・入力は、対象環境で確認する�
 
 ## AI Markdown パイプライン
 
-[ADR-0002](../decisions/0002-ai-markdown-pipeline.md) で決定。
+[ADR-0002](decisions/0002-ai-markdown-pipeline.md) で決定。
 
 ### 共通コアへの組み込み
 

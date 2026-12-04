@@ -24,7 +24,8 @@ openrustbooks/
 │       ├── 0008-epub-cover-and-chapter-title.md
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
-│       └── 0011-web-epub-reader.md
+│       ├── 0011-web-epub-reader.md
+│       └── ...                   # 全 363 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -64,6 +65,9 @@ openrustbooks/
     └── Cargo.toml
 ```
 
+上記は主要部分の抜粋で、`gpui/`（GPUI プロトタイプ）、`e2e/`（WebdriverIO）、
+`scripts/`（検証・CI ゲート）、`tools/`（CDP E2E）などは省略している。
+
 ## 技術スタック
 
 | レイヤー | 技術 |
@@ -97,7 +101,7 @@ openrustbooks/
 - **テキスト編集 (ブラウザは Markdown のみ)**: textarea + Preview（CodeMirror 6 は未採用）。
   静的検査はブラウザ版で有効（ADR-0357）。AI 生成 / AI 推敲 / 書式選択は desktop only で無効。
 - **desktop 設定保存 (Tauri)**: browser は読み取り専用 fail-closed、desktop は UI 起点 CAS と
-  構造化エラーで接続済み（Tauri mock E2E 256/0）。実 WebView でも settings / get_config /
+  構造化エラーで接続済み（Tauri mock を含む E2E 273/0）。実 WebView でも settings / get_config /
   update_config_patch / config.toml 永続化を検証済み（検証時点の Tauri CLI 2.12.5、ADR-0282）。
   WebdriverIO による独立 E2E ゲートも運用中（ADR-0283、
   [WebdriverIO 実 WebView E2E](docs/runbook-webdriver.md)）。
