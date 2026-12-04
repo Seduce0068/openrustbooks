@@ -29,7 +29,7 @@ status: accepted
 - 同一 annotation は同アカウントの他の非公開リポジトリでも確認され、アカウント単位のブロックである。
 - 同時期に public リポジトリ（cordis-rs / gpui-file-explorer）では同じ `gates / gates` が開始・成功しており、ランナー枯渇や共通 workflow の参照権限拒否は否定的。
 - 最後の成功 run は 2026-11-15T04:48:13Z（`<run-id>`）、最初の失敗 run は 2026-11-15T06:37:16Z（`<run-id>`）。この間 billing ブロックが始まった。
-- 境界前後で `.github/workflows/ci.yml` と `Seduce0068/workflows/rust-gates.yml@v1`（sha `b7675efd...`）は同一で、設定変更が原因ではない。
+- 境界前後で `.github/workflows/ci.yml` と `{owner}/workflows/rust-gates.yml@v1`（sha `b7675efd...`）は同一で、設定変更が原因ではない。
 - `gh auth status` の token scopes は `gist`, `read:org`, `repo`, `workflow` で `user` が無く、
   `GET /users/{owner}/settings/billing/actions` は scope 不足で照会できない（アカウントの課金状態は未確認）。
 
@@ -40,8 +40,8 @@ status: accepted
 
 ## 結論
 
-原因は openrustbooks のコードや workflow ではなく、
-GitHub アカウントの請求状態による private repository の Actions 実行拒否である。
+原因は対象リポジトリのコードや workflow ではなく、
+GitHub アカウントの課金・利用枠の状態による非公開リポジトリの Actions 実行拒否である。
 CI 設定を変更しても解消しない。
 
 ## 次の一手

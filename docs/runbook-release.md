@@ -177,7 +177,7 @@ config.toml のファイルバックアップも適用前に取得する。
 | 設定が読み取り専用 | browser は fail-closed readonly。desktop は mock 接続（273/0）＋実 WebView 検証済み。WDIO 独立ゲート運用中。mock 273/0 は実 WebView の代替ではない | ADR-0193 / ADR-0253 / ADR-0272 / ADR-0273 / ADR-0282 / ADR-0283 |
 | 実機 5 ブラウザ未検証 | Chrome / Edge / Brave / Firefox / Safari の実機検証は未実施 | ADR-0232 |
 | WDIO は dev server のみ | 実 WebView E2E は trunk dev server 経由。バンドル済みバイナリの `/settings` は SPA fallback が無く `asset not found` | ADR-0283 / docs/runbook-webdriver.md |
-| CI billing | billing 未解消のため実 CI の検証と artifact upload は未実施 | ADR-0219 / ADR-0237 |
+| CI の外部制約 | GitHub Actions の課金・利用枠の状態により実 CI の検証と artifact upload は未実施 | ADR-0219 / ADR-0237 |
 | OS キーチェーン未配線 | API キー等の平文保存からの移行は未決定（マスク済み、設計受容） | ADR-0098 / ADR-0261 |
 
 desktop 設定保存の前提別状態（一部完了 / 方針のみ / 完了 / 未検証 / 環境ブロッカー）は
