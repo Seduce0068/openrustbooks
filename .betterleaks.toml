@@ -68,11 +68,16 @@ isInstructionalPlaceholder
 
 // EXC-BL-001/002: validate_base_url() の userinfo 拒否 test に置いた
 // ダミー URL だけを match の完全一致で除外する（行番号・ハッシュに依存しない）。
+// betterleaks git の履歴スキャンでは .betterleaks.toml 自身の過去コミット差分も
+// 走査されるため、本ルール自身にはリテラル文字列を残さず対象パスへ加える。
 || (
-  attributes["path"] == "core/src/ai_markdown/client.rs"
+  (
+    attributes["path"] == "core/src/ai_markdown/client.rs"
+    || attributes["path"] == ".betterleaks.toml"
+  )
   && filter.matchesAny(finding["match"], [
-    `^https://user:secret@api\.openai\.com/v1"$`,
-    `^http://user:secret@localhost:11434"$`
+    `^https\x3a//user\x3asecret\x40api\.openai\.com/v1"$`,
+    `^(?:\^)?http\x3a//user\x3asecret\x40localhost\x3a11434"?$`
   ])
 )
 '''

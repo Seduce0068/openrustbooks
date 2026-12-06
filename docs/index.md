@@ -78,4 +78,5 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
   — `docs/investigation/` を未追跡の当時スナップショットとして導線に明示し、生ファイルは変更しない決定。
 - [investigation/](investigation/) — 別セッションの一時調査スナップショット（未追跡・ADR-0083 で変更/コミットしないと決定）。
   数値は 2026-11-17 時点で現行ではない。成果は `todo.md` / ADR へ吸収済み（ADR-0276）。
+- [todo-archive.md](todo-archive.md) — `todo.md` から退避した完了済み 201 件のタスク記録。
 - [調査レポート一覧](reports/index.md)
