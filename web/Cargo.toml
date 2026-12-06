@@ -38,7 +38,7 @@ web-sys = { version = "0.3", features = [
     "Location", "Navigator", "Screen", "MediaQueryList",
     "IntersectionObserver", "MutationObserver", "ResizeObserver",
     "Request", "Response", "Headers", "FormData",
-    "FileReader", "UrlSearchParams", "DomParser",
+    "UrlSearchParams",
     "XmlHttpRequest", "WebSocket", "MessageEvent", "CloseEvent",
     "ErrorEvent", "ProgressEvent"
 ] }
