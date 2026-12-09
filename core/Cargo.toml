@@ -29,7 +29,7 @@ bytes = { workspace = true }
 # ZIP アーカイブの読み取り専用閲覧。pure Rust のみを選び、wasm32 でもビルドする。
 # `deflate-flate2` 単独では flate2 のバックエンドが未指定でビルドできないため
 # `deflate-flate2-zlib-rs` (pure Rust の zlib-rs) を指定する。
-zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # EPUB 解析用の XML パーサ。pure Rust で wasm32 でもビルドする。
 # 既定機能は空なので、そのまま `default-features = false` で使う。
@@ -43,9 +43,9 @@ imagesize = { version = "0.15", default-features = false, features = ["png", "jp
 url = { version = "2.5", features = ["serde"] }
 serde_norway = "0.9"
 chrono = { version = "0.4", features = ["serde", "wasmbind"] }
-uuid = { version = "1.8", features = ["serde", "v4", "js"] }
+uuid = { version = "1.29", features = ["serde", "v4", "js"] }
 toml = { workspace = true }
-ammonia = "4.2.4"
+ammonia = "4.2.6"
 
 # Lint in-process (native / wasm32 共通). Featureless on purpose:
 # `native` pulls tokio/tower-lsp/notify/tikv-jemalloc-sys and `wasm` exports
@@ -76,9 +76,9 @@ serde-wasm-bindgen = "0.6"
 [dev-dependencies]
 pretty_assertions = { workspace = true }
 tokio-test = { workspace = true }
-wasm-bindgen-test = "0.3.79"
+wasm-bindgen-test = "0.3.80"
 
 # wasm32 のテストビルドでは通常の tokio 依存が無いため、#[tokio::test] の
 # マクロ解決用に dev-dep として最小構成で追加する（ネイティブ側は既に full で入っている）。
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-tokio = { version = "1.40", features = ["macros", "rt"] }
+tokio = { version = "1.54", features = ["macros", "rt"] }
