@@ -16,11 +16,11 @@ description = "GPUI viewer prototype for openrustbooks (native desktop, standalo
 
 [dependencies]
 openrustbooks-core = { path = "../core" }
-gpui = { package = "gpui-pre", version = "0.3.12" }
-gpui_platform = { package = "gpui-pre-platform", version = "0.3.12", features = ["wayland", "x11"] }
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "0.3.12", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.release]
