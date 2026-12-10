@@ -22,22 +22,23 @@ fn main() {
 
     application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1000.), px(760.)), cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("openrustbooks — GPUI".into()),
-                        ..Default::default()
-                    }),
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("openrustbooks — GPUI".into()),
                     ..Default::default()
-                },
-                |_window, cx| cx.new(|cx| ReaderView::new(path.clone(), cx)),
-            )
-            .expect("open the GPUI reader window");
-        window
-            .update(cx, |view, window, cx| window.focus(&view.focus_handle, cx))
-            .expect("focus the GPUI reader view");
+                }),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let view = cx.new(|cx| ReaderView::new(path.clone(), cx));
+                let focus_handle = view.read(cx).focus_handle.clone();
+                window.focus(&focus_handle, cx);
+                view
+            },
+        )
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }
