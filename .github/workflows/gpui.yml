@@ -56,11 +56,14 @@ jobs:
       - name: ネイティブ依存（wayland / x11 / Vulkan / フォント）
         run: |
           sudo apt-get update
+          # ローカルのビルド実績（ldd で xcb / xcb-xkb / xkbcommon /
+          # xkbcommon-x11 / Xau / Xdmcp を確認）に合わせ、-dev を明示する。
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config \
-            libwayland-dev libxkbcommon-dev libx11-xcb-dev \
-            libvulkan-dev libfontconfig-dev libfreetype-dev \
-            libzstd-dev clang
+            build-essential pkg-config clang \
+            libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxau-dev libxdmcp-dev \
+            libwayland-dev libvulkan-dev \
+            libfontconfig-dev libfreetype-dev libzstd-dev libssl-dev
 
       - uses: Swatinem/rust-cache@v2
         with:
