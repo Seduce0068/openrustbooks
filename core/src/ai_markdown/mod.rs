@@ -72,6 +72,12 @@ impl AiMarkdownPipeline {
         &self.linter
     }
 
+    /// 選択中のプロバイダ（OpenAI / Ollama）を担うクライアントのモデル名を返す。
+    pub fn model_name(&self) -> &str {
+        use client::AiClient as _;
+        self.client.model_name()
+    }
+
     /// Create a new pipeline with the given configuration
     pub async fn new(
         ai_config: &AiConfig,
