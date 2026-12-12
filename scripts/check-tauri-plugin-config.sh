@@ -28,7 +28,9 @@ root = Path(sys.argv[1])
 errors: list[str] = []
 
 CONF_REL = "desktop/tauri.conf.json"
-MAIN_REL = "desktop/src/main.rs"
+# エントリポイントは desktop/src/lib.rs（本体）と main.rs（薄いラッパ）に
+# 分かれている（ADR-0365）。plugin 初期化は lib.rs 側にあるため両方を読む。
+MAIN_RELS = ("desktop/src/lib.rs", "desktop/src/main.rs")
 PLUGIN_NAMES = ("fs", "dialog", "shell")
 INVALID_KEYS = ("scope", "allowedPaths")
 
@@ -111,18 +113,23 @@ if conf is None and conf_text is not None:
         errors.append(f"{CONF_REL} に既知無効キー scope / allowedPaths がキーとして残っています")
 
 # --- plugin 初期化が維持されていること（GOAL.md 必須事項 2） ---------------------
-main_path = root / MAIN_REL
-try:
-    main_rs = main_path.read_text(encoding="utf-8")
-except (OSError, UnicodeDecodeError) as exc:
-    errors.append(f"{MAIN_REL} を読み込めません: {exc}")
+main_rs = None
+for rel in MAIN_RELS:
+    path = root / rel
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        continue
+    main_rs = text if main_rs is None else main_rs + "\n" + text
+if main_rs is None:
+    errors.append(f"{'/'.join(MAIN_RELS)} を読み込めません")
 else:
     for init_call in PLUGIN_INITS:
         if init_call not in main_rs:
-            errors.append(f"{MAIN_REL} に plugin 初期化がありません: {init_call}")
+            errors.append(f"desktop/src に plugin 初期化がありません: {init_call}")
     for prefix in REMOVED_PLUGIN_PREFIXES:
         if prefix in main_rs:
-            errors.append(f"{MAIN_REL} に削除済み plugin が再混入しています: {prefix}")
+            errors.append(f"desktop/src に削除済み plugin が再混入しています: {prefix}")
 
 # --- window/mod.rs: global shortcut の再混入を検出（ADR-0303） ---------------------
 WINDOW_REL = "desktop/src/window/mod.rs"

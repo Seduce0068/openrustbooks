@@ -17,6 +17,11 @@ description = "GPUI viewer prototype for openrustbooks (native desktop, standalo
 [dependencies]
 openrustbooks-core = { path = "../core" }
 gpui = "0.3"
+
+# wayland / x11 のバックエンド選択は Linux でのみ必要。他 OS では gpui の
+# 既定バックエンドを使うため、依存をターゲット限定にしてビルドを軽くする
+# （ADR-0366）。
+[target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 
 [dev-dependencies]

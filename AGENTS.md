@@ -14,8 +14,11 @@ generated:
 ## プロジェクト概要
 
 Rust 製の閲覧・編集アプリ。`core`（native + wasm）、`desktop`（Tauri）、
-`web`（Leptos）のワークスペース構成。設計判断は `docs/decisions/` の
-ADR に従い、`Cargo.lock` はアプリケーションのため追跡する。
+`web`（Leptos）はルート workspace の構成。`gpui`（GPUI ビューア試作）は
+MSRV 1.100 とネイティブ描画スタックを要求するため**独立 workspace**で、
+ルート `Cargo.lock` とは別に `gpui/Cargo.lock` を持つ（ADR-0354 / 0366）。
+設計判断は `docs/decisions/` の ADR に従い、`Cargo.lock` はアプリケーションの
+ため追跡する。
 
 ## グローバル設定との関係
 
@@ -44,6 +47,10 @@ cargo test --all-targets --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo check -p openrustbooks-core --target wasm32-unknown-unknown --locked
 cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked
+# gpui/ は独立 workspace のため、ルートの cargo ではなく専用スクリプトで検証する
+# （rustc >= 1.100 が必要。CI は .github/workflows/gpui.yml）。
+bash scripts/verify-gpui.sh
 ```
 
-CI は `Seduce0068/workflows/rust-gates.yml@v1` に委譲している。
+CI は `Seduce0068/workflows/rust-gates.yml@v1` に委譲している。`gpui/` だけは
+対象パスを絞った `.github/workflows/gpui.yml` で別に検証する。

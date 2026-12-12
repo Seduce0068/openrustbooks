@@ -16,6 +16,7 @@ fi
 python3 - "$ROOT" <<'PY'
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -88,6 +89,30 @@ else:
     js_files = [p for p in dist.glob("*.js") if p.is_file()]
     if not js_files:
         errors.append(f"{EXPECTED_REL}/*.js がありません")
+
+    # --- sw.js のキャッシュ名がビルド連動になっていること（ADR-0364） ----------
+    # `__ORB_SW_VERSION__` が残っていると、全ビルドが同じ固定キャッシュ名を
+    # 共有し、旧ハッシュの .js / .wasm が永久に残る。
+    sw_file = dist / "sw.js"
+    if not sw_file.is_file():
+        errors.append(f"{EXPECTED_REL}/sw.js がありません")
+    else:
+        try:
+            sw_text = sw_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(f"{EXPECTED_REL}/sw.js の読み込みに失敗しました: {exc}")
+        else:
+            if "__ORB_SW_VERSION__" in sw_text:
+                errors.append(
+                    f"{EXPECTED_REL}/sw.js のキャッシュ版数が未注入です"
+                    "（Trunk の post_build フック scripts/stamp-sw-version.sh が未実行）"
+                )
+            elif not re.search(
+                r'const CACHE_VERSION = "[0-9a-f]{12}"', sw_text
+            ):
+                errors.append(
+                    f"{EXPECTED_REL}/sw.js の CACHE_VERSION が 12 桁のハッシュではありません"
+                )
 
     # --- 開発ホストの絶対パス混入を検査（verify.sh の wasm path check と同等） ----
     # バイナリをチャンク読みし、チャンク境界をまたぐ一致も見逃さない。

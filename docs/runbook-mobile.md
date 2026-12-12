@@ -59,6 +59,11 @@ Android Developers のダウンロード表 `SHA-256 checksum` を出典とす�
 ### 環境変数
 
 `scripts/build-android.sh` が不足時に補うため、手動 `export` は必須ではない。
+`scripts/build-android.sh` と `scripts/run-android-instrumented-tests.sh` は同じ規則で
+JDK を解決する（ADR-0367）。両スクリプトは `JAVA_HOME` が有効ならそれを使い、
+未設定なら `$DSH_ANDROID_TOOLS_HOME`（既定 `$HOME/.local/share/dsh-android-tools`）配下の
+`jdk-*` が**ちょうど 1 個**のときだけ採用する。0 個または 2 個以上のときは
+`JAVA_HOME` を明示しないと fail-closed で停止する。
 
 ```bash
 JAVA_HOME=$HOME/.local/share/dsh-android-tools/jdk-21.0.13.1+2

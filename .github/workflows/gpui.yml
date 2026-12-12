@@ -1,0 +1,73 @@
+# GPUI 独立 workspace の CI ゲート（ADR-0366）。
+#
+# gpui/ は root workspace と分離された standalone workspace で、MSRV 1.100 と
+# ネイティブ描画スタック（wayland / x11 / Vulkan 等）を要求する。全 PR で
+# ツールチェーンを取得するとコストが高いため、gpui/ か共有 core/ を触った PR だけ
+# 実行する。
+name: GPUI
+
+on:
+  pull_request:
+    paths:
+      - 'gpui/**'
+      - 'core/**'
+      - 'scripts/verify-gpui.sh'
+      - 'scripts/check-dependency-hygiene.sh'
+      - '.github/workflows/gpui.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'gpui/**'
+      - 'core/**'
+      - 'scripts/verify-gpui.sh'
+      - 'scripts/check-dependency-hygiene.sh'
+      - '.github/workflows/gpui.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gpui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      # gpui のビルドで要求されるネイティブ依存を解決する。
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust ツールチェーン（gpui の MSRV 1.100）
+        run: |
+          # minimal プロファイルには rustfmt / clippy が含まれないため明示する。
+          rustup toolchain install 1.100.0 --profile minimal \
+            --component rustfmt,clippy --no-self-update
+          rustup default 1.100.0
+          rustc --version
+
+      - name: ネイティブ依存（wayland / x11 / Vulkan / フォント）
+        run: |
+          sudo apt-get update
+          # ローカルのビルド実績（ldd で xcb / xcb-xkb / xkbcommon /
+          # xkbcommon-x11 / Xau / Xdmcp を確認）に合わせ、-dev を明示する。
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang \
+            libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxau-dev libxdmcp-dev \
+            libwayland-dev libvulkan-dev \
+            libfontconfig-dev libfreetype-dev libzstd-dev libssl-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpui -> target
+
+      - name: verify-gpui.sh
+        run: bash scripts/verify-gpui.sh

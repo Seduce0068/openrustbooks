@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 363 件）。
+openrustbooks の ADR 一覧（全 368 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -730,3 +730,13 @@ openrustbooks の ADR 一覧（全 363 件）。
   - status: accepted — UUID 検証・下書き優先・入力中の上書き防止を確定。
 - [ADR-0363: save_document の desktop UI 接続](0363-save-document-ui.md)
   - status: accepted — 下書き昇格と保存後の競合制御を確定。
+- [ADR-0364: Service Worker のキャッシュ名をビルドハッシュへ連動させ CSP を強化する](0364-sw-cache-versioning-and-csp.md)
+  - status: accepted — 固定キャッシュ名による旧ハッシュ資産の蓄積を解消し、connect-src を実際の利用に合わせる。
+- [ADR-0365: desktop を lib/main に分離し dead_code の全 package 許可を撤廃する](0365-desktop-lib-split-and-dead-code.md)
+  - status: accepted — Tauri 2 公式構成へ揃え、desktop crate 全体の未使用検出を戻す。
+- [ADR-0366: GPUI ビューアの描画割当を削減し CI へ配線する](0366-gpui-render-state-and-ci.md)
+  - status: accepted — `Arc<str>` / `SharedString` 化と状態 enum 分離、Linux 限定依存、paths 絞り CI を確定。
+- [ADR-0367: Android スクリプトの JDK 検出を単一規則へ統一する](0367-android-jdk-detection.md)
+  - status: accepted — 固定 JDK パスを廃止し、build と test で同一の一意検出にする。
+- [ADR-0368: Stage 2 の FileTree→編集→保存ラウンドトリップを WDIO E2E で検証する](0368-wdio-stage2-roundtrip-e2e.md)
+  - status: accepted — セッション前の config 退避・注入・復元で root 設定の制約を吸収する。

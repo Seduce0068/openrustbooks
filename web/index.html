@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="openrustbooks">
     <meta name="apple-touch-icon" href="/icons/apple-touch-icon.png">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: data:">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>openrustbooks</title>
     <meta name="description" content="Rust-powered document reader and editor">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -893,15 +893,9 @@
          `#[wasm_bindgen(start)] fn main()` in `src/lib.rs` runs on init. -->
     <link data-trunk rel="rust" data-wasm-opt="z"/>
 
-    <!-- Service Worker: 同一起点のみ・fail-closed。登録失敗時は通常の Web アプリとして動作する。 -->
-    <script type="module">
-        if ("serviceWorker" in navigator && window.isSecureContext) {
-            window.addEventListener("load", () => {
-                navigator.serviceWorker
-                    .register("/sw.js", { scope: "/" })
-                    .catch(() => { /* PWA 機能が使えなくても閲覧・編集は継続する。 */ });
-            });
-        }
-    </script>
+    <!-- Service Worker: 同一起点のみ・fail-closed。登録失敗時は通常の Web アプリとして動作する。
+         登録処理は外部ファイルへ置き、インライン script を増やさない（ADR-0364）。 -->
+    <link data-trunk rel="copy-file" href="sw-register.js"/>
+    <script type="module" src="/sw-register.js"></script>
 </body>
 </html>

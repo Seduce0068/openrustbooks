@@ -1,5 +1,13 @@
 # log
 
+## 2026-12-13
+
+- PWA の Service Worker キャッシュをビルドハッシュ連動にし、CSP を強化（ADR-0364）。
+- desktop を lib/main に分離し dead_code の全 package 許可を撤廃（ADR-0365）。
+- GPUI の描画割当削減・状態 enum 化・CI 配線（ADR-0366）。
+- Android スクリプトの JDK 検出を統一（ADR-0367）。
+- Stage 2 のラウンドトリップ WDIO E2E を追加（ADR-0368）。
+
 ## 2026-12-04
 
 - README / architecture の陳腐化を更新（ADR 一覧の件数導線、E2E 件数、Tauri 版、
