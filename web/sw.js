@@ -4,11 +4,16 @@
  * 方針:
  * - 同一起点の GET リクエストだけを扱い、他オリジンは素通しする（fail-closed）。
  * - precache はアプリ shell（index.html / manifest / アイコン）に限定する。
- * - キャッシュ名にバージョンを付け、activate 時に旧キャッシュを削除する。
+ * - キャッシュ名はビルド成果物のハッシュに連動し、activate 時に旧キャッシュと
+ *   旧ハッシュ資産を削除する（ADR-0364）。
  * - インストール・登録に失敗しても通常の Web アプリとして動き続ける。
  */
 const CACHE_PREFIX = "orb-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+// `__ORB_SW_VERSION__` は scripts/stamp-sw-version.sh がビルド後に dist の
+// .js / .wasm 一覧のハッシュで置換する。未置換（開発時の直接配信など）でも
+// 動作するよう "dev" へフォールバックする。
+const CACHE_VERSION = "__ORB_SW_VERSION__".replace(/[^0-9a-f]/g, "") || "dev";
+const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SHELL_URLS = [
   "/",
   "/index.html",
@@ -37,6 +42,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
+      // 版数が変われば旧 shell キャッシュごと旧 .js / .wasm が消える。
       await Promise.all(
         keys
           .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)

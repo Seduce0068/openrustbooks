@@ -11,3 +11,11 @@ port = 1420
 [watch]
 # Rebuild when the shared core changes, not just the web crate.
 watch = ["src", "index.html", "../core/src", "../core/Cargo.toml"]
+
+[[hooks]]
+# sw.js のキャッシュ名をビルド成果物のハッシュへ連動させる（ADR-0364）。
+# post_build は staging へ書き出した後・dist へ差し替える前に走るため、
+# スクリプトは TRUNK_STAGING_DIR 側の sw.js を書き換える。
+stage = "post_build"
+command = "bash"
+command_arguments = ["../scripts/stamp-sw-version.sh"]

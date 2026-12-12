@@ -78,5 +78,15 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
   — `docs/investigation/` を未追跡の当時スナップショットとして導線に明示し、生ファイルは変更しない決定。
 - [investigation/](investigation/) — 別セッションの一時調査スナップショット（未追跡・ADR-0083 で変更/コミットしないと決定）。
   数値は 2026-11-17 時点で現行ではない。成果は `todo.md` / ADR へ吸収済み（ADR-0276）。
+- [ADR-0364: Service Worker のキャッシュ名をビルドハッシュへ連動させ CSP を強化する](decisions/0364-sw-cache-versioning-and-csp.md)
+  — Trunk post_build で dist の .js/.wasm 一覧ハッシュを sw.js へ注入し、connect-src を実利用に絞る。
+- [ADR-0365: desktop を lib/main に分離し dead_code の全 package 許可を撤廃する](decisions/0365-desktop-lib-split-and-dead-code.md)
+  — Tauri 2 公式構成へ揃え、desktop crate 全体の未使用検出を再有効化。
+- [ADR-0366: GPUI ビューアの描画割当を削減し CI へ配線する](decisions/0366-gpui-render-state-and-ci.md)
+  — `Arc<str>` / `SharedString` と状態 enum、Linux 限定依存、paths 絞り CI を確定。
+- [ADR-0367: Android スクリプトの JDK 検出を単一規則へ統一する](decisions/0367-android-jdk-detection.md)
+  — 固定 JDK パスを廃止し、build と test で同一の一意検出に統一。
+- [ADR-0368: Stage 2 の FileTree→編集→保存ラウンドトリップを WDIO E2E で検証する](decisions/0368-wdio-stage2-roundtrip-e2e.md)
+  — セッション前の config 退避・注入・復元で root 設定の制約を吸収し、実 WebView で往復を検証。
 - [todo-archive.md](todo-archive.md) — `todo.md` から退避した完了済み 201 件のタスク記録。
 - [調査レポート一覧](reports/index.md)
