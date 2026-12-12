@@ -58,7 +58,6 @@ impl WasmMarkdownLinter {
     /// Markdown を lint し、issues を JS 配列として返す。
     #[wasm_bindgen]
     pub fn lint(&self, content: String) -> Result<JsValue, JsValue> {
-        console_log!("Linting markdown (content: {} chars)", content.len());
         let issues = self.inner.lint(&content).map_err(super::js_error)?;
         let wasm_issues: Vec<WasmLintIssue> = issues.iter().map(to_wasm_issue).collect();
         serde_wasm_bindgen::to_value(&wasm_issues)

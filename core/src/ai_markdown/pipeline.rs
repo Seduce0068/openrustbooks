@@ -131,7 +131,7 @@ impl AiMarkdownService {
 
     /// Get current AI model name
     pub fn model_name(&self) -> &str {
-        &self.config.ai.openai.model
+        self.pipeline.model_name()
     }
 
     /// Estimate token count for a prompt
@@ -285,7 +285,8 @@ impl AiMarkdownExt for &Arc<AiMarkdownService> {
 
 #[cfg(test)]
 mod tests {
-    use super::clamp_max_retries;
+    use super::{AiMarkdownService, clamp_max_retries};
+    use crate::config::AppConfig;
 
     #[test]
     fn clamp_zero_stays_zero() {
@@ -310,5 +311,18 @@ mod tests {
     #[test]
     fn clamp_usize_max_becomes_ten() {
         assert_eq!(clamp_max_retries(usize::MAX), 10);
+    }
+
+    #[tokio::test]
+    async fn service_model_name_follows_selected_provider() {
+        let mut config = AppConfig::default();
+        config.ai.enabled = true;
+        config.ai.default_provider = "ollama".to_string();
+        config.ai.ollama.model = "ollama-test-model".to_string();
+        config.ai.openai.model = "openai-test-model".to_string();
+        let service = AiMarkdownService::new(&config)
+            .await
+            .expect("AI 有効設定でサービスを初期化できる");
+        assert_eq!(service.model_name(), "ollama-test-model");
     }
 }

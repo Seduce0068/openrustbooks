@@ -663,8 +663,13 @@ fn svg_tag_attributes() -> HashMap<&'static str, HashSet<&'static str>> {
 /// 表示側が解決する。XHTML 用の [`sanitize_epub_html`] とは独立した契約。
 ///
 /// 空入力・XML 処理命令の閉じ欠落・SVG ルート要素が無い場合・出力が空の
-/// 場合は `None` を返す。
+/// 場合は `None` を返す。入力が [`MAX_SANITIZE_INPUT_BYTES`] または
+/// [`MAX_SANITIZE_TAG_DEPTH`] を超える場合も、サニタイザへ渡す前に
+/// `None` を返す（fail-closed）。
 pub fn sanitize_svg_xml(svg: &str) -> Option<String> {
+    if exceeds_input_limits(svg) {
+        return None;
+    }
     if svg.trim().is_empty() {
         return None;
     }
@@ -1266,5 +1271,60 @@ mod tests {
         assert!(clean.contains("linearGradient"), "{clean}");
         assert!(clean.contains(r#"fill="url(#g)""#), "{clean}");
         assert!(clean.contains("preserveAspectRatio"), "{clean}");
+    }
+
+    #[test]
+    fn svg_sanitizer_accepts_input_exactly_at_byte_limit() {
+        let prefix = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><text>"#;
+        let suffix = "</text></svg>";
+        let padding = MAX_SANITIZE_INPUT_BYTES - prefix.len() - suffix.len();
+        let svg = format!("{prefix}{}{suffix}", "x".repeat(padding));
+        assert_eq!(svg.len(), MAX_SANITIZE_INPUT_BYTES);
+        assert!(!exceeds_input_limits(&svg));
+        let clean = sanitize_svg_xml(&svg).expect("at-limit svg should be sanitized");
+        assert!(clean.starts_with("<svg"), "{clean}");
+        assert!(clean.ends_with("</svg>"), "{clean}");
+    }
+
+    #[test]
+    fn svg_sanitizer_rejects_input_one_byte_over_byte_limit() {
+        let prefix = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><text>"#;
+        let suffix = "</text></svg>";
+        let padding = MAX_SANITIZE_INPUT_BYTES - prefix.len() - suffix.len() + 1;
+        let svg = format!("{prefix}{}{suffix}", "x".repeat(padding));
+        assert_eq!(svg.len(), MAX_SANITIZE_INPUT_BYTES + 1);
+        assert!(exceeds_input_limits(&svg));
+        assert_eq!(sanitize_svg_xml(&svg), None);
+    }
+
+    #[test]
+    fn svg_sanitizer_accepts_nesting_exactly_at_depth_limit() {
+        let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">"#);
+        for _ in 0..MAX_SANITIZE_TAG_DEPTH - 1 {
+            svg.push_str("<g>");
+        }
+        svg.push_str("<rect/>");
+        for _ in 0..MAX_SANITIZE_TAG_DEPTH - 1 {
+            svg.push_str("</g>");
+        }
+        svg.push_str("</svg>");
+        assert!(!exceeds_input_limits(&svg));
+        let clean = sanitize_svg_xml(&svg).expect("at-limit depth svg should be sanitized");
+        assert!(clean.contains("<rect"), "{clean}");
+    }
+
+    #[test]
+    fn svg_sanitizer_rejects_nesting_one_over_depth_limit() {
+        let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">"#);
+        for _ in 0..MAX_SANITIZE_TAG_DEPTH {
+            svg.push_str("<g>");
+        }
+        svg.push_str("<rect/>");
+        for _ in 0..MAX_SANITIZE_TAG_DEPTH {
+            svg.push_str("</g>");
+        }
+        svg.push_str("</svg>");
+        assert!(exceeds_input_limits(&svg));
+        assert_eq!(sanitize_svg_xml(&svg), None);
     }
 }

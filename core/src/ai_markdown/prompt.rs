@@ -4,7 +4,7 @@ use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Prompt types for different tasks
@@ -127,7 +127,10 @@ impl PromptRegistry {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("hbs") {
                 let content = std::fs::read_to_string(&path)?;
-                if let Ok(template) = toml::from_str::<PromptTemplate>(&content) {
+                let Some(prompt_type) = custom_template_prompt_type(&content, &path) else {
+                    continue;
+                };
+                if let Ok(template) = self.parse_template(prompt_type, &content) {
                     self.custom_templates.insert(template.id.clone(), template);
                 }
             }
@@ -205,40 +208,13 @@ impl PromptRegistry {
         variables: PromptVariables,
     ) -> CoreResult<String> {
         let template = self
-            .templates
-            .get(&prompt_type)
-            .or_else(|| {
-                self.custom_templates
-                    .values()
-                    .find(|t| t.prompt_type == prompt_type)
-            })
+            .custom_templates
+            .values()
+            .find(|t| t.prompt_type == prompt_type)
+            .or_else(|| self.templates.get(&prompt_type))
             .ok_or_else(|| CoreError::ai_pipeline(format!("No template for {:?}", prompt_type)))?;
 
-        // Simple template rendering (replace {{variable}} patterns)
-        let mut result = template.user_prompt_template.clone();
-
-        // Replace standard variables
-        result = result.replace("{{user_prompt}}", &variables.user_prompt);
-        result = result.replace("{{current_content}}", &variables.current_content);
-        result = result.replace("{{attempt}}", &variables.attempt.to_string());
-
-        if let Some(ctx) = &variables.context {
-            result = result.replace("{{context}}", ctx);
-        } else {
-            result = result.replace("{{context}}", "");
-        }
-
-        if let Some(tmpl) = &variables.template {
-            result = result.replace("{{template}}", tmpl);
-        } else {
-            result = result.replace("{{template}}", "");
-        }
-
-        // Replace extra variables
-        for (key, value) in &variables.extra {
-            let json_str = serde_json::to_string(value).unwrap_or_default();
-            result = result.replace(&format!("{{{{{}}}}}", key), &json_str);
-        }
+        let result = render_template(&template.user_prompt_template, &variables)?;
 
         // Prepend system prompt
         let full_prompt = format!("{}\n\n---\n\n{}", template.system_prompt, result);
@@ -248,11 +224,10 @@ impl PromptRegistry {
 
     /// Get a template by type
     pub fn get_template(&self, prompt_type: PromptType) -> Option<&PromptTemplate> {
-        self.templates.get(&prompt_type).or_else(|| {
-            self.custom_templates
-                .values()
-                .find(|t| t.prompt_type == prompt_type)
-        })
+        self.custom_templates
+            .values()
+            .find(|t| t.prompt_type == prompt_type)
+            .or_else(|| self.templates.get(&prompt_type))
     }
 
     /// List all available templates
@@ -267,6 +242,207 @@ impl PromptRegistry {
     pub fn add_custom(&mut self, template: PromptTemplate) {
         self.custom_templates.insert(template.id.clone(), template);
     }
+}
+
+/// カスタム `.hbs` ファイルの種別を決める。TOML front matter の
+/// `prompt_type` を優先し、無い場合はファイル名ステムから推定する。
+/// どちらからも決まらなければ `None` とし、呼び出し側はファイルを無視する。
+#[cfg(not(target_arch = "wasm32"))]
+fn custom_template_prompt_type(content: &str, path: &Path) -> Option<PromptType> {
+    #[derive(Deserialize)]
+    struct FrontMatterPromptType {
+        prompt_type: PromptType,
+    }
+
+    if content.starts_with("---") {
+        let lines: Vec<&str> = content.lines().collect();
+        for (index, line) in lines.iter().enumerate().skip(1) {
+            if *line == "---" {
+                let front_matter = lines[1..index].join("\n");
+                if let Ok(parsed) = toml::from_str::<FrontMatterPromptType>(&front_matter) {
+                    return Some(parsed.prompt_type);
+                }
+                break;
+            }
+        }
+    }
+
+    match path.file_stem().and_then(|stem| stem.to_str()) {
+        Some("generate") => Some(PromptType::Generate),
+        Some("refine") => Some(PromptType::Refine),
+        Some("table") => Some(PromptType::Table),
+        Some("frontmatter" | "front_matter") => Some(PromptType::FrontMatter),
+        Some("summarize") => Some(PromptType::Summarize),
+        Some("translate") => Some(PromptType::Translate),
+        Some("explain_code" | "explain-code") => Some(PromptType::ExplainCode),
+        _ => None,
+    }
+}
+
+/// `{{#if ...}}` ブロック 1 件分の状態。
+///
+/// `condition` は親の有効状態まで含めた判定結果であり、`{{else}}` のときに
+/// 反転するのはこの値だけであるため、親が無効な範囲は常に無効になる。
+struct IfFrame {
+    parent_active: bool,
+    condition: bool,
+    in_else: bool,
+}
+
+impl IfFrame {
+    fn is_active(&self) -> bool {
+        self.parent_active && (self.condition ^ self.in_else)
+    }
+}
+
+fn frames_active(frames: &[IfFrame]) -> bool {
+    frames.last().is_none_or(IfFrame::is_active)
+}
+
+/// 変数名から表示用文字列を得る。未知の名前と `null` は `None`（空文字扱い）。
+///
+/// 文字列の `extra` 値はそのまま出力し、配列・オブジェクトは JSON 文字列で
+/// 出力する（従来の順次置換と同じ表示）。
+fn lookup_variable(name: &str, variables: &PromptVariables) -> Option<String> {
+    match name {
+        "user_prompt" => Some(variables.user_prompt.clone()),
+        "current_content" => Some(variables.current_content.clone()),
+        "attempt" => Some(variables.attempt.to_string()),
+        "context" => variables.context.clone(),
+        "template" => variables.template.clone(),
+        _ => match variables.extra.get(name)? {
+            serde_json::Value::String(value) => Some(value.clone()),
+            serde_json::Value::Null => None,
+            other => Some(serde_json::to_string(other).unwrap_or_default()),
+        },
+    }
+}
+
+/// `{{#if name}}` の真理値。空文字列・`0`・空配列・空オブジェクト・
+/// `false`・`null`・未知の名前は偽、それ以外は真とする。
+fn variable_is_truthy(name: &str, variables: &PromptVariables) -> bool {
+    match name {
+        "attempt" => variables.attempt != 0,
+        "user_prompt" => !variables.user_prompt.is_empty(),
+        "current_content" => !variables.current_content.is_empty(),
+        "context" => variables
+            .context
+            .as_deref()
+            .is_some_and(|value| !value.is_empty()),
+        "template" => variables
+            .template
+            .as_deref()
+            .is_some_and(|value| !value.is_empty()),
+        _ => match variables.extra.get(name) {
+            None | Some(serde_json::Value::Null) => false,
+            Some(serde_json::Value::Bool(value)) => *value,
+            Some(serde_json::Value::String(value)) => !value.is_empty(),
+            Some(serde_json::Value::Number(value)) => {
+                if let Some(int) = value.as_i64() {
+                    int != 0
+                } else if let Some(uint) = value.as_u64() {
+                    uint != 0
+                } else {
+                    value.as_f64().is_some_and(|float| float != 0.0)
+                }
+            }
+            Some(serde_json::Value::Array(value)) => !value.is_empty(),
+            Some(serde_json::Value::Object(value)) => !value.is_empty(),
+        },
+    }
+}
+
+/// テンプレート本文を 1 パスで描画する。
+///
+/// 対応する構文は `{{name}}` / `{{{name}}}` の変数出力と、任意に入れ子に
+/// できる `{{#if name}}...{{else}}...{{/if}}` ブロックだけである。置換した
+/// 値は出力へそのまま積まれ、二度と走査されないため、変数値に含まれる
+/// `{{...}}` 文字列が後続の置換で展開されることはない。プロンプトは HTML
+/// ではなく平文であるため、HTML エスケープも行わない。閉じタグの無い
+/// ブロック・タグ、対応する開始タグの無い `{{else}}` / `{{/if}}`、未知の
+/// ブロックヘルパーはエラーとして拒否する（fail-closed）。
+fn render_template(template: &str, variables: &PromptVariables) -> CoreResult<String> {
+    let mut output = String::with_capacity(template.len());
+    let mut frames: Vec<IfFrame> = Vec::new();
+    let mut rest = template;
+
+    while let Some(start) = rest.find("{{") {
+        if frames_active(&frames) {
+            output.push_str(&rest[..start]);
+        }
+        let after_open = &rest[start + 2..];
+        let (inner, after_tag) = if let Some(stripped) = after_open.strip_prefix('{') {
+            let end = stripped
+                .find("}}}")
+                .ok_or_else(|| CoreError::ai_pipeline("Unclosed template tag"))?;
+            (stripped[..end].trim(), &stripped[end + 3..])
+        } else {
+            let end = after_open
+                .find("}}")
+                .ok_or_else(|| CoreError::ai_pipeline("Unclosed template tag"))?;
+            (after_open[..end].trim(), &after_open[end + 2..])
+        };
+
+        let if_argument = inner
+            .strip_prefix("#if")
+            .filter(|_| inner.len() == 3 || inner[3..].starts_with(|ch: char| ch.is_whitespace()));
+        if let Some(argument) = if_argument {
+            let name = argument.trim();
+            if name.is_empty() || name.chars().any(|ch| ch.is_whitespace()) {
+                return Err(CoreError::ai_pipeline(format!(
+                    "Invalid #if argument: {name:?}"
+                )));
+            }
+            let parent_active = frames_active(&frames);
+            frames.push(IfFrame {
+                parent_active,
+                condition: parent_active && variable_is_truthy(name, variables),
+                in_else: false,
+            });
+        } else if inner == "else" {
+            let frame = frames
+                .last_mut()
+                .ok_or_else(|| CoreError::ai_pipeline("{{else}} without {{#if}}"))?;
+            if frame.in_else {
+                return Err(CoreError::ai_pipeline(
+                    "Duplicate {{else}} in {{#if}} block",
+                ));
+            }
+            frame.in_else = true;
+        } else if inner == "/if" {
+            if frames.pop().is_none() {
+                return Err(CoreError::ai_pipeline("{{/if}} without {{#if}}"));
+            }
+        } else if inner.starts_with('#') {
+            return Err(CoreError::ai_pipeline(format!(
+                "Unsupported template block: {inner:?}"
+            )));
+        } else if inner.starts_with('/') {
+            return Err(CoreError::ai_pipeline(format!(
+                "Unexpected closing template tag: {inner:?}"
+            )));
+        } else {
+            if inner.is_empty() || inner.chars().any(|ch| ch.is_whitespace()) {
+                return Err(CoreError::ai_pipeline(format!(
+                    "Invalid template expression: {inner:?}"
+                )));
+            }
+            if frames_active(&frames)
+                && let Some(value) = lookup_variable(inner, variables)
+            {
+                output.push_str(&value);
+            }
+        }
+        rest = after_tag;
+    }
+
+    if frames_active(&frames) {
+        output.push_str(rest);
+    }
+    if !frames.is_empty() {
+        return Err(CoreError::ai_pipeline("Unclosed {{#if}} block in template"));
+    }
+    Ok(output)
 }
 
 /// Global registry instance
@@ -344,6 +520,302 @@ mod tests {
                 "{prompt_type:?} の system_prompt が重複している"
             );
         }
+    }
+
+    fn custom_template(prompt_type: PromptType, system_prompt: &str, body: &str) -> PromptTemplate {
+        PromptTemplate {
+            id: format!("custom-{:?}", prompt_type).to_lowercase(),
+            prompt_type,
+            version: "1.0.0".to_string(),
+            system_prompt: system_prompt.to_string(),
+            user_prompt_template: body.to_string(),
+            description: "test template".to_string(),
+            tags: vec![],
+        }
+    }
+
+    #[test]
+    fn render_generate_evaluates_context_and_template_if_blocks() {
+        let registry = PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+
+        let without = registry
+            .render(
+                PromptType::Generate,
+                PromptVariables {
+                    user_prompt: "hello".to_string(),
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(without.contains("hello"), "{without}");
+        assert!(!without.contains("Context:"), "{without}");
+        assert!(!without.contains("Template to follow:"), "{without}");
+        assert!(!without.contains("{{"), "{without}");
+        assert!(!without.contains("}}"), "{without}");
+
+        let with = registry
+            .render(
+                PromptType::Generate,
+                PromptVariables {
+                    user_prompt: "hello".to_string(),
+                    context: Some("some context".to_string()),
+                    template: Some("some template".to_string()),
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(with.contains("Context:\nsome context"), "{with}");
+        assert!(
+            with.contains("Template to follow:\nsome template"),
+            "{with}"
+        );
+        assert!(!with.contains("{{"), "{with}");
+    }
+
+    #[test]
+    fn render_refine_attempt_zero_omits_lint_notice() {
+        let registry = PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        let rendered = registry
+            .render(
+                PromptType::Refine,
+                PromptVariables {
+                    user_prompt: "fix it".to_string(),
+                    current_content: "# Title".to_string(),
+                    attempt: 0,
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(
+            !rendered.contains("Previous attempt had lint issues"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("{{"), "{rendered}");
+        assert!(!rendered.contains("}}"), "{rendered}");
+    }
+
+    #[test]
+    fn render_refine_attempt_positive_includes_lint_notice() {
+        let registry = PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        let rendered = registry
+            .render(
+                PromptType::Refine,
+                PromptVariables {
+                    user_prompt: "fix it".to_string(),
+                    current_content: "# Title".to_string(),
+                    attempt: 2,
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(
+            rendered.contains("Previous attempt had lint issues"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("{{"), "{rendered}");
+    }
+
+    #[test]
+    fn render_does_not_expand_placeholders_inside_user_values() {
+        let registry = PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        let rendered = registry
+            .render(
+                PromptType::Refine,
+                PromptVariables {
+                    user_prompt: "{{current_content}} {{#if attempt}}INJECTED{{/if}}".to_string(),
+                    current_content: "REAL_CONTENT".to_string(),
+                    attempt: 1,
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert_eq!(
+            rendered.matches("{{current_content}}").count(),
+            1,
+            "{rendered}"
+        );
+        assert_eq!(rendered.matches("REAL_CONTENT").count(), 1, "{rendered}");
+        assert!(
+            rendered.contains("{{#if attempt}}INJECTED{{/if}}"),
+            "{rendered}"
+        );
+        assert_eq!(rendered.matches("INJECTED").count(), 1, "{rendered}");
+    }
+
+    #[test]
+    fn render_builtin_templates_leave_no_unevaluated_tags() {
+        let registry = PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        for prompt_type in ALL_TYPES {
+            let rendered = registry
+                .render(prompt_type, PromptVariables::default())
+                .expect("描画できる");
+            assert!(!rendered.contains("{{"), "{prompt_type:?}: {rendered}");
+            assert!(!rendered.contains("}}"), "{prompt_type:?}: {rendered}");
+        }
+    }
+
+    #[test]
+    fn render_table_if_blocks_follow_extra_array_emptiness() {
+        let registry = PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        let mut empty_extra = HashMap::new();
+        empty_extra.insert("headers".to_string(), serde_json::json!([]));
+        let without = registry
+            .render(
+                PromptType::Table,
+                PromptVariables {
+                    user_prompt: "a,b".to_string(),
+                    extra: empty_extra,
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(!without.contains("Use these column headers:"), "{without}");
+
+        let mut filled_extra = HashMap::new();
+        filled_extra.insert("headers".to_string(), serde_json::json!(["a", "b"]));
+        let with = registry
+            .render(
+                PromptType::Table,
+                PromptVariables {
+                    user_prompt: "a,b".to_string(),
+                    extra: filled_extra,
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(with.contains("Use these column headers:"), "{with}");
+        assert!(!with.contains("{{"), "{with}");
+    }
+
+    #[test]
+    fn render_custom_template_takes_priority_over_builtin() {
+        let mut registry =
+            PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        registry.add_custom(custom_template(
+            PromptType::Generate,
+            "CUSTOM SYSTEM",
+            "Custom body: {{user_prompt}}",
+        ));
+        assert_eq!(
+            registry
+                .get_template(PromptType::Generate)
+                .map(|t| t.id.as_str()),
+            Some("custom-generate")
+        );
+        let rendered = registry
+            .render(
+                PromptType::Generate,
+                PromptVariables {
+                    user_prompt: "hi".to_string(),
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(rendered.starts_with("CUSTOM SYSTEM"), "{rendered}");
+        assert!(rendered.contains("Custom body: hi"), "{rendered}");
+        assert!(
+            !rendered.contains("Generate only the Markdown content"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn render_nested_if_and_else_blocks() {
+        let mut registry =
+            PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        registry.add_custom(custom_template(
+            PromptType::Generate,
+            "SYS",
+            "{{#if context}}A{{#if user_prompt}}B{{else}}C{{/if}}{{else}}D{{/if}}",
+        ));
+        let both = registry
+            .render(
+                PromptType::Generate,
+                PromptVariables {
+                    user_prompt: "x".to_string(),
+                    context: Some("ctx".to_string()),
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(both.ends_with("AB"), "{both}");
+
+        let inner_else = registry
+            .render(
+                PromptType::Generate,
+                PromptVariables {
+                    context: Some("ctx".to_string()),
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(inner_else.ends_with("AC"), "{inner_else}");
+
+        let outer_else = registry
+            .render(PromptType::Generate, PromptVariables::default())
+            .expect("描画できる");
+        assert!(outer_else.ends_with("D"), "{outer_else}");
+    }
+
+    #[test]
+    fn render_rejects_unclosed_and_stray_if_tags() {
+        let mut registry =
+            PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        registry.add_custom(custom_template(
+            PromptType::Generate,
+            "SYS",
+            "{{#if context}}never closed",
+        ));
+        assert!(
+            registry
+                .render(PromptType::Generate, PromptVariables::default())
+                .is_err()
+        );
+
+        registry.add_custom(custom_template(PromptType::Refine, "SYS", "stray {{/if}}"));
+        assert!(
+            registry
+                .render(PromptType::Refine, PromptVariables::default())
+                .is_err()
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn load_custom_from_dir_parses_hbs_front_matter_template() {
+        let dir = std::env::temp_dir().join(format!(
+            "openrustbooks-prompt-test-{}-custom-hbs",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("テスト用ディレクトリを作成できる");
+        std::fs::write(
+            dir.join("generate.hbs"),
+            "---\nid = \"custom-from-file\"\nprompt_type = \"generate\"\nversion = \"1.0.0\"\nsystem_prompt = \"FILE SYSTEM\"\nuser_prompt_template = \"\"\ndescription = \"custom\"\ntags = []\n---\nFile body: {{user_prompt}}\n",
+        )
+        .expect("カスタムテンプレートを書き込める");
+
+        let mut registry =
+            PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        registry
+            .load_custom_from_dir(&dir)
+            .expect("カスタムを読み込める");
+        let rendered = registry
+            .render(
+                PromptType::Generate,
+                PromptVariables {
+                    user_prompt: "hi".to_string(),
+                    ..Default::default()
+                },
+            )
+            .expect("描画できる");
+        assert!(rendered.starts_with("FILE SYSTEM"), "{rendered}");
+        assert!(rendered.contains("File body: hi"), "{rendered}");
+        assert!(
+            !rendered.contains("Generate only the Markdown content"),
+            "{rendered}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
