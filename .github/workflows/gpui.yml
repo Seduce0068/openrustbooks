@@ -47,7 +47,9 @@ jobs:
 
       - name: Rust ツールチェーン（gpui の MSRV 1.100）
         run: |
-          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          # minimal プロファイルには rustfmt / clippy が含まれないため明示する。
+          rustup toolchain install 1.100.0 --profile minimal \
+            --component rustfmt,clippy --no-self-update
           rustup default 1.100.0
           rustc --version
 
