@@ -3,6 +3,7 @@
 //! without a graphics window.
 
 use openrustbooks_core::{EpubBook, EpubMetadata};
+use std::sync::Arc;
 
 /// Same upper bound as the core reader input gate.
 pub const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
@@ -63,10 +64,13 @@ pub fn previous_index(index: usize) -> usize {
 pub struct OpenedBook {
     book: EpubBook,
     index: usize,
-    title: String,
-    authors: String,
-    chapter_title: String,
-    text: String,
+    // 表示用の文字列は `Arc<str>` で保持する。GPUI の `SharedString` は
+    // `From<Arc<str>>` を持つため、描画のたびに `String` を複製せずに
+    // 参照カウントの複製だけで子要素へ渡せる（ADR-0366）。
+    title: Arc<str>,
+    authors: Arc<str>,
+    chapter_title: Arc<str>,
+    text: Arc<str>,
 }
 
 impl OpenedBook {
@@ -81,10 +85,10 @@ impl OpenedBook {
         let mut opened = Self {
             book,
             index: 0,
-            title,
-            authors,
-            chapter_title: NO_CHAPTERS.to_string(),
-            text: EMPTY_BOOK.to_string(),
+            title: title.into(),
+            authors: authors.into(),
+            chapter_title: NO_CHAPTERS.into(),
+            text: EMPTY_BOOK.into(),
         };
         if !opened.book.chapters().is_empty() {
             opened.load(0)?;
@@ -109,15 +113,15 @@ impl OpenedBook {
             .unwrap_or_else(|| format!("第 {} 章", index + 1));
         let text = self.book.chapter_text(index).map_err(|_| CHAPTER_ERROR)?;
         self.index = index;
-        self.chapter_title = title;
-        self.text = text;
+        self.chapter_title = title.into();
+        self.text = text.into();
         Ok(())
     }
 
-    pub fn title(&self) -> &str {
+    pub fn title(&self) -> &Arc<str> {
         &self.title
     }
-    pub fn authors(&self) -> &str {
+    pub fn authors(&self) -> &Arc<str> {
         &self.authors
     }
     pub fn index(&self) -> usize {
@@ -126,10 +130,10 @@ impl OpenedBook {
     pub fn total(&self) -> usize {
         self.book.chapters().len()
     }
-    pub fn chapter_title(&self) -> &str {
+    pub fn chapter_title(&self) -> &Arc<str> {
         &self.chapter_title
     }
-    pub fn text(&self) -> &str {
+    pub fn text(&self) -> &Arc<str> {
         &self.text
     }
 }

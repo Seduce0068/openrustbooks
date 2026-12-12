@@ -108,15 +108,18 @@ if web_rs is not None:
                 f"({label}, pattern={pattern!r})"
             )
 
-# desktop/src/main.rs: invoke_handler に設定 command 4 種 + ファイル一覧 read_directory
+# desktop/src/lib.rs（本体）と main.rs（薄いラッパ）: invoke_handler に
+# 設定 command 4 種 + ファイル一覧 read_directory（ADR-0365 で分離）。
 # + document command 3 種（open_document / get_document_content / save_document）が登録されているかを確認する。
 # 抽出不能なら検査できないため fail-closed とする（cargo check も必須ゲートだが、
 # 本ゲート単体を fail-open にしない）。
-main_rs = read_text("desktop/src/main.rs")
+main_rs = read_text("desktop/src/lib.rs")
+if main_rs is None:
+    main_rs = read_text("desktop/src/main.rs")
 if main_rs is not None:
     handler_match = re.search(r"generate_handler!\s*\[(.*?)\]", main_rs, re.S)
     if handler_match is None:
-        errors.append("desktop/src/main.rs から generate_handler! の登録一覧を抽出できません")
+        errors.append("desktop/src から generate_handler! の登録一覧を抽出できません")
     else:
         registered = set(
             re.findall(r"commands::config::([A-Za-z0-9_]+)", handler_match.group(1))
@@ -130,18 +133,18 @@ if main_rs is not None:
         missing_in_handler = CONFIG_COMMANDS - registered
         if missing_in_handler:
             errors.append(
-                "desktop/src/main.rs の invoke_handler に設定画面用 command の登録がありません: "
+                "desktop/src の invoke_handler に設定画面用 command の登録がありません: "
                 + ", ".join(sorted(missing_in_handler))
             )
         if "read_directory" not in fs_registered:
             errors.append(
-                "desktop/src/main.rs の invoke_handler にファイル一覧 command の登録がありません: "
+                "desktop/src の invoke_handler にファイル一覧 command の登録がありません: "
                 "read_directory (commands::fs::)"
             )
         missing_document_in_handler = DOCUMENT_COMMANDS - document_registered
         if missing_document_in_handler:
             errors.append(
-                "desktop/src/main.rs の invoke_handler に document command の登録がありません: "
+                "desktop/src の invoke_handler に document command の登録がありません: "
                 + ", ".join(sorted(missing_document_in_handler))
                 + " (commands::document::)"
             )

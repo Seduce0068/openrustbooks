@@ -14,7 +14,17 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/.local/share/android-sdk}}"
-JAVA_HOME="${JAVA_HOME:-$HOME/.local/share/dsh-android-tools/jdk-zulu-25.38.201}"
+# JDK の検出規則は scripts/build-android.sh と同一にする（ADR-0367）。
+# 固定パスを埋め込むと、導入済み JDK の構成が変わったときに片方だけ壊れる。
+tools_home="${DSH_ANDROID_TOOLS_HOME:-$HOME/.local/share/dsh-android-tools}"
+if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" ]]; then
+	shopt -s nullglob
+	local_jdks=("$tools_home"/jdk-*)
+	shopt -u nullglob
+	((${#local_jdks[@]} == 1)) ||
+		die "JDK を一意に特定できません: $tools_home/jdk-* (JAVA_HOME を明示してください)"
+	export JAVA_HOME="${local_jdks[0]}"
+fi
 if [[ -z "${NDK_HOME:-}" ]]; then
 	shopt -s nullglob
 	ndks=("$ANDROID_HOME"/ndk/*)

@@ -28,11 +28,40 @@ fn read_epub_bytes(path: &str) -> Result<Vec<u8>, &'static str> {
     }
     Ok(bytes)
 }
+/// ビューの読み込み状態。未指定・失敗・読込済みを型で分離し、
+/// 「本は無いが status は成功文言」のような矛盾した組み合わせを作れなくする
+/// （ADR-0366）。
+enum ReaderState {
+    /// 起動引数にも環境変数にもパスが無い。
+    Missing,
+    /// 読み込みに失敗した。理由は固定文言のみを保持する（生エラーは持たない）。
+    Failed(&'static str),
+    /// 読み込み済み。`OpenedBook` は他 variant より大きいため Box で保持し、
+    /// enum 全体のサイズを小さく保つ。
+    Loaded(Box<OpenedBook>),
+}
+
 pub struct ReaderView {
     path: SharedString,
     status: SharedString,
-    book: Option<OpenedBook>,
+    state: ReaderState,
     pub(crate) focus_handle: FocusHandle,
+}
+
+impl ReaderState {
+    fn book(&self) -> Option<&OpenedBook> {
+        match self {
+            Self::Loaded(book) => Some(book),
+            Self::Missing | Self::Failed(_) => None,
+        }
+    }
+
+    fn book_mut(&mut self) -> Option<&mut OpenedBook> {
+        match self {
+            Self::Loaded(book) => Some(book),
+            Self::Missing | Self::Failed(_) => None,
+        }
+    }
 }
 
 impl ReaderView {
@@ -45,7 +74,7 @@ impl ReaderView {
                     crate::EPUB_PATH_ENV
                 )
                 .into(),
-                book: None,
+                state: ReaderState::Missing,
                 focus_handle: cx.focus_handle(),
             },
             Some(path) => Self::open(path, cx),
@@ -54,35 +83,31 @@ impl ReaderView {
 
     fn open(path: String, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let status = match read_epub_bytes(&path) {
-            Ok(bytes) => match OpenedBook::open(bytes) {
-                Ok(book) => {
-                    let status = format!(
-                        "{} — 章 {}",
-                        book.title(),
-                        chapter_label(book.index(), book.total())
-                    );
-                    return Self {
-                        path: path.into(),
-                        status: status.into(),
-                        book: Some(book),
-                        focus_handle,
-                    };
+        match read_epub_bytes(&path).and_then(OpenedBook::open) {
+            Ok(book) => {
+                let status = format!(
+                    "{} — 章 {}",
+                    book.title(),
+                    chapter_label(book.index(), book.total())
+                );
+                Self {
+                    path: path.into(),
+                    status: status.into(),
+                    state: ReaderState::Loaded(Box::new(book)),
+                    focus_handle,
                 }
-                Err(error) => error,
+            }
+            Err(error) => Self {
+                path: path.into(),
+                status: error.into(),
+                state: ReaderState::Failed(error),
+                focus_handle,
             },
-            Err(error) => error,
-        };
-        Self {
-            path: path.into(),
-            status: status.into(),
-            book: None,
-            focus_handle,
         }
     }
 
     fn move_to(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(book) = self.book.as_mut() else {
+        let Some(book) = self.state.book_mut() else {
             return;
         };
         let index = if index >= book.total() {
@@ -104,6 +129,14 @@ impl ReaderView {
     }
 }
 
+impl ReaderView {
+    /// 読み込み済みの本（テスト専用。描画は `ReaderState` を直接参照する）。
+    #[cfg(test)]
+    fn book(&self) -> Option<&OpenedBook> {
+        self.state.book()
+    }
+}
+
 impl Focusable for ReaderView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -120,18 +153,42 @@ impl Render for ReaderView {
             .gap_2()
             .overflow_y_scroll();
 
-        if let Some(book) = self.book.as_ref() {
-            body = body
-                .child(div().text_xl().child(book.title().to_string()))
-                .child(div().text_sm().child(book.authors().to_string()))
-                .child(div().text_lg().child(book.chapter_title().to_string()))
-                .child(div().whitespace_normal().child(book.text().to_string()));
-        } else {
-            body = body.child(div().child("EPUB を開けませんでした。"));
+        match &self.state {
+            ReaderState::Loaded(book) => {
+                // `Arc<str>` は参照カウントの複製だけで `SharedString` へ変換できる。
+                // 毎フレーム `String` を作り直さない（ADR-0366）。
+                body = body
+                    .child(
+                        div()
+                            .text_xl()
+                            .child(SharedString::from(book.title().clone())),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(SharedString::from(book.authors().clone())),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .child(SharedString::from(book.chapter_title().clone())),
+                    )
+                    .child(
+                        div()
+                            .whitespace_normal()
+                            .child(SharedString::from(book.text().clone())),
+                    );
+            }
+            ReaderState::Failed(reason) => {
+                body = body.child(div().child(SharedString::from(*reason)));
+            }
+            ReaderState::Missing => {
+                body = body.child(div().child("EPUB を開けませんでした。"));
+            }
         }
 
-        let current = self.book.as_ref().map_or(0, OpenedBook::index);
-        let total = self.book.as_ref().map_or(0, OpenedBook::total);
+        let current = self.state.book().map_or(0, OpenedBook::index);
+        let total = self.state.book().map_or(0, OpenedBook::total);
 
         let previous = div()
             .id(SharedString::from("previous-chapter"))
@@ -145,7 +202,7 @@ impl Render for ReaderView {
             .cursor_pointer()
             .child("前の章")
             .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
-                if let Some(book) = view.book.as_ref()
+                if let Some(book) = view.state.book()
                     && book.total() > 1
                 {
                     let index = previous_index(book.index());
@@ -165,7 +222,7 @@ impl Render for ReaderView {
             .cursor_pointer()
             .child("次の章")
             .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
-                if let Some(book) = view.book.as_ref()
+                if let Some(book) = view.state.book()
                     && book.total() > 1
                 {
                     let index = next_index(book.index(), book.total());
@@ -180,7 +237,7 @@ impl Render for ReaderView {
                 if event.keystroke.modifiers != gpui::Modifiers::none() {
                     return;
                 }
-                let Some(book) = view.book.as_ref() else {
+                let Some(book) = view.state.book() else {
                     return;
                 };
                 if book.total() <= 1 {
@@ -256,7 +313,7 @@ mod tests {
                 "パス未指定時の案内に環境変数名が含まれていません: {}",
                 view.status
             );
-            assert!(view.book.is_none(), "パス未指定時に本が開かれています");
+            assert!(view.book().is_none(), "パス未指定時に本が開かれています");
         });
     }
 
@@ -330,7 +387,7 @@ mod tests {
             Self {
                 path: "test.epub".into(),
                 status: status.into(),
-                book: Some(book),
+                state: ReaderState::Loaded(Box::new(book)),
                 focus_handle: cx.focus_handle(),
             }
         }
@@ -346,8 +403,7 @@ mod tests {
         let current_index = |cx: &mut gpui::VisualTestContext| {
             cx.update(|_, app| {
                 view.read(app)
-                    .book
-                    .as_ref()
+                    .book()
                     .expect("テスト用の本が開かれていません")
                     .index()
             })
