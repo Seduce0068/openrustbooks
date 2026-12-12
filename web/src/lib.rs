@@ -434,6 +434,10 @@ fn FileTree() -> impl IntoView {
     let entries = RwSignal::new(Vec::<FileEntryView>::new());
     let failed = RwSignal::new(false);
     let status = RwSignal::new(String::new());
+    // open 実行中の連続クリックを抑止し、古い非同期結果が新しい遷移を
+    // 上書きしないよう世代で無効化する。
+    let opening = RwSignal::new(false);
+    let open_generation = RwSignal::new(0_u32);
 
     // Leptos 0.8 に on_mount は無いため、Effect::new（初回のみ実行）で代替する。
     Effect::new(move |_| {
@@ -477,41 +481,67 @@ fn FileTree() -> impl IntoView {
                             .map(|entry| {
                                 let is_dir = entry.is_dir;
                                 let name_for_click = entry.name.clone();
+                                let name_for_label = entry.name.clone();
                                 let navigate_for_row = navigate.clone();
                                 let status_for_row = status;
+                                let opening_for_row = opening;
+                                let generation_for_row = open_generation;
                                 view! {
-                                    <li
-                                        class="file-tree-entry"
-                                        data-is-dir=if is_dir { "true" } else { "false" }
-                                        on:click=move |_: web_sys::MouseEvent| {
-                                            if is_dir {
-                                                return;
-                                            }
-                                            if !is_desktop_runtime() {
-                                                status_for_row.set(FILE_TREE_OPEN_ERROR_MESSAGE.to_string());
-                                                return;
-                                            }
-                                            let Some(key) = file_tree_logical_key(&name_for_click) else {
-                                                status_for_row.set(FILE_TREE_OPEN_ERROR_MESSAGE.to_string());
-                                                return;
-                                            };
-                                            let navigate = navigate_for_row.clone();
-                                            let status = status_for_row;
-                                            wasm_bindgen_futures::spawn_local(async move {
-                                                match open_document_by_key(&key).await {
-                                                    Ok(id) if is_uuid_id(&id) => {
-                                                        navigate(
-                                                            &format!("/editor/{id}"),
-                                                            leptos_router::NavigateOptions::default(),
-                                                        );
-                                                    }
-                                                    _ => status.set(FILE_TREE_OPEN_ERROR_MESSAGE.to_string()),
+                                    <li class="file-tree-entry" data-is-dir=if is_dir { "true" } else { "false" }>
+                                        <button
+                                            type="button"
+                                            class="file-tree-button"
+                                            aria-label=format!(
+                                                "{} {}",
+                                                if is_dir { "フォルダー" } else { "ファイル" },
+                                                name_for_label,
+                                            )
+                                            on:click=move |_: web_sys::MouseEvent| {
+                                                if is_dir {
+                                                    return;
                                                 }
-                                            });
-                                        }
-                                    >
-                                        <span class="file-tree-name">{entry.name}</span>
-                                        <span class="file-tree-kind">{if is_dir { "dir" } else { "file" }}</span>
+                                                if !is_desktop_runtime() {
+                                                    status_for_row.set(FILE_TREE_OPEN_ERROR_MESSAGE.to_string());
+                                                    return;
+                                                }
+                                                if opening_for_row.get_untracked() {
+                                                    return;
+                                                }
+                                                let Some(key) = file_tree_logical_key(&name_for_click) else {
+                                                    status_for_row.set(FILE_TREE_OPEN_ERROR_MESSAGE.to_string());
+                                                    return;
+                                                };
+                                                opening_for_row.set(true);
+                                                let generation = generation_for_row
+                                                    .get_untracked()
+                                                    .wrapping_add(1);
+                                                generation_for_row.set(generation);
+                                                let navigate = navigate_for_row.clone();
+                                                let status = status_for_row;
+                                                let opening = opening_for_row;
+                                                let generation_cell = generation_for_row;
+                                                wasm_bindgen_futures::spawn_local(async move {
+                                                    let result = open_document_by_key(&key).await;
+                                                    // より新しい open が始まっていたら結果を捨てる。
+                                                    if generation_cell.get_untracked() != generation {
+                                                        return;
+                                                    }
+                                                    opening.set(false);
+                                                    match result {
+                                                        Ok(id) if is_uuid_id(&id) => {
+                                                            navigate(
+                                                                &format!("/editor/{id}"),
+                                                                leptos_router::NavigateOptions::default(),
+                                                            );
+                                                        }
+                                                        _ => status.set(FILE_TREE_OPEN_ERROR_MESSAGE.to_string()),
+                                                    }
+                                                });
+                                            }
+                                        >
+                                            <span class="file-tree-name">{entry.name}</span>
+                                            <span class="file-tree-kind">{if is_dir { "dir" } else { "file" }}</span>
+                                        </button>
                                     </li>
                                 }
                                 .into_view()
@@ -763,7 +793,14 @@ fn ai_input_text(id: &str) -> String {
 
 #[cfg(test)]
 mod ai_contract_tests {
-    use super::{AiResultView, ai_diff_excerpt};
+    use super::{AiResultView, ai_diff_excerpt, async_result_is_current};
+
+    #[test]
+    fn async_result_is_discarded_after_document_or_generation_change() {
+        assert!(async_result_is_current("doc-a", "doc-a", 3, 3));
+        assert!(!async_result_is_current("doc-b", "doc-a", 3, 3));
+        assert!(!async_result_is_current("doc-a", "doc-a", 4, 3));
+    }
 
     fn sample_result() -> serde_json::Value {
         serde_json::json!({
@@ -810,6 +847,25 @@ mod ai_contract_tests {
     }
 }
 
+/// await の結果を現在の文書へ適用してよいか。
+///
+/// 非同期処理の開始時点と完了時点で文書 ID または自動保存世代が変わっていれば、
+/// 結果は別文書を上書きし得るため破棄する。
+fn async_result_is_current(
+    doc_now: &str,
+    doc_at_start: &str,
+    generation_now: u32,
+    generation_at_start: u32,
+) -> bool {
+    doc_now == doc_at_start && generation_now == generation_at_start
+}
+
+/// デバウンス中のタイマーハンドルと Closure をまとめて保持するスロット。
+///
+/// 解除時に両方を drop することで、`Closure::once_into_js` が
+/// タイマー解除後に永久リークする問題を避ける。
+type DebounceSlot = std::rc::Rc<std::cell::RefCell<Option<(i32, Closure<dyn FnMut()>)>>>;
+
 /// 最小構成のエディタ（ADR-0127: CodeMirror は導入しない）。
 ///
 /// `on:input` で textarea の値を `content` シグナルへ反映し、`<Preview/>`
@@ -838,23 +894,53 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
     let ai_dialog_ref: NodeRef<leptos::html::Dialog> = NodeRef::new();
     let ai_discard_ref: NodeRef<leptos::html::Button> = NodeRef::new();
 
-    let apply_ai_content: std::rc::Rc<dyn Fn(String)> = std::rc::Rc::new(move |text: String| {
-        set_content.set(text.clone());
-        if let Some(window) = web_sys::window()
-            && let Some(document) = window.document()
-            && let Some(element) = document.get_element_by_id("editor-input")
-            && let Ok(textarea) = element.dyn_into::<web_sys::HtmlTextAreaElement>()
-        {
-            textarea.set_value(&text);
-        }
-    });
+    // 自動保存のタイマー・世代・直前の保存本文は、AI 適用時の下書き保存と
+    // 入力デバウンスの両方から使うため、ハンドラより先に定義する。
+    // タイマーと Closure を同じスロットで保持し、解除時に必ず drop する
+    // （Closure::once_into_js はタイマー解除後に永久リークする）。
+    let autosave_slot: DebounceSlot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let autosave_generation = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let autosave_last_text = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+    // 未保存の変更があるか。beforeunload の離脱警告に使う。
+    let is_dirty = std::rc::Rc::new(std::cell::Cell::new(false));
+    // 静的検査の結果を表示中か。直後の自動保存の完了文言で上書きしないために使う。
+    let lint_result_visible = std::rc::Rc::new(std::cell::Cell::new(false));
+
+    let apply_ai_content: std::rc::Rc<dyn Fn(String)> = {
+        let generation = std::rc::Rc::clone(&autosave_generation);
+        let last_text = std::rc::Rc::clone(&autosave_last_text);
+        let dirty = std::rc::Rc::clone(&is_dirty);
+        std::rc::Rc::new(move |text: String| {
+            set_content.set(text.clone());
+            if let Some(window) = web_sys::window()
+                && let Some(document) = window.document()
+                && let Some(element) = document.get_element_by_id("editor-input")
+                && let Ok(textarea) = element.dyn_into::<web_sys::HtmlTextAreaElement>()
+            {
+                textarea.set_value(&text);
+            }
+            // AI の適用で下書きが消えないよう、適用時点で下書きを保存する。
+            // 保存できた場合だけ世代を進め、保留中の古い自動保存を無効化する。
+            let id = doc_id.get();
+            if text.len() <= EDITOR_DRAFT_MAX_BYTES && save_editor_draft(&id, &text) {
+                *last_text.borrow_mut() = Some(text);
+                generation.set(generation.get() + 1);
+                dirty.set(false);
+            }
+        })
+    };
 
     let apply_for_run = std::rc::Rc::clone(&apply_ai_content);
+    let run_ai_generation = std::rc::Rc::clone(&autosave_generation);
     let run_ai: std::rc::Rc<dyn Fn(AiOperation)> =
         std::rc::Rc::new(move |operation: AiOperation| {
             if !is_desktop || ai_busy.get() {
                 return;
             }
+            // await 中に文書が切り替わった場合に別文書へ結果を書き込まないよう、
+            // 開始時点の doc_id と自動保存世代を捕捉する。
+            let doc_at_start = doc_id.get();
+            let generation_at_start = run_ai_generation.get();
             set_ai_busy.set(true);
             set_ai_result.set(None);
             set_ai_diff_text.set(String::new());
@@ -867,6 +953,7 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 .to_string(),
             );
             let apply = std::rc::Rc::clone(&apply_for_run);
+            let generation_for_run = std::rc::Rc::clone(&run_ai_generation);
             wasm_bindgen_futures::spawn_local(async move {
                 let result = match operation {
                     AiOperation::Generate { prompt } => {
@@ -878,6 +965,22 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                     } => invoke_refine_markdown(content, instruction, None).await,
                 };
                 set_ai_busy.set(false);
+                // 文書切替・自動保存（AI 適用やディスク保存）が挟まった結果は、
+                // 現在の文書を上書きし得るため破棄する。
+                if !async_result_is_current(
+                    &doc_id.get(),
+                    &doc_at_start,
+                    generation_for_run.get(),
+                    generation_at_start,
+                ) {
+                    set_ai_pending.set(None);
+                    set_ai_result.set(None);
+                    set_ai_diff_text.set(String::new());
+                    if let Some(dialog) = ai_dialog_ref.get() {
+                        dialog.close();
+                    }
+                    return;
+                }
                 match result {
                     Ok(view) if view.lint_passed => {
                         set_ai_pending.set(None);
@@ -991,24 +1094,49 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
         });
     }
 
+    // 未保存の変更がある間は、タブを閉じる・再読み込みする前に
+    // ブラウザ標準の確認ダイアログを出す（beforeunload）。
+    if let Some(window) = web_sys::window() {
+        let dirty = std::rc::Rc::clone(&is_dirty);
+        let on_before_unload = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            if !dirty.get() {
+                return;
+            }
+            event.prevent_default();
+            // 一部のブラウザは returnValue の設定を必要とする。
+            let _ = js_sys::Reflect::set(
+                event.unchecked_ref::<JsValue>(),
+                &JsValue::from_str("returnValue"),
+                &JsValue::from_str(""),
+            );
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = window.add_event_listener_with_callback(
+            "beforeunload",
+            on_before_unload.as_ref().unchecked_ref(),
+        );
+        let listener = SendWrapper::new(Some((window, on_before_unload)));
+        on_cleanup(move || {
+            if let Some((window, callback)) = listener.take() {
+                let _ = window.remove_event_listener_with_callback(
+                    "beforeunload",
+                    callback.as_ref().unchecked_ref(),
+                );
+            }
+        });
+    }
+
     // 入力を EDITOR_AUTOSAVE_DELAY_MS だけデバウンスして自動保存する。
     // タイマーは doc_id 変更時と Owner 破棄時に必ず解除し、別ドキュメントへ
     // 本文を書き込まないようにする。世代カウンタで、解除直前にキューされた
     // 古いコールバックの発火も無効化する。
-    let autosave_timer = std::rc::Rc::new(std::cell::Cell::new(None::<i32>));
-    let autosave_generation = std::rc::Rc::new(std::cell::Cell::new(0_u32));
-    // 直前の自動保存で試行した本文。同一本文の再試行で console.error が
-    // 連発するのを防ぐ（上限超・保存失敗の両方で同じ本文を保持する）。
-    let autosave_last_text = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
-
     {
-        let timer = std::rc::Rc::clone(&autosave_timer);
+        let slot = std::rc::Rc::clone(&autosave_slot);
         let generation = std::rc::Rc::clone(&autosave_generation);
         let last_text = std::rc::Rc::clone(&autosave_last_text);
         Effect::new(move |_| {
             let _ = doc_id.get(); // doc_id 変更を購読するためだけに読む
             if let Some(window) = web_sys::window()
-                && let Some(handle) = timer.take()
+                && let Some((handle, _)) = slot.borrow_mut().take()
             {
                 window.clear_timeout_with_handle(handle);
             }
@@ -1020,13 +1148,12 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
     }
 
     {
-        let timer = std::rc::Rc::clone(&autosave_timer);
         // on_cleanup は Send + Sync を要求するため、!Send な Rc を
         // SendWrapper で包んで保持する（既存のイベントリスナーと同じ方式）。
-        let state = SendWrapper::new(timer);
+        let state = SendWrapper::new(std::rc::Rc::clone(&autosave_slot));
         on_cleanup(move || {
             if let Some(window) = web_sys::window()
-                && let Some(handle) = (**state).take()
+                && let Some((handle, _)) = (**state).borrow_mut().take()
             {
                 window.clear_timeout_with_handle(handle);
             }
@@ -1034,22 +1161,28 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
     }
 
     // view! 内の各ハンドラへ個別に clone を渡し、move による所有権競合を避ける。
-    let save_click_timer = std::rc::Rc::clone(&autosave_timer);
+    let save_click_slot = std::rc::Rc::clone(&autosave_slot);
     let save_click_last_text = std::rc::Rc::clone(&autosave_last_text);
-    let input_timer = std::rc::Rc::clone(&autosave_timer);
+    let save_click_dirty = std::rc::Rc::clone(&is_dirty);
+    let input_slot = std::rc::Rc::clone(&autosave_slot);
     let input_generation = std::rc::Rc::clone(&autosave_generation);
     let input_last_text = std::rc::Rc::clone(&autosave_last_text);
-    let lint_click_timer = std::rc::Rc::clone(&autosave_timer);
+    let input_dirty = std::rc::Rc::clone(&is_dirty);
+    let input_lint_visible = std::rc::Rc::clone(&lint_result_visible);
+    let lint_click_visible = std::rc::Rc::clone(&lint_result_visible);
 
     // ディスク保存（desktop 専用）。クリック時に runtime を再確認し、
     // 保留中の自動保存タイマーを止めて世代を進めることで、保存後に古い
     // コールバックが下書きを再作成しないようにする。
     let on_save_to_disk = {
-        let timer = std::rc::Rc::clone(&autosave_timer);
+        let slot = std::rc::Rc::clone(&autosave_slot);
         let generation = std::rc::Rc::clone(&autosave_generation);
         let last_text = std::rc::Rc::clone(&autosave_last_text);
+        let dirty = std::rc::Rc::clone(&is_dirty);
+        // 二重送信を防ぐ。in flight 中の再クリックは無視する。
+        let saving = std::rc::Rc::new(std::cell::Cell::new(false));
         move |_: web_sys::MouseEvent| {
-            if !is_desktop_runtime() {
+            if !is_desktop_runtime() || saving.get() {
                 return;
             }
             let id = doc_id.get();
@@ -1062,8 +1195,9 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 set_status.set(SAVE_TO_DISK_ERROR_MESSAGE.to_string());
                 return;
             };
+            saving.set(true);
             if let Some(window) = web_sys::window()
-                && let Some(handle) = timer.take()
+                && let Some((handle, _)) = slot.borrow_mut().take()
             {
                 window.clear_timeout_with_handle(handle);
             }
@@ -1073,6 +1207,8 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
             let id_for_save = id.clone();
             let text_for_save = text.clone();
             let last_text_for_save = std::rc::Rc::clone(&last_text);
+            let dirty_for_save = std::rc::Rc::clone(&dirty);
+            let saving_cell = std::rc::Rc::clone(&saving);
             wasm_bindgen_futures::spawn_local(async move {
                 let result = invoke_update("save_document", &args).await;
                 // 保存中に別文書へ遷移／本文が変わった場合は後始末をしない。
@@ -1080,12 +1216,14 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                     || doc_id.get() != id_for_save
                     || content.get() != text_for_save
                 {
+                    saving_cell.set(false);
                     return;
                 }
                 match result {
                     Ok(_) => {
                         let cleared = remove_editor_draft(&id_for_save);
                         *last_text_for_save.borrow_mut() = Some(text_for_save);
+                        dirty_for_save.set(false);
                         set_status.set(
                             if cleared {
                                 SAVE_TO_DISK_SUCCESS_MESSAGE
@@ -1099,6 +1237,7 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                         set_status.set(SAVE_TO_DISK_ERROR_MESSAGE.to_string());
                     }
                 }
+                saving_cell.set(false);
             });
         }
     };
@@ -1128,6 +1267,11 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
             if draft.len() > EDITOR_DRAFT_MAX_BYTES {
                 set_status.set(EDITOR_DRAFT_TOO_LARGE_RESTORED_MESSAGE.to_string());
             }
+        } else {
+            // 下書きが無い文書へ切り替えたとき、前文書の本文が textarea に
+            // 残らないよう即座に空へする。IPC 取得結果はこの後に上書きする。
+            apply_body(String::new());
+            set_status.set(String::new());
         }
         if is_placeholder_doc_id(&id) {
             return;
@@ -1179,7 +1323,7 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                         // 手動保存が保留中の自動保存に置き換わるためタイマーを解除する。
                         // これで「下書きを保存しました」が自動保存の文言へ上書きされない。
                         if let Some(window) = web_sys::window()
-                            && let Some(handle) = save_click_timer.take()
+                            && let Some((handle, _)) = save_click_slot.borrow_mut().take()
                         {
                             window.clear_timeout_with_handle(handle);
                         }
@@ -1189,6 +1333,7 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                             // 手動保存した本文を自動保存の比較基準へ同期する。
                             // 保存済みのため、同一本文の自動保存はスキップされる。
                             *save_click_last_text.borrow_mut() = Some(text.clone());
+                            save_click_dirty.set(false);
                             set_status.set("下書きを保存しました".to_string());
                         } else if text.len() > EDITOR_DRAFT_MAX_BYTES {
                             // 本文・サイズ値は status へ出さず、理由は固定文言だけで伝える。
@@ -1223,23 +1368,27 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                     title="静的検査（ブラウザー内の Markdown を検査）"
                     aria-label="静的検査"
                     on:click=move |_| {
-                        if let Some(window) = web_sys::window()
-                            && let Some(handle) = lint_click_timer.take()
-                        {
-                            window.clear_timeout_with_handle(handle);
-                        }
                         #[cfg(target_arch = "wasm32")]
-                        {
+                        let message = {
                             let source = content.get();
                             match openrustbooks_core::WasmMarkdownLinter::new(JsValue::NULL)
                                 .and_then(|linter| linter.lint(source))
                             {
                                 Ok(value) => match value.dyn_into::<js_sys::Array>() {
-                                    Ok(issues) => set_status.set(format!("静的検査: {} 件", issues.length())),
-                                    Err(_) => set_status.set("静的検査に失敗しました".to_string()),
+                                    Ok(issues) => {
+                                        Some(format!("静的検査: {} 件", issues.length()))
+                                    }
+                                    Err(_) => Some("静的検査に失敗しました".to_string()),
                                 },
-                                Err(_) => set_status.set("静的検査に失敗しました".to_string()),
+                                Err(_) => Some("静的検査に失敗しました".to_string()),
                             }
+                        };
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let message: Option<String> = None;
+                        if let Some(message) = message {
+                            set_status.set(message);
+                            // 直後の自動保存が同じ status を上書きしないよう記録する。
+                            lint_click_visible.set(true);
                         }
                     }
                 >
@@ -1288,6 +1437,9 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                         .and_then(|target| target.dyn_into::<web_sys::HtmlTextAreaElement>().ok())
                     {
                         set_content.set(textarea.value());
+                        input_dirty.set(true);
+                        // 新しい入力で静的検査の結果表示は古くなるため解除する。
+                        input_lint_visible.set(false);
                         // 保存が完了するまでは未保存状態を伝える。aria-live="polite" の
                         // 既存領域なので、同じ文言の再 set は読み上げの無駄を避け
                         // スキップする（modern-web-guidance: accessibility）。
@@ -1296,17 +1448,19 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                         }
 
                         // 古いタイマーを解除してから作り直す（デバウンス）。
+                        // 解除時は保持中の Closure も drop し、リークを防ぐ。
                         if let Some(window) = web_sys::window() {
-                            if let Some(handle) = input_timer.take() {
+                            if let Some((handle, _)) = input_slot.borrow_mut().take() {
                                 window.clear_timeout_with_handle(handle);
                             }
                             let generation = input_generation.get();
-                            let timer = std::rc::Rc::clone(&input_timer);
+                            let slot = std::rc::Rc::clone(&input_slot);
                             let generation_cell = std::rc::Rc::clone(&input_generation);
                             let last_text = std::rc::Rc::clone(&input_last_text);
+                            let dirty = std::rc::Rc::clone(&input_dirty);
+                            let lint_visible = std::rc::Rc::clone(&input_lint_visible);
                             let id = doc_id.get();
-                            let callback = Closure::once_into_js(move || {
-                                timer.set(None); // 発火済みなのでハンドルを破棄する
+                            let callback = Closure::wrap(Box::new(move || {
                                 // doc_id 変更 / cleanup で無効化された古い発火は捨てる。
                                 if generation_cell.get() != generation || doc_id.get() != id {
                                     return;
@@ -1326,22 +1480,27 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                                     }
                                     return;
                                 }
-                                if save_editor_draft(&id, &text)
-                                    && status.get() != EDITOR_AUTOSAVED_MESSAGE
-                                {
-                                    set_status.set(EDITOR_AUTOSAVED_MESSAGE.to_string());
+                                if save_editor_draft(&id, &text) {
+                                    dirty.set(false);
+                                    // 静的検査の結果を表示中は、その文言を上書きしない。
+                                    if !lint_visible.get()
+                                        && status.get() != EDITOR_AUTOSAVED_MESSAGE
+                                    {
+                                        set_status.set(EDITOR_AUTOSAVED_MESSAGE.to_string());
+                                    }
                                 }
                                 // 失敗時は save_editor_draft の共通通知（イベント
                                 // リスナーが SAVE_ERROR_MESSAGE を status へ出す）に任せ、
                                 // 自動保存固有の成功文言は出さない。
-                            });
+                            })
+                                as Box<dyn FnMut()>);
                             if let Ok(handle) = window
                                 .set_timeout_with_callback_and_timeout_and_arguments_0(
-                                    callback.unchecked_ref(),
+                                    callback.as_ref().unchecked_ref(),
                                     EDITOR_AUTOSAVE_DELAY_MS,
                                 )
                             {
-                                input_timer.set(Some(handle));
+                                *slot.borrow_mut() = Some((handle, callback));
                             }
                         }
                     }
@@ -1351,7 +1510,18 @@ fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 <Preview content=content set_content=set_content/>
             </div>
             // lint 不合格のときだけ開く確認ダイアログ。本文・パス・code は属性へ出さない。
-            <dialog id="editor-ai-dialog" class="ai-confirm-dialog" node_ref=ai_dialog_ref aria-labelledby="editor-ai-title">
+            <dialog
+                id="editor-ai-dialog"
+                class="ai-confirm-dialog"
+                node_ref=ai_dialog_ref
+                aria-labelledby="editor-ai-title"
+                on:cancel=move |_: web_sys::Event| {
+                    // Esc で閉じたときも確認待ちの状態を残さない。
+                    set_ai_result.set(None);
+                    set_ai_pending.set(None);
+                    set_ai_diff_text.set(String::new());
+                }
+            >
                 <h2 id="editor-ai-title">"AI の結果を確認してください"</h2>
                 <p>"静的検査に合格しませんでした。差分の抜粋を確認してください。"</p>
                 <p class="ai-diff-excerpt">{move || ai_diff_text.get()}</p>
@@ -1433,6 +1603,13 @@ fn scroll_to_fragment(fragment: &str) {
     let Some(element) = document.get_element_by_id(fragment) else {
         return;
     };
+    // 同じ id が本文外（ダイアログ等）にも存在し得るため、本文内の要素だけを対象にする。
+    let Ok(Some(reader_html)) = document.query_selector(".reader-html") else {
+        return;
+    };
+    if !reader_html.contains(Some(element.as_ref())) {
+        return;
+    }
     // scrollIntoView / offsetTop はレイアウト未確定のときに 0 を返すことが
     // あるため、getBoundingClientRect() で実座標を求めて scrollTop を設定する。
     if let Ok(Some(content)) = document.query_selector(".reader-content") {
@@ -1766,11 +1943,17 @@ async fn downscale_large_images(
     object_urls: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
     jpeg_quality: usize,
     attempt: u32,
+    generation: u32,
+    current_generation: std::rc::Rc<std::cell::Cell<u32>>,
 ) {
     const DOWNSCALE_THRESHOLD: u32 = 4000;
     const MIN_MAX_DIMENSION: u32 = 2000;
     const NATURAL_SIZE_RETRY_LIMIT: u32 = 20;
     const NATURAL_SIZE_RETRY_MS: i32 = 100;
+    // 章が切り替わった後の遅延処理は、古い DOM・URL リストへ触れない。
+    if generation != current_generation.get() {
+        return;
+    }
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -1854,13 +2037,21 @@ async fn downscale_large_images(
             .unwrap_or_else(|| "image/png".to_string());
         let urls = std::rc::Rc::clone(&object_urls);
         let target = image.clone();
+        let generation_cell = std::rc::Rc::clone(&current_generation);
         let callback = Closure::once_into_js(move |blob: web_sys::Blob| {
-            if let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) {
-                set_downscaled_src(&target, &url);
-                urls.borrow_mut().push(url);
-                if !old_url.is_empty() {
-                    let _ = web_sys::Url::revoke_object_url(&old_url);
-                }
+            let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+                return;
+            };
+            // 描画世代が変わっていたら、作った URL を即座に破棄して
+            // 古い画像・URL リストへ触れない（リークと二重 revoke を防ぐ）。
+            if generation_cell.get() != generation {
+                let _ = web_sys::Url::revoke_object_url(&url);
+                return;
+            }
+            set_downscaled_src(&target, &url);
+            urls.borrow_mut().push(url);
+            if !old_url.is_empty() {
+                let _ = web_sys::Url::revoke_object_url(&old_url);
             }
         });
         let callback: js_sys::Function = callback.unchecked_into();
@@ -1887,10 +2078,15 @@ async fn downscale_large_images(
 
     if needs_retry && attempt < NATURAL_SIZE_RETRY_LIMIT {
         let urls = std::rc::Rc::clone(&object_urls);
+        let current = std::rc::Rc::clone(&current_generation);
         let retry = Closure::once_into_js(move || {
+            if current.get() != generation {
+                return;
+            }
             let urls = std::rc::Rc::clone(&urls);
+            let current = std::rc::Rc::clone(&current);
             wasm_bindgen_futures::spawn_local(async move {
-                downscale_large_images(urls, jpeg_quality, attempt + 1).await;
+                downscale_large_images(urls, jpeg_quality, attempt + 1, generation, current).await;
             });
         });
         let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
@@ -2030,8 +2226,10 @@ fn apply_position_frame(ctx: PositionApplyCtx, attempt: u32, deadline: f64) {
         if ctx.downscale_images {
             let urls = std::rc::Rc::clone(&ctx.object_urls);
             let quality = ctx.jpeg_quality;
+            let current = std::rc::Rc::clone(&ctx.current_generation);
+            let generation = ctx.generation;
             wasm_bindgen_futures::spawn_local(async move {
-                downscale_large_images(urls, quality, 0).await;
+                downscale_large_images(urls, quality, 0, generation, current).await;
             });
         }
         ctx.last_apply_time.set(now_millis());
@@ -3570,6 +3768,13 @@ fn export_positions() -> usize {
 /// バックアップに表示設定があるのに現在値保護で復元しなかった場合は
 /// `settings_preserved` に true を書き、呼び出し側が固定文言で告知する。
 /// 通知自体はこの関数が 1 回だけ発行する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn imported_settings_present(settings: Option<&serde_json::Value>) -> bool {
+    // `"settings": null` は「設定なし」として扱う（JSON に null が書かれても
+    // 「取り込めるデータがありませんでした」を正しく返す）。
+    matches!(settings, Some(value) if !value.is_null())
+}
+
 #[cfg(target_arch = "wasm32")]
 fn import_positions(
     raw: &str,
@@ -3676,12 +3881,12 @@ fn import_positions(
                 font_scale: settings
                     .get("fontScale")
                     .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
+                    .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().font_scale))
                     .unwrap_or_else(|| load_settings().font_scale),
                 line_height: settings
                     .get("lineHeight")
                     .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
+                    .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().line_height))
                     .unwrap_or_else(|| load_settings().line_height),
                 dark: settings
                     .get("dark")
@@ -3694,12 +3899,15 @@ fn import_positions(
                 swipe_threshold: settings
                     .get("swipeThreshold")
                     .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
+                    .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().swipe_threshold))
                     .unwrap_or_else(|| load_settings().swipe_threshold),
                 vertical_scroll_threshold: settings
                     .get("verticalScrollThreshold")
                     .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
+                    .map(|v| {
+                        usize::try_from(v)
+                            .unwrap_or_else(|_| load_settings().vertical_scroll_threshold)
+                    })
                     .unwrap_or_else(|| load_settings().vertical_scroll_threshold),
                 downscale_images: settings
                     .get("downscaleImages")
@@ -3708,7 +3916,7 @@ fn import_positions(
                 jpeg_quality: settings
                     .get("jpegQuality")
                     .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
+                    .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().jpeg_quality))
                     .unwrap_or_else(|| load_settings().jpeg_quality),
             }
             .normalized();
@@ -3783,7 +3991,7 @@ fn import_positions(
         && imported_history == 0
         && imported_drafts == 0
         && positions.is_empty()
-        && settings.is_none()
+        && !imported_settings_present(settings.as_ref())
     {
         return Err("取り込めるデータがありませんでした".to_string());
     }
@@ -4082,7 +4290,18 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         });
     }
 
-    let scroll_save_timer = Rc::new(Cell::new(None::<i32>));
+    // タイマーと Closure をまとめて保持し、章切替・アンマウント時に必ず drop する。
+    let scroll_save_slot: DebounceSlot = Rc::new(std::cell::RefCell::new(None));
+    {
+        let slot = SendWrapper::new(Rc::clone(&scroll_save_slot));
+        on_cleanup(move || {
+            if let Some(window) = web_sys::window()
+                && let Some((handle, _)) = (**slot).borrow_mut().take()
+            {
+                window.clear_timeout_with_handle(handle);
+            }
+        });
+    }
     // 位置適用中はスクロール保存のデバウンスを無効にする。
     let applying_position = Rc::new(Cell::new(false));
     // 位置適用の完了時刻。適用直後のスクロール保存を抑制する。
@@ -4132,7 +4351,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let object_urls = Rc::clone(&object_urls);
         let position_key = Rc::clone(&position_key_state);
         let current_fragment = Rc::clone(&current_fragment);
-        let scroll_save_timer = Rc::clone(&scroll_save_timer);
+        let scroll_save_slot = Rc::clone(&scroll_save_slot);
         let applying_position = Rc::clone(&applying_position);
         let last_apply_time = Rc::clone(&last_apply_time);
         let current_generation = Rc::clone(&current_generation);
@@ -4140,7 +4359,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         Rc::new(move |index, fragment, scroll_top| {
             // 章の切り替えで古いスクロールのデバウンス保存をキャンセルする。
             if let Some(window) = web_sys::window()
-                && let Some(handle) = scroll_save_timer.take()
+                && let Some((handle, _)) = scroll_save_slot.borrow_mut().take()
             {
                 window.clear_timeout_with_handle(handle);
             }
@@ -4217,7 +4436,12 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     });
                 }
                 // ここに来る文字列は上の map_err で固定文言化済み（生エラーは渡さない）。
-                Err(message) => set_status.set(message),
+                Err(message) => {
+                    // 描画に失敗したら適用中フラグを戻し、以後のスクロール保存が
+                    // 抑制されたままにならないようにする。
+                    applying_position.set(false);
+                    set_status.set(message);
+                }
             }
         })
     };
@@ -4933,6 +5157,10 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let on_page_keydown = {
         let on_page_go = Rc::clone(&on_page_go);
         move |event: web_sys::KeyboardEvent| {
+            // IME 変換中の Enter は確定操作なので、ページ移動を実行しない。
+            if event.is_composing() {
+                return;
+            }
             if event.key() == "Enter" {
                 event.prevent_default();
                 on_page_go(web_sys::MouseEvent::new("click").unwrap());
@@ -5059,7 +5287,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     // スクロール位置は 200ms のデバウンスで保存する。
     let on_scroll = {
         let position_key = Rc::clone(&position_key_state);
-        let scroll_save_timer = Rc::clone(&scroll_save_timer);
+        let scroll_save_slot = Rc::clone(&scroll_save_slot);
         let applying_position = Rc::clone(&applying_position);
         let last_apply_time = Rc::clone(&last_apply_time);
         move |_event: web_sys::Event| {
@@ -5073,15 +5301,14 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             let Some(window) = web_sys::window() else {
                 return;
             };
-            if let Some(handle) = scroll_save_timer.take() {
+            if let Some((handle, _)) = scroll_save_slot.borrow_mut().take() {
                 window.clear_timeout_with_handle(handle);
             }
             let position_key = Rc::clone(&position_key);
-            let timer = Rc::clone(&scroll_save_timer);
+            let slot = Rc::clone(&scroll_save_slot);
             let current_fragment = Rc::clone(&current_fragment);
             let chapter_index = current.get();
-            let callback = Closure::once_into_js(move || {
-                timer.set(None);
+            let callback = Closure::wrap(Box::new(move || {
                 // 章が切り替わった後の遅延保存は書き込まない。
                 if current.get() != chapter_index {
                     return;
@@ -5100,12 +5327,12 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                         },
                     );
                 }
-            });
+            }) as Box<dyn FnMut()>);
             if let Ok(handle) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                callback.unchecked_ref(),
+                callback.as_ref().unchecked_ref(),
                 200,
             ) {
-                scroll_save_timer.set(Some(handle));
+                *slot.borrow_mut() = Some((handle, callback));
             }
         }
     };
@@ -6008,8 +6235,17 @@ mod import_size_tests {
         IMPORT_JSON_MAX_BYTES, IMPORT_JSON_MAX_DEPTH, IMPORT_JSON_MAX_NODES,
         IMPORT_JSON_MAX_SECTION_KEYS, IMPORT_JSON_MAX_SETTINGS_KEYS, IMPORT_JSON_MAX_STRING_BYTES,
         IMPORT_JSON_MAX_TOP_LEVEL_KEYS, IMPORT_JSON_TOO_LARGE_MESSAGE, ImportJsonStructureError,
-        import_json_exceeds_limit, import_json_structure_allowed,
+        import_json_exceeds_limit, import_json_structure_allowed, imported_settings_present,
     };
+
+    #[test]
+    fn null_settings_are_treated_as_absent() {
+        assert!(!imported_settings_present(None));
+        assert!(!imported_settings_present(Some(&serde_json::Value::Null)));
+        assert!(imported_settings_present(Some(&serde_json::json!({
+            "fontScale": 2
+        }))));
+    }
 
     /// 指定した数の null 値キーを持つ JSON オブジェクトを作る。
     fn object_with_keys(count: usize) -> String {

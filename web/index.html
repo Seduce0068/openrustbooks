@@ -323,6 +323,25 @@
             gap: var(--spacing-sm);
         }
 
+        /* li 全体ではなく内側の button を行として広げ、キーボード操作を可能にする。 */
+        .file-tree-button {
+            display: flex;
+            gap: var(--spacing-sm);
+            width: 100%;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .file-tree-button:focus-visible {
+            outline: 2px solid var(--color-primary);
+            outline-offset: 2px;
+        }
+
         .file-tree-status {
             color: var(--color-muted);
         }
@@ -331,9 +350,20 @@
         .editor-container {
             display: grid;
             grid-template-columns: 1fr 1fr;
+            grid-template-rows: auto auto auto auto minmax(0, 1fr);
             gap: var(--spacing-md);
             height: calc(100dvh - 200px);
             min-height: 500px;
+        }
+
+        /* ツールバー等の全幅要素を 2 列の両方へ広げ、エディターとプレビューだけを
+           左右 2 列に並べる（グリッドの自動配置による崩れを防ぐ）。 */
+        .editor-container > .editor-toolbar,
+        .editor-container > .save-to-disk,
+        .editor-container > .ai-inputs,
+        .editor-container > .editor-status,
+        .editor-container > .ai-confirm-dialog {
+            grid-column: 1 / -1;
         }
 
         .editor-toolbar {
