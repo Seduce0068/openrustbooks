@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   gates:
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@v1
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@4d9f8ca0f95683c0e721a6295844064228b1e746
     with:
       rust_toolchain: 1.95.0
       audit: true
@@ -43,9 +43,12 @@ jobs:
         libssl-dev
         patchelf
       wasm_targets: wasm32-unknown-unknown
-      # rumdl が非 wasm で tikv-jemalloc-sys をビルドし、Tauri の成果物と
-      # 合わせて GitHub Actions のディスクを超える。debuginfo を捨てて
-      # 使用量を抑える。
+      # rumdl は featureless（core で default-features = false。
+      # scripts/check-rumdl-featureless.sh が担保）だが、rumdl 本体が
+      # native 向けに tikv-jemallocator 経由で tikv-jemalloc-sys を
+      # ハード依存するため、Tauri の成果物と合わせてディスクを圧迫する。
+      # debuginfo を捨てて使用量を抑える（例外の詳細は
+      # scripts/check-dependency-hygiene.sh の EXC-DEP-002）。
       env_vars: |
         CARGO_PROFILE_DEV_DEBUG=0
         CARGO_PROFILE_TEST_DEBUG=0
