@@ -80,7 +80,7 @@ GPUI 公式ドキュメント（`gpui-pre` ソース）では、`test` または
 `kdotool` v0.3.0 には `key` / `click` コマンドが無く、ウィンドウ制御と
 KWin JavaScript 実行（`kwinscript`）のみ。Wayland ネイティブへの物理入力は
 `ydotool` で行う。`/dev/uinput` は `sudo apt-get install ydotool` で udev ルールが
-適用され root:input 0660 になり、`sudo usermod -aG input koppe` とデーモン起動で
+適用され root:input 0660 になり、`sudo usermod -aG input <user>` とデーモン起動で
 エージェントから利用できた。なお `--socket-perm 0666` は既定 0600 の緩和であり、
 任意ローカルユーザーが仮想入力へイベントを注入できる点に注意。恒久運用では 0600 へ戻す。
 
