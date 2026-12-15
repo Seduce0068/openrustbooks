@@ -17,11 +17,26 @@ fn log(msg: &str) {
 }
 
 fn command_exists(cmd: &str) -> bool {
-    if let Ok(path) = env::var("PATH") {
-        for dir in path.split(':') {
-            let p = PathBuf::from(dir).join(cmd);
-            if p.is_file() {
-                return true;
+    if let Some(path) = env::var_os("PATH") {
+        for dir in env::split_paths(&path) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            let p = dir.join(cmd);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&p) {
+                    if meta.is_file() && (meta.permissions().mode() & 0o111 != 0) {
+                        return true;
+                    }
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                if p.is_file() {
+                    return true;
+                }
             }
         }
     }
