@@ -43,7 +43,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Rust ツールチェーン（gpui の MSRV 1.100）
         run: |
@@ -65,7 +65,7 @@ jobs:
             libwayland-dev libvulkan-dev \
             libfontconfig-dev libfreetype-dev libzstd-dev libssl-dev
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: gpui -> target
 
