@@ -33,7 +33,11 @@ echo "===== betterleaks git --config .betterleaks.toml --redact --verbose (sourc
 # .betterleaksignore の fingerprint 例外も明示渡しする（cwd 非依存）。
 # 設定側の Expr filter が path + rule + test 行に限定した false positive 除外を担当する。
 rc=0
-betterleaks git "$source_dir" --config "$config_file" --redact --verbose --gitleaks-ignore-path "$source_dir" || rc=$?
+if [ -f "$source_dir/.betterleaksignore" ]; then
+	betterleaks git "$source_dir" --config "$config_file" --redact --verbose --gitleaks-ignore-path "$source_dir/.betterleaksignore" || rc=$?
+else
+	betterleaks git "$source_dir" --config "$config_file" --redact --verbose || rc=$?
+fi
 if ((rc != 0)); then
 	echo "ERROR: Betterleaks がシークレットを検出しました、または走査に失敗しました (rc=$rc)" >&2
 	exit "$rc"
