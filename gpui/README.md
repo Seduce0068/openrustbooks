@@ -12,7 +12,7 @@ GPUI はネイティブ图形スタックと MSRV 1.100 を要求するため、
 
 ## 依存
 
-- `gpui-pre` / `gpui-pre-platform` 0.3.12（Zed スナップショット、公式 gpui 0.2.2 は Linux でビルド失敗）
+- `gpui` / `gpui_platform` 0.3.0（公式 gpui 0.3 系。Cargo.toml と Cargo.lock の実値）
 - `openrustbooks-core`（path 依存、EPUB/ZIP 解析・サニタイズ・設定型を再利用）
 
 ## 起動
@@ -40,7 +40,7 @@ cargo run --locked -- /path/to/book.epub
 
 ## 検証
 
-`gpui-pre` の `test-support` feature を dev-dependency として有効化すると、
+`gpui` の `test-support` feature を dev-dependency として有効化すると、
 `#[gpui::test]` と `TestAppContext` でウィンドウを生成し、
 `Window::painted_quads()` からラスタライズ前の描画クワッドを検証できます。
 `reader.rs` には描画色・パス未指定時のステータス・2 章 EPUB での左右キー移動
