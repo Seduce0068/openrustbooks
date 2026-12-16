@@ -59,8 +59,6 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
 
     let mut hunks = Vec::new();
     let mut stats = DiffStats::default();
-    let mut old_line_num = 0;
-    let mut new_line_num = 0;
 
     // Use grouped_ops with context of 3 lines
     for group in diff.grouped_ops(3).iter() {
@@ -73,21 +71,22 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
 
         for op in group {
             let tag = op.tag();
+            let old_range = op.old_range();
+            let new_range = op.new_range();
 
             match tag {
                 DiffTag::Equal => {
-                    let (old_start, old_end) = (op.old_range().start, op.old_range().end);
-                    let len = old_end - old_start;
+                    let len = old_range.len();
 
                     for i in 0..len {
+                        let old_line_num = old_range.start + i + 1;
+                        let new_line_num = new_range.start + i + 1;
                         if first {
-                            hunk_old_start = old_line_num + 1;
-                            hunk_new_start = new_line_num + 1;
+                            hunk_old_start = old_line_num;
+                            hunk_new_start = new_line_num;
                             first = false;
                         }
-                        let line_content = diff.old_slice(old_start + i).unwrap_or_default();
-                        old_line_num += 1;
-                        new_line_num += 1;
+                        let line_content = diff.old_slice(old_range.start + i).unwrap_or_default();
                         hunk_old_lines += 1;
                         hunk_new_lines += 1;
                         stats.unchanged += 1;
@@ -100,17 +99,16 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
                     }
                 }
                 DiffTag::Insert => {
-                    let (new_start, new_end) = (op.new_range().start, op.new_range().end);
-                    let len = new_end - new_start;
+                    let len = new_range.len();
 
                     for i in 0..len {
+                        let new_line_num = new_range.start + i + 1;
                         if first {
-                            hunk_old_start = old_line_num + 1;
-                            hunk_new_start = new_line_num + 1;
+                            hunk_old_start = old_range.start + 1;
+                            hunk_new_start = new_line_num;
                             first = false;
                         }
-                        let line_content = diff.new_slice(new_start + i).unwrap_or_default();
-                        new_line_num += 1;
+                        let line_content = diff.new_slice(new_range.start + i).unwrap_or_default();
                         hunk_new_lines += 1;
                         stats.additions += 1;
                         hunk_lines.push(DiffLine {
@@ -122,18 +120,16 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
                     }
                 }
                 DiffTag::Delete => {
-                    let (old_start, old_end) = (op.old_range().start, op.old_range().end);
-                    let (_, _) = (op.new_range().start, op.new_range().end);
-                    let len = old_end - old_start;
+                    let len = old_range.len();
 
                     for i in 0..len {
+                        let old_line_num = old_range.start + i + 1;
                         if first {
-                            hunk_old_start = old_line_num + 1;
-                            hunk_new_start = new_line_num + 1;
+                            hunk_old_start = old_line_num;
+                            hunk_new_start = new_range.start + 1;
                             first = false;
                         }
-                        let line_content = diff.old_slice(old_start + i).unwrap_or_default();
-                        old_line_num += 1;
+                        let line_content = diff.old_slice(old_range.start + i).unwrap_or_default();
                         hunk_old_lines += 1;
                         stats.deletions += 1;
                         hunk_lines.push(DiffLine {
@@ -146,20 +142,19 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
                 }
                 DiffTag::Replace => {
                     // Replace is a delete + insert pair
-                    let (old_start, old_end) = (op.old_range().start, op.old_range().end);
-                    let (new_start, new_end) = (op.new_range().start, op.new_range().end);
-                    let old_len = old_end - old_start;
-                    let new_len = new_end - new_start;
+                    let old_len = old_range.len();
+                    let new_len = new_range.len();
+
+                    if first && (old_len > 0 || new_len > 0) {
+                        hunk_old_start = old_range.start + 1;
+                        hunk_new_start = new_range.start + 1;
+                        first = false;
+                    }
 
                     // Handle as delete
                     for i in 0..old_len {
-                        if first {
-                            hunk_old_start = old_line_num + 1;
-                            hunk_new_start = new_line_num + 1;
-                            first = false;
-                        }
-                        let line_content = diff.old_slice(old_start + i).unwrap_or_default();
-                        old_line_num += 1;
+                        let old_line_num = old_range.start + i + 1;
+                        let line_content = diff.old_slice(old_range.start + i).unwrap_or_default();
                         hunk_old_lines += 1;
                         stats.deletions += 1;
                         hunk_lines.push(DiffLine {
@@ -172,7 +167,7 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
 
                     // Handle as insert
                     for i in 0..new_len {
-                        new_line_num += 1;
+                        let new_line_num = new_range.start + i + 1;
                         hunk_new_lines += 1;
                         stats.additions += 1;
                         hunk_lines.push(DiffLine {
@@ -180,7 +175,7 @@ pub fn compute(old: &str, new: &str) -> DiffResult {
                             old_line_number: None,
                             new_line_number: Some(new_line_num),
                             content: diff
-                                .new_slice(new_start + i)
+                                .new_slice(new_range.start + i)
                                 .unwrap_or_default()
                                 .to_string(),
                         });
@@ -226,7 +221,11 @@ pub fn render_unified(diff: &DiffResult, _context_lines: usize) -> String {
                 DiffTagWrapper::Delete => "-",
                 DiffTagWrapper::Replace => "!",
             };
-            output.push_str(&format!("{}{}\n", prefix, line.content));
+            output.push_str(prefix);
+            output.push_str(&line.content);
+            if !line.content.ends_with('\n') {
+                output.push('\n');
+            }
         }
     }
 
@@ -298,8 +297,8 @@ pub fn render_side_by_side(diff: &DiffResult) -> (String, String) {
         for line in &hunk.lines {
             match line.tag {
                 DiffTagWrapper::Equal => {
-                    old_line += 1;
-                    new_line += 1;
+                    old_line = line.old_line_number.unwrap_or(old_line + 1);
+                    new_line = line.new_line_number.unwrap_or(new_line + 1);
                     left.push_str(&format!(
                         "<div class=\"diff-line equal\" data-line=\"{}\"><span class=\"lineno\">{}</span><span class=\"content\">{}</span></div>\n",
                         old_line, old_line, html_escape(&line.content)
@@ -310,7 +309,7 @@ pub fn render_side_by_side(diff: &DiffResult) -> (String, String) {
                     ));
                 }
                 DiffTagWrapper::Insert => {
-                    new_line += 1;
+                    new_line = line.new_line_number.unwrap_or(new_line + 1);
                     left.push_str("<div class=\"diff-line empty\" data-line=\"\"><span class=\"lineno\"></span><span class=\"content\"></span></div>\n");
                     right.push_str(&format!(
                         "<div class=\"diff-line insert\" data-line=\"{}\"><span class=\"lineno\">{}</span><span class=\"content\">{}</span></div>\n",
@@ -318,7 +317,7 @@ pub fn render_side_by_side(diff: &DiffResult) -> (String, String) {
                     ));
                 }
                 DiffTagWrapper::Delete => {
-                    old_line += 1;
+                    old_line = line.old_line_number.unwrap_or(old_line + 1);
                     left.push_str(&format!(
                         "<div class=\"diff-line delete\" data-line=\"{}\"><span class=\"lineno\">{}</span><span class=\"content\">{}</span></div>\n",
                         old_line, old_line, html_escape(&line.content)
@@ -327,8 +326,8 @@ pub fn render_side_by_side(diff: &DiffResult) -> (String, String) {
                 }
                 DiffTagWrapper::Replace => {
                     // Show as delete on left, insert on right
-                    old_line += 1;
-                    new_line += 1;
+                    old_line = line.old_line_number.unwrap_or(old_line + 1);
+                    new_line = line.new_line_number.unwrap_or(new_line + 1);
                     left.push_str(&format!(
                         "<div class=\"diff-line delete\" data-line=\"{}\"><span class=\"lineno\">{}</span><span class=\"content\">{}</span></div>\n",
                         old_line, old_line, html_escape(&line.content)
@@ -437,5 +436,93 @@ mod tests {
     #[test]
     fn html_escape_leaves_plain_text_unchanged() {
         assert_eq!(html_escape("plain text 123"), "plain text 123");
+    }
+
+    #[test]
+    fn compute_preserves_true_line_numbers_for_mid_file_and_multi_hunk_changes() {
+        let old_lines: Vec<String> = (1..=25).map(|i| format!("line {i}")).collect();
+        let mut new_lines = old_lines.clone();
+        // Two changes far enough apart (> 6 unchanged lines) to produce two hunks,
+        // and the first change is well past line 1 so leading lines are skipped.
+        new_lines[9] = "line 10 changed".to_string(); // 1-based line 10
+        new_lines.insert(20, "inserted before 21".to_string()); // shifts subsequent new lines +1
+        new_lines[21] = "line 21 changed".to_string(); // old line 21 -> new line 22
+        let old = format!("{}\n", old_lines.join("\n"));
+        let new = format!("{}\n", new_lines.join("\n"));
+
+        let result = compute(&old, &new);
+        assert_eq!(result.hunks.len(), 2, "expected two separate hunks");
+
+        // First hunk covers 3 context lines before line 10: starts at line 7.
+        let first = &result.hunks[0];
+        assert_eq!(first.old_start, 7);
+        assert_eq!(first.new_start, 7);
+        let deleted = first
+            .lines
+            .iter()
+            .find(|l| l.tag == DiffTagWrapper::Delete)
+            .expect("delete line in first hunk");
+        assert_eq!(deleted.old_line_number, Some(10));
+        assert_eq!(deleted.new_line_number, None);
+        let inserted = first
+            .lines
+            .iter()
+            .find(|l| l.tag == DiffTagWrapper::Insert)
+            .expect("insert line in first hunk");
+        assert_eq!(inserted.old_line_number, None);
+        assert_eq!(inserted.new_line_number, Some(10));
+
+        // Second hunk covers 3 context lines before old line 21: starts at line 18.
+        let second = &result.hunks[1];
+        assert_eq!(second.old_start, 18);
+        assert_eq!(second.new_start, 18);
+        let second_del = second
+            .lines
+            .iter()
+            .find(|l| l.tag == DiffTagWrapper::Delete)
+            .expect("delete line in second hunk");
+        assert_eq!(second_del.old_line_number, Some(21));
+        let trailing_equal = second.lines.last().expect("trailing context");
+        assert_eq!(trailing_equal.tag, DiffTagWrapper::Equal);
+        assert_eq!(trailing_equal.old_line_number, Some(24));
+        assert_eq!(trailing_equal.new_line_number, Some(25));
+
+        // Side-by-side HTML must also carry the true line numbers rather than 1..N.
+        let (left, right) = render_side_by_side(&result);
+        assert!(left.contains(r#"data-line="7""#));
+        assert!(left.contains(r#"data-line="21""#));
+        assert!(right.contains(r#"data-line="25""#));
+        assert!(!left.contains(r#"data-line="1""#));
+    }
+
+    #[test]
+    fn render_unified_does_not_double_newlines() {
+        let diff = compute("a\nb\n", "a\nc\n");
+        let unified = render_unified(&diff, 3);
+        assert!(unified.contains("@@ -1,2 +1,2 @@\n"));
+        assert!(unified.contains(" a\n-b\n+c\n"));
+        assert!(!unified.contains("\n\n"));
+    }
+
+    #[test]
+    fn render_html_escapes_content_and_sets_line_numbers() {
+        let old = (1..=10).map(|i| format!("l{i}\n")).collect::<String>();
+        let new = old.replace("l8\n", "<script>&</script>\n");
+        let diff = compute(&old, &new);
+        let html = render_html(&diff);
+        assert!(html.contains("@@ -5,6 +5,6 @@"));
+        assert!(html.contains(r#"data-old="8" data-new="""#));
+        assert!(html.contains(r#"data-old="" data-new="8""#));
+        assert!(html.contains("&lt;script&gt;&amp;&lt;/script&gt;"));
+        assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn inline_diff_merges_adjacent_segments() {
+        let segs = inline_diff("hello world", "hello rust");
+        assert_eq!(segs[0].tag, DiffTagWrapper::Equal);
+        assert_eq!(segs[0].content, "hello ");
+        assert!(segs.iter().any(|s| s.tag == DiffTagWrapper::Delete));
+        assert!(segs.iter().any(|s| s.tag == DiffTagWrapper::Insert));
     }
 }
