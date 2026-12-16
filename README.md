@@ -25,7 +25,7 @@ openrustbooks/
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
 │       ├── 0011-web-epub-reader.md
-│       └── ...                   # 全 363 件。一覧は docs/decisions/index.md
+│       └── ...                   # 全 368 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -105,8 +105,7 @@ openrustbooks/
   update_config_patch / config.toml 永続化を検証済み（検証時点の Tauri CLI 2.12.5、ADR-0282）。
   WebdriverIO による独立 E2E ゲートも運用中（ADR-0283、
   [WebdriverIO 実 WebView E2E](docs/runbook-webdriver.md)）。
-- **AI支援 (設計段階)**: Markdown生成・修正・リファクタリング +
-  `rumdl`品質保証
+- **AI支援（desktopのみ実装済み）**: Markdown生成・修正・リファクタリング（ADR-0361で generate/refine を desktop UI へ接続済み。ブラウザでは無効。実プロバイダへの送信検証は未実施）+ `rumdl` 品質保証
 - **クロスプラットフォーム**: デスクトップ (Tauri) + ブラウザ (Wasm)
 - **GPUI 版（プロトタイプ）**: 独立 workspace の `gpui/` に EPUB のプレーンテキスト表示を実装（ADR-0354）。
   章移動は左右矢印キー、ボタンはマウス操作。Tab キーバインドは未実装。
@@ -133,6 +132,7 @@ openrustbooks/
 ### 前提条件
 
 - Rust 1.95+ (2024 edition)。`parking_lot` / `lock_api` の MSRV に合わせる
+  - 例外: `gpui/` のみ Rust 1.100（MSRV）・専用ワークフロー（`.github/workflows/gpui.yml`）と `scripts/verify-gpui.sh` を使う。
 - Trunk (`cargo install trunk`, または各ディストリビューションのパッケージ)
 - `wasm32-unknown-unknown` ターゲット (`rustup target add wasm32-unknown-unknown`)
 - `wasm-bindgen` CLI (Trunk は通常自動取得する。取得できない環境では
@@ -941,6 +941,11 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [0361-ai-desktop-ui](docs/decisions/0361-ai-desktop-ui.md) — AI generate / refine の desktop UI 接続。
 - [0362-document-open-stage2](docs/decisions/0362-document-open-stage2.md) — FileTree から文書編集へ接続。
 - [0363-save-document-ui](docs/decisions/0363-save-document-ui.md) — 下書きを desktop の save_document へ昇格。
+- [0364-sw-cache-versioning-and-csp](docs/decisions/0364-sw-cache-versioning-and-csp.md) — Service Worker のキャッシュ名をビルドハッシュへ連動させ CSP を強化。
+- [0365-desktop-lib-split-and-dead-code](docs/decisions/0365-desktop-lib-split-and-dead-code.md) — desktop を lib/main へ分離し dead_code の全 package 許可を撤廃。
+- [0366-gpui-render-state-and-ci](docs/decisions/0366-gpui-render-state-and-ci.md) — GPUI ビューアの描画割当を削減し CI へ配線。
+- [0367-android-jdk-detection](docs/decisions/0367-android-jdk-detection.md) — Android スクリプトの JDK 検出を単一規則へ統一。
+- [0368-wdio-stage2-roundtrip-e2e](docs/decisions/0368-wdio-stage2-roundtrip-e2e.md) — Stage 2 の FileTree→編集→保存ラウンドトリップを WDIO E2E で検証。
   - iOS は PWA、Android はアプリ版、320px / 44px / safe-area 対応の決定。
   - Document / FileEntry を IPC 境界用 View へ変換し、絶対パスとパス由来 id を JS へ出さない決定。
   - 既知 advisory 警告を ID と有効期限で管理し、新規 ID / 期限切れを fail-closed で拒否する決定。

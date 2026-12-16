@@ -6,7 +6,7 @@
 # updater-honesty / capability-scope / tauri-plugin-config / config-dto-contract /
 # wasm32 core / wasm32 web）。さらに wasm-bindgen-test を
 # Node 上で実行する wasm-pack test を末尾に置く（verify.sh の wasm-test と同じスクリプト）。
-# audit / trunk build + E2E / WDIO / 配布保持は verify.sh 側のゲート。
+# audit は共通ワークフローの audit:true 入力で実行する。trunk build + E2E / WDIO / 配布保持は verify.sh 側のゲート。
 # Betterleaks（rev v1.10.1）は local では pre-commit を主軸とし、CI では extra_gates の
 # 末尾で pinned install（checksums.txt による sha256 検証）-> check-secrets.sh を実行して
 # 最終ゲートとする。インストール失敗やシークレット検出時は fail-closed。
