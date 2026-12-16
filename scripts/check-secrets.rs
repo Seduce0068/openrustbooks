@@ -93,16 +93,18 @@ fn main() -> ExitCode {
         source_dir.display()
     );
 
-    let status = Command::new("betterleaks")
-        .arg("git")
+    let mut cmd = Command::new("betterleaks");
+    cmd.arg("git")
         .arg(&source_dir)
         .arg("--config")
         .arg(&config_file)
         .arg("--redact")
-        .arg("--verbose")
-        .arg("--gitleaks-ignore-path")
-        .arg(&source_dir)
-        .status();
+        .arg("--verbose");
+    let ignore_file = source_dir.join(".betterleaksignore");
+    if ignore_file.is_file() {
+        cmd.arg("--gitleaks-ignore-path").arg(&ignore_file);
+    }
+    let status = cmd.status();
 
     match status {
         Ok(s) => {
