@@ -433,9 +433,14 @@ pub struct OllamaClient {
 impl OllamaClient {
     pub async fn new(config: &OllamaConfig, timeout_secs: u64) -> CoreResult<Self> {
         validate_base_url(&config.base_url, ProviderKind::Ollama)?;
+        Self::new_unchecked(config, timeout_secs)
+    }
 
+    fn new_unchecked(config: &OllamaConfig, timeout_secs: u64) -> CoreResult<Self> {
         // timeout は AiConfig.timeout_secs（既定 60 秒）を呼び出し側から受け取る。
+        // ループバック検証（validate_base_url）をリダイレクトで迂回されないよう無効化する。
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(timeout_secs))
             .build()
             .map_err(|e| CoreError::ai_provider(e.to_string()))?;
@@ -448,7 +453,7 @@ impl OllamaClient {
 
         Ok(Self {
             client,
-            base_url: config.base_url.clone(),
+            base_url: config.base_url.trim_end_matches('/').to_string(),
             model: config.model.clone(),
             tokenizer,
             options,
@@ -472,13 +477,10 @@ impl AiClient for OllamaClient {
             .json(&request)
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
             .map_err(|e| CoreError::ai_provider(e.to_string()))?;
+        let response = ensure_ollama_success(response)?;
 
-        let result: serde_json::Value = response
-            .json()
-            .await
-            .map_err(|e| CoreError::ai_provider(e.to_string()))?;
+        let result = read_ollama_json_bounded(response, MAX_OLLAMA_RESPONSE_BYTES).await?;
 
         let content = ollama_response_content(&result)?;
         let tokens_used = self.count_tokens(&content)?;
@@ -503,8 +505,8 @@ impl AiClient for OllamaClient {
             .json(&request)
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
             .map_err(|e| CoreError::ai_provider(e.to_string()))?;
+        let response = ensure_ollama_success(response)?;
 
         let stream = response.bytes_stream();
         Ok(Box::new(OllamaTokenStream {
@@ -526,6 +528,47 @@ impl AiClient for OllamaClient {
 }
 
 /// 未解析行の最大バイト数。超過時は fail-closed（際限ないバッファ増加を防ぐ）。
+/// 非ストリーミング Ollama 応答の最大バイト数（4 MiB）。
+const MAX_OLLAMA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// 3xx リダイレクトを含む非 2xx 応答を fail-closed で拒否する。
+fn ensure_ollama_success(response: reqwest::Response) -> CoreResult<reqwest::Response> {
+    if response.status().is_redirection() {
+        return Err(CoreError::ai_provider(
+            "Ollama endpoint returned a redirect, which is not allowed",
+        ));
+    }
+    response
+        .error_for_status()
+        .map_err(|e| CoreError::ai_provider(e.to_string()))
+}
+
+/// Ollama 応答本文を上限つきで読み取り JSON としてパースする。
+async fn read_ollama_json_bounded(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> CoreResult<serde_json::Value> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return Err(CoreError::ai_provider("Ollama response exceeds size limit"));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| CoreError::ai_provider(e.to_string()))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(CoreError::ai_provider("Ollama response exceeds size limit"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf)
+        .map_err(|_| CoreError::ai_provider("Ollama returned invalid JSON response"))
+}
+
 const MAX_PENDING_BYTES: usize = 1024 * 1024;
 
 /// Ollama token stream
@@ -1308,6 +1351,119 @@ mod tests {
         assert!(
             !message.contains("SHOULD_NOT_LEAK"),
             "秘密情報が漏れた: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ollama_client_rejects_redirects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut stream, _)) = listener.accept().await {
+                    let mut req_buf = [0u8; 1024];
+                    let _ = stream.read(&mut req_buf).await;
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let config = OllamaConfig {
+            base_url: format!("http://127.0.0.1:{port}"),
+            model: "llama3.2".to_string(),
+            ..OllamaConfig::default()
+        };
+        let client = OllamaClient::new_unchecked(&config, 5).unwrap();
+
+        let err = client
+            .complete("hello", 32, false)
+            .await
+            .expect_err("redirect must be rejected in complete");
+        assert!(err.to_string().contains("redirect"), "err: {err}");
+
+        let err = client
+            .stream_complete("hello", 32)
+            .await
+            .err()
+            .expect("redirect must be rejected in stream_complete");
+        assert!(err.to_string().contains("redirect"), "err: {err}");
+
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn ollama_complete_rejects_oversized_response() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf).await;
+                let total = MAX_OLLAMA_RESPONSE_BYTES + 64;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+            }
+        });
+
+        let config = OllamaConfig {
+            base_url: format!("http://127.0.0.1:{port}"),
+            model: "llama3.2".to_string(),
+            ..OllamaConfig::default()
+        };
+        let client = OllamaClient::new_unchecked(&config, 5).unwrap();
+        let err = client
+            .complete("hello", 32, false)
+            .await
+            .expect_err("oversized response must be rejected");
+        assert!(err.to_string().contains("exceeds size limit"), "err: {err}");
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn ollama_client_trims_trailing_slash_in_base_url() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 2048];
+            let n = stream.read(&mut req_buf).await.unwrap();
+            let req = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+            let body = r#"{"response":"ok"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            req
+        });
+
+        let config = OllamaConfig {
+            base_url: format!("http://127.0.0.1:{port}/"),
+            model: "llama3.2".to_string(),
+            ..OllamaConfig::default()
+        };
+        let client = OllamaClient::new_unchecked(&config, 5).unwrap();
+        let response = client.complete("hello", 32, false).await.unwrap();
+        assert_eq!(response.content, "ok");
+
+        let raw_req = server.await.unwrap();
+        let first_line = raw_req.lines().next().unwrap_or("");
+        assert!(
+            first_line.starts_with("POST /api/generate "),
+            "expected single slash path, got: {first_line}"
         );
     }
 }
