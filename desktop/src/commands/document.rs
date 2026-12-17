@@ -376,27 +376,21 @@ async fn restore_disk_on_conflict(path: &Path, backup: SavedBackup) -> CoreResul
 /// 保存前に元ファイルのバイト列を退避する。
 ///
 /// `NotFound` は新規ファイルとして扱い、それ以外の読み取り失敗は fail-closed で拒否する。
-/// 巨大ファイルを丸ごとメモリへ載せないよう、read 前後にサイズ上限を検査する。
+/// 単一の開いたファイルハンドル上で有界読み取りを行い、巨大ファイルや TOCTOU での
+/// メモリ超過を防ぐ。
 async fn backup_existing_file(path: &Path) -> CoreResult<SavedBackup> {
     #[cfg(test)]
     if test_hooks::FAIL_NEXT_BACKUP_METADATA.replace(false) {
         return Err(CoreError::storage("injected backup metadata failure"));
     }
 
-    let metadata = match tokio::fs::metadata(path).await {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(SavedBackup::Absent);
+    match read_bytes_bounded(path, DEFAULT_MAX_READ_BYTES).await {
+        Ok(bytes) => Ok(SavedBackup::Bytes(bytes)),
+        Err(CoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(SavedBackup::Absent)
         }
-        Err(error) => return Err(CoreError::Io(error)),
-    };
-    // 内容を 1 バイトも読まずに上限超過を拒否する（fail-closed）。
-    validate_read_size(metadata.len(), DEFAULT_MAX_READ_BYTES)?;
-
-    let bytes = tokio::fs::read(path).await.map_err(CoreError::Io)?;
-    // read 中にファイルが増大した場合も fail-closed で拒否する（TOCTOU 対策）。
-    validate_read_size(bytes.len() as u64, DEFAULT_MAX_READ_BYTES)?;
-    Ok(SavedBackup::Bytes(bytes))
+        Err(error) => Err(error),
+    }
 }
 
 /// 読み取りサイズ超過を拒否する際の固定文言。
@@ -413,15 +407,34 @@ fn validate_read_size(size: u64, limit: u64) -> CoreResult<()> {
     }
 }
 
-/// `read_to_string` の前に `metadata.len()` を検査する。
+/// 単一の開いたファイルハンドル上でサイズ上限を検査しつつバイト列を読み取る（TOCTOU 対策）。
 ///
-/// 内容を 1 バイトも読まずに、上限超過を `CoreError::validation` で拒否する。
-async fn ensure_readable_size(path: &Path, limit: u64) -> CoreResult<()> {
-    let size = tokio::fs::metadata(path)
+/// `file.metadata().len()` で 1 バイトも読まずに上限超過を拒否したうえで、
+/// `AsyncReadExt::take(limit.saturating_add(1))` により読み取り量自体を有界化する。
+/// 読み取り中にファイルが増大しても上限超のメモリを確保しない。
+async fn read_bytes_bounded(path: &Path, limit: u64) -> CoreResult<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+
+    let file = tokio::fs::File::open(path).await.map_err(CoreError::Io)?;
+    let metadata = file.metadata().await.map_err(CoreError::Io)?;
+    // 内容を 1 バイトも読まずに上限超過を拒否する（fail-closed）。
+    validate_read_size(metadata.len(), limit)?;
+
+    let mut bytes = Vec::new();
+    let mut limited = file.take(limit.saturating_add(1));
+    limited
+        .read_to_end(&mut bytes)
         .await
-        .map_err(CoreError::Io)?
-        .len();
-    validate_read_size(size, limit)
+        .map_err(CoreError::Io)?;
+    validate_read_size(bytes.len() as u64, limit)?;
+    Ok(bytes)
+}
+
+/// 単一の開いたファイルハンドル上でサイズ上限を検査しつつ UTF-8 テキストを読み取る。
+async fn read_string_bounded(path: &Path, limit: u64) -> CoreResult<String> {
+    let bytes = read_bytes_bounded(path, limit).await?;
+    String::from_utf8(bytes)
+        .map_err(|error| CoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
 }
 
 /// `open_document` の本体。generic の `AppHandle<R>` を使い、test からも同じ経路で呼べるようにする。
@@ -436,18 +449,10 @@ async fn open_document_impl<R: tauri::Runtime>(
         .map_err(ipc_error)?
         .path;
 
-    // 巨大ファイルを read_to_string する前にサイズを確認して拒否する（fail-closed）。
-    ensure_readable_size(&path_buf, DEFAULT_MAX_READ_BYTES)
+    // 単一の開いたファイルハンドル上でサイズ上限を検査しつつ有界読み取りする（TOCTOU 対策）。
+    let content = read_string_bounded(&path_buf, DEFAULT_MAX_READ_BYTES)
         .await
         .map_err(ipc_error)?;
-
-    // Read file content
-    let content = tokio::fs::read_to_string(&path_buf)
-        .await
-        .map_err(|e| ipc_error(CoreError::Io(e)))?;
-
-    // 読み取り中にサイズが増えた場合も fail-closed で拒否する（TOCTOU 対策）。
-    validate_read_size(content.len() as u64, DEFAULT_MAX_READ_BYTES).map_err(ipc_error)?;
 
     // Detect format
     let format =
@@ -1135,15 +1140,15 @@ mod tests {
         assert!(!rendered.contains("256"));
     }
 
-    /// 実ファイルの `metadata.len()` が上限を超えた場合、内容を読まずに拒否すること。
+    /// 実ファイルが上限を超えた場合、単一ハンドル上の有界読み取りでパス・サイズを漏らさず拒否すること。
     #[tokio::test]
-    async fn ensure_readable_size_rejects_oversized_file_without_path_or_size() {
+    async fn read_string_bounded_rejects_oversized_file_without_path_or_size() {
         let temp = TempRoot::new();
         let file_name = "secret-note.md";
         let path = temp.path.join(file_name);
         fs::write(&path, b"0123456789").unwrap();
 
-        let error = ensure_readable_size(&path, 4)
+        let error = read_string_bounded(&path, 4)
             .await
             .expect_err("4 バイト超のファイルは拒否される");
         let rendered = error.to_string();
@@ -1154,9 +1159,16 @@ mod tests {
         assert!(!rendered.contains('4'));
 
         // 上限ちょうどは許可される。
-        ensure_readable_size(&path, 10)
+        let loaded = read_string_bounded(&path, 10)
             .await
             .expect("上限ちょうどは許可される");
+        assert_eq!(loaded, "0123456789");
+
+        // 1 バイト超過は拒否される。
+        let one_over = read_bytes_bounded(&path, 9)
+            .await
+            .expect_err("1 バイト超過は拒否される");
+        assert!(one_over.to_string().contains(READ_SIZE_EXCEEDED_MESSAGE));
     }
 
     /// `open_document` と同じ構築経路、`save_document` と同じ `full_text` で

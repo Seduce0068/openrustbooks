@@ -126,7 +126,7 @@ impl PromptRegistry {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("hbs") {
-                let content = std::fs::read_to_string(&path)?;
+                let content = read_template_file_bounded(&path, MAX_PROMPT_TEMPLATE_BYTES)?;
                 let Some(prompt_type) = custom_template_prompt_type(&content, &path) else {
                     continue;
                 };
@@ -242,6 +242,39 @@ impl PromptRegistry {
     pub fn add_custom(&mut self, template: PromptTemplate) {
         self.custom_templates.insert(template.id.clone(), template);
     }
+}
+
+/// カスタム `.hbs` テンプレート 1 ファイルあたりの読み取り上限（1 MiB）。
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_PROMPT_TEMPLATE_BYTES: u64 = 1024 * 1024;
+
+/// カスタム `.hbs` テンプレートを単一の開いたファイルハンドル上で上限付き読み取りする。
+///
+/// `file.metadata().len()` による事前拒否と `Read::take(max_bytes + 1)` による
+/// 有界読み取りを組み合わせ、巨大ファイルや読み取り中の増大によるメモリ枯渇を防ぐ。
+#[cfg(not(target_arch = "wasm32"))]
+fn read_template_file_bounded(path: &Path, max_bytes: u64) -> CoreResult<String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.len() > max_bytes {
+        return Err(CoreError::validation(format!(
+            "Prompt template exceeds maximum allowed size of {max_bytes} bytes"
+        )));
+    }
+
+    let mut bytes = Vec::new();
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    limited.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(CoreError::validation(format!(
+            "Prompt template exceeds maximum allowed size of {max_bytes} bytes"
+        )));
+    }
+
+    String::from_utf8(bytes)
+        .map_err(|error| CoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
 }
 
 /// カスタム `.hbs` ファイルの種別を決める。TOML front matter の
@@ -815,6 +848,49 @@ mod tests {
             !rendered.contains("Generate only the Markdown content"),
             "{rendered}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn read_template_file_bounded_enforces_size_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "openrustbooks-prompt-test-{}-bounded",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("テスト用ディレクトリを作成できる");
+        let path = dir.join("generate.hbs");
+        std::fs::write(&path, "0123456789").expect("テンプレートを書き込める");
+
+        let exact = read_template_file_bounded(&path, 10).expect("上限ちょうどは読み込める");
+        assert_eq!(exact, "0123456789");
+
+        let err = read_template_file_bounded(&path, 9).expect_err("1 バイト超過は拒否される");
+        assert!(matches!(err, CoreError::Validation(_)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn load_custom_from_dir_rejects_oversized_hbs_template() {
+        let dir = std::env::temp_dir().join(format!(
+            "openrustbooks-prompt-test-{}-oversized",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("テスト用ディレクトリを作成できる");
+        let oversized = vec![b'a'; (MAX_PROMPT_TEMPLATE_BYTES as usize) + 1];
+        std::fs::write(dir.join("generate.hbs"), oversized).expect("巨大テンプレートを書き込める");
+
+        let mut registry =
+            PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        let err = registry
+            .load_custom_from_dir(&dir)
+            .expect_err("上限超過のテンプレートは拒否される");
+        assert!(matches!(err, CoreError::Validation(_)));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
