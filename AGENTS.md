@@ -41,6 +41,10 @@ MSRV 1.100 とネイティブ描画スタックを要求するため**独立 wor
 ## 検証
 
 ```bash
+# フル検証（fmt / 静的ゲート / test / clippy / wasm / trunk build / E2E / secrets）
+./scripts/verify.sh
+
+# 個別の基本ゲート
 cargo fmt --all -- --check
 cargo check --all-targets --locked
 cargo test --all-targets --locked
