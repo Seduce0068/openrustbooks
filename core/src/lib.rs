@@ -16,6 +16,7 @@ pub mod io;
 pub mod markdown;
 pub mod sanitize;
 pub mod wasm;
+pub mod web_novel;
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm::*;
@@ -30,6 +31,11 @@ pub use image_dimensions::{MAX_DIMENSION, image_dimensions};
 pub use io::{FileEntry, StorageBackend, StorageCapabilities};
 pub use markdown::render_markdown;
 pub use sanitize::sanitize_epub_html;
+pub use web_novel::{
+    EpisodeCacheEntry, FetchDecision, HostRateLimiter, NovelChapter, NovelMetadata,
+    PoliteFetchPolicy, WebNovelError, WritingDirection, build_epub3_bytes,
+    convert_aozora_ruby_to_html, is_auto_fetch_denied_host,
+};
 
 /// Initialize the core library (logging, panic hook for Wasm, etc.)
 pub fn init() {
