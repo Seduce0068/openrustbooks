@@ -40,6 +40,12 @@ mod reader_tap;
 mod reader_view;
 mod settings;
 mod storage;
+#[cfg(any(target_arch = "wasm32", test))]
+mod storage_history;
+#[cfg(any(target_arch = "wasm32", test))]
+mod storage_import_validation;
+#[cfg(test)]
+mod storage_tests;
 
 use pages::{AboutPage, EditorPage, HomePage, ReaderPage, SettingsPage};
 
