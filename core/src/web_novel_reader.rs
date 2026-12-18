@@ -323,7 +323,10 @@ fn extract_nested_html(
         if entry.is_dir() {
             continue;
         }
-        let clean = validate_entry_path(entry.name())?;
+        let raw_name = entry
+            .name()
+            .map_err(|e| WnrImportError::Zip(format!("nested {outer_name}[{i}]: {e}")))?;
+        let clean = validate_entry_path(&raw_name)?;
         if clean == outer_name {
             chosen_index = Some(i);
             break;
@@ -342,7 +345,10 @@ fn extract_nested_html(
     let entry = inner
         .by_index(idx)
         .map_err(|e| WnrImportError::Zip(format!("nested {outer_name}[{idx}]: {e}")))?;
-    let entry_name = entry.name().to_string();
+    let entry_name = entry
+        .name()
+        .map_err(|e| WnrImportError::Zip(format!("nested {outer_name}[{idx}]: {e}")))?
+        .into_owned();
     let html_bytes = read_bounded_bytes(
         entry,
         &entry_name,
@@ -378,7 +384,10 @@ pub fn extract_wnr_episode_zip(
         if entry.is_dir() {
             continue;
         }
-        let clean = validate_entry_path(entry.name())?.to_string();
+        let raw_name = entry
+            .name()
+            .map_err(|e| WnrImportError::Zip(format!("entry[{i}]: {e}")))?;
+        let clean = validate_entry_path(&raw_name)?.to_string();
         let Ok(ep_no) = clean.parse::<u32>() else {
             continue;
         };
@@ -465,7 +474,8 @@ mod tests {
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut writer = ZipWriter::new(&mut cursor);
-            let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
             for (name, data) in entries {
                 writer.start_file(*name, options).expect("start_file");
                 writer.write_all(data).expect("write_all");
@@ -528,7 +538,10 @@ mod tests {
             r#"<html><body><div id="wnr_pixiv_metadata">{"content":"第二話本文"}</div></body></html>"#
                 .as_bytes(),
         )]);
-        let inner1 = make_zip(&[("1", r#"<html><body><p>第一話本文</p></body></html>"#.as_bytes())]);
+        let inner1 = make_zip(&[(
+            "1",
+            r#"<html><body><p>第一話本文</p></body></html>"#.as_bytes(),
+        )]);
         let outer = make_zip(&[("/2", &inner2), ("/1", &inner1)]);
 
         let episodes = extract_wnr_episode_zip(&outer, &WnrZipLimits::default()).expect("extract");
@@ -574,8 +587,8 @@ mod tests {
         )
         .expect("build epub3");
         let book = EpubBook::open_owned(epub).expect("reopen epub3");
-        assert_eq!(book.metadata().title, "テスト作品");
-        assert_eq!(book.chapter_count(), 2);
+        assert_eq!(book.metadata().title.as_deref(), Some("テスト作品"));
+        assert_eq!(book.chapters().len(), 2);
         let ch0 = book.chapter_html(0).expect("ch0");
         assert!(ch0.contains("<ruby>吾輩<rt>わがはい</rt></ruby>"));
     }
