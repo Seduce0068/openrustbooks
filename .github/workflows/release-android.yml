@@ -1,0 +1,347 @@
+# Android 向け署名付き APK を v* タグ push または workflow_dispatch で
+# GitHub Releases へ公開する。手順は docs/runbook-mobile.md /
+# docs/runbook-release.md、決定は
+# docs/decisions/0369-android-signed-release-workflow.md を参照。
+name: Release Android
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '公開するタグ（例: v0.1.0）。空なら現在の ref 名'
+        required: false
+        type: string
+      dry_run:
+        description: 'ビルドと署名検証のみ行い Release は公開しない'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-android-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ビルド・署名・検証
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      INPUT_TAG: ${{ inputs.tag }}
+      CARGO_TERM_COLOR: always
+      # 既存の署名証明書（alias=upload）の SHA-256。apksigner の出力形式に合わせる。
+      EXPECTED_CERT_SHA256: 2c65719bf0a9a0231753b503b9c022889d9b5a92e319cc0d05d3a424bd9873e5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: タグとバージョンの整合を検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(python3 - <<'PY'
+          import tomllib
+          with open("Cargo.toml", "rb") as f:
+              print(tomllib.load(f)["workspace"]["package"]["version"])
+          PY
+          )"
+          tag="$RELEASE_TAG"
+          # ブランチ上の workflow_dispatch は Cargo の版をタグとして扱い、ビルドと
+          # 署名だけを検証できるようにする（Release 公開は下の条件でスキップされる）。
+          if [[ "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" && -z "${INPUT_TAG:-}" && "${GITHUB_REF_TYPE:-}" == "branch" ]]; then
+            tag="v${actual}"
+            echo "RELEASE_TAG=${tag}" >> "$GITHUB_ENV"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: タグは vX.Y.Z 形式である必要があります: ${tag}" >&2
+            exit 1
+          fi
+          expected="${tag#v}"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "ERROR: タグ ${tag} と Cargo workspace version ${actual} が一致しません" >&2
+            exit 1
+          fi
+          # desktop/tauri.conf.json に version を重複記載しない契約も含めて検査する。
+          bash scripts/check-version-consistency.sh
+          echo "version OK: ${tag} == ${actual}"
+
+      - name: JDK 21 を導入
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android SDK / NDK を準備
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "ERROR: Android SDK が見つかりません (ANDROID_HOME=${ANDROID_HOME:-})" >&2
+            exit 1
+          fi
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+          fi
+          if [[ -z "$sdkmanager" || ! -x "$sdkmanager" ]]; then
+            echo "ERROR: sdkmanager が見つかりません: $sdk_root" >&2
+            exit 1
+          fi
+          yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "platform-tools" \
+            "ndk;29.0.14206865"
+          ndk="$sdk_root/ndk/29.0.14206865"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            echo "ERROR: NDK が不完全です: $ndk" >&2
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+          } >> "$GITHUB_ENV"
+          echo "Android SDK: $sdk_root ($ndk)"
+
+      - name: Rust ツールチェーン (1.95.0) と target を導入
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup default 1.95.0
+          rustup target add aarch64-linux-android wasm32-unknown-unknown --toolchain 1.95.0
+          rustc --version
+          cargo --version
+
+      - name: trunk と tauri-cli を固定版で導入
+        shell: bash
+        env:
+          TRUNK_VERSION: 0.22.2
+          TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+          TAURI_CLI_VERSION: 2.12.6
+          TAURI_CLI_SHA256: 057983293b14d88b29331f96b2e57ce9780f887e7a0b76e255844924f83118dc
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          curl -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${TRUNK_SHA256}  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$tools" trunk
+          curl -fsSL -o "$RUNNER_TEMP/cargo-tauri.tgz" \
+            "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${TAURI_CLI_VERSION}/cargo-tauri-x86_64-unknown-linux-gnu.tgz"
+          echo "${TAURI_CLI_SHA256}  $RUNNER_TEMP/cargo-tauri.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-tauri.tgz" -C "$tools" cargo-tauri
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/trunk" --version
+          "$tools/cargo-tauri" --version
+
+      - name: Web 本番ビルド (trunk)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd web
+          trunk build --release --locked
+          test -f dist/index.html
+          find dist -maxdepth 1 -name '*_bg.wasm' -print -quit | grep -q .
+          echo "web/dist を生成しました"
+
+      - name: Android APK をビルド
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tauri android init --ci --skip-targets-install
+          # tauri.conf.json は version を持たない契約（Cargo workspace が単一情報源）のため、
+          # Android の versionName / versionCode にはタグ由来の版をビルド時だけ注入する。
+          # web/dist は前ステップで生成済みのため、beforeBuildCommand の再実行も止める。
+          version="${RELEASE_TAG#v}"
+          config="$(python3 -c 'import json, sys; print(json.dumps({"version": sys.argv[1], "build": {"beforeBuildCommand": "true"}}))' "$version")"
+          cargo tauri android build --ci --target aarch64 --apk \
+            -c "$config"
+          apk="$(find desktop/gen/android/app/build/outputs/apk -type f -name '*release-unsigned.apk' -print -quit)"
+          if [[ -z "$apk" || ! -f "$apk" ]]; then
+            echo "ERROR: unsigned release APK が見つかりません" >&2
+            find desktop/gen/android/app/build/outputs -maxdepth 5 -type f || true
+            exit 1
+          fi
+          echo "unsigned APK: $apk ($(stat -c %s "$apk") bytes)"
+
+      - name: 署名と検証
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "ERROR: 必須 Secret が未設定です: $name" >&2
+              exit 1
+            fi
+          done
+
+          umask 077
+          work="$RUNNER_TEMP/android-release"
+          mkdir -p "$work"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$work/keystore.jks"
+          chmod 600 "$work/keystore.jks"
+
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          unsigned="$(find desktop/gen/android/app/build/outputs/apk -type f -name '*release-unsigned.apk' -print -quit)"
+          [[ -f "$unsigned" ]] || { echo "ERROR: unsigned APK が見つかりません" >&2; exit 1; }
+
+          "$build_tools/zipalign" -f -p 4 "$unsigned" "$work/aligned.apk"
+          "$build_tools/apksigner" sign \
+            --ks "$work/keystore.jks" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$work/app-universal-release.apk" \
+            "$work/aligned.apk"
+
+          "$build_tools/apksigner" verify --verbose --print-certs \
+            "$work/app-universal-release.apk" | tee "$work/apksigner-verify.txt"
+          if ! grep -Fq "certificate SHA-256 digest: ${EXPECTED_CERT_SHA256}" "$work/apksigner-verify.txt"; then
+            echo "ERROR: 署名証明書の SHA-256 が期待値と一致しません" >&2
+            exit 1
+          fi
+          "$build_tools/aapt2" dump badging "$work/app-universal-release.apk" > "$work/aapt2-badging.txt"
+          head -n 3 "$work/aapt2-badging.txt"
+
+          expected_version="${RELEASE_TAG#v}"
+          python3 - "$work/aapt2-badging.txt" "$expected_version" <<'PY'
+          import re
+          import sys
+
+          text = open(sys.argv[1], encoding="utf-8").read()
+          m = re.search(
+              r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",
+              text,
+              re.M,
+          )
+          if not m:
+              sys.exit("ERROR: aapt2 badging から package 情報を取得できません")
+          name, code, version = m.groups()
+          if name != "com.openrustbooks.app":
+              sys.exit(f"ERROR: package が想定外です: {name}")
+          if version != sys.argv[2]:
+              sys.exit(f"ERROR: versionName がタグと一致しません: {version} != {sys.argv[2]}")
+          if not code.isdigit() or int(code) <= 0:
+              sys.exit(f"ERROR: versionCode が不正です: {code}")
+          print(f"badging OK: package={name} versionCode={code} versionName={version}")
+          PY
+
+          if ! grep -Fq "APK Signature Scheme v2: true" "$work/apksigner-verify.txt" \
+            && ! grep -Fq "APK Signature Scheme v3: true" "$work/apksigner-verify.txt"; then
+            echo "ERROR: v2/v3 署名が確認できません" >&2
+            exit 1
+          fi
+
+          out="$RUNNER_TEMP/release-out"
+          mkdir -p "$out"
+          cp "$work/app-universal-release.apk" "$out/app-universal-release.apk"
+          cp "$work/apksigner-verify.txt" "$work/aapt2-badging.txt" "$out/"
+          (cd "$out" && sha256sum app-universal-release.apk > SHA256SUMS.txt)
+          cat "$out/SHA256SUMS.txt"
+
+      - name: 一時 keystore と署名材料を削除（常時）
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/android-release"
+          if find "$RUNNER_TEMP" -maxdepth 3 \( -name '*.jks' -o -name '*.keystore' \) -print -quit | grep -q .; then
+            echo "ERROR: RUNNER_TEMP に keystore が残存しています" >&2
+            exit 1
+          fi
+          echo "temporary signing material removed"
+
+      - name: 署名済み APK と検証ログを保存
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-release
+          path: |
+            ${{ runner.temp }}/release-out/app-universal-release.apk
+            ${{ runner.temp }}/release-out/SHA256SUMS.txt
+            ${{ runner.temp }}/release-out/apksigner-verify.txt
+            ${{ runner.temp }}/release-out/aapt2-badging.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release 公開
+    needs: build
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) && (github.ref_type == 'tag' || inputs.tag != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-release
+          path: android-release
+
+      - name: SHA256 を検証
+        shell: bash
+        working-directory: android-release
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Release を作成または更新
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          ## Android 版 ${RELEASE_TAG}
+
+          openrustbooks の Android 向け署名済み APK です。
+
+          - ファイル: app-universal-release.apk（arm64-v8a 向け、署名済み）
+          - 検証値: SHA256SUMS.txt を同梱
+          - インストール: APK を直接開くか、Obtainium 等の更新管理アプリでこのリポジトリの Release を追跡する
+          - 注意: 署名鍵を変更した場合は旧版をアンインストールしてから導入する
+          EOF
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" android-release/app-universal-release.apk android-release/SHA256SUMS.txt --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$notes" --draft=false --prerelease=false --latest
+          else
+            gh release create "$RELEASE_TAG" android-release/app-universal-release.apk android-release/SHA256SUMS.txt \
+              --title "$RELEASE_TAG" --notes-file "$notes" --latest --verify-tag
+          fi
+          gh api "repos/${GH_REPO}/releases/tags/${RELEASE_TAG}" > "$RUNNER_TEMP/release.json"
+          python3 - "$RUNNER_TEMP/release.json" "$RELEASE_TAG" <<'PY'
+          import json
+          import sys
+
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          tag = sys.argv[2]
+          if data.get("tag_name") != tag:
+              sys.exit(f"ERROR: tag が一致しません: {data.get('tag_name')}")
+          if data.get("draft") is not False:
+              sys.exit("ERROR: Release が非ドラフトではありません")
+          assets = sorted(a["name"] for a in data.get("assets", []))
+          for required in ("app-universal-release.apk", "SHA256SUMS.txt"):
+              if required not in assets:
+                  sys.exit(f"ERROR: Release asset がありません: {required} (assets={assets})")
+          print(f"release OK: tag={tag} draft={data['draft']} assets={assets}")
+          PY
