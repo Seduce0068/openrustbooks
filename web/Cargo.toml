@@ -32,6 +32,7 @@ web-sys = { version = "0.3", features = [
     "HtmlCanvasElement", "CanvasRenderingContext2d",
     "BlobPropertyBag",
     "Event", "MouseEvent", "KeyboardEvent", "InputEvent",
+    "Selection", "Text",
     "TouchEvent", "Touch", "TouchList",
     "DragEvent", "DataTransfer", "FocusEvent", "ClipboardEvent", "SubmitEvent",
     "Storage", "History",

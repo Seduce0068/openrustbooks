@@ -494,6 +494,28 @@
             cursor: pointer;
         }
 
+        .reader-search {
+            display: flex;
+            flex: 1 1 100%;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-xs);
+            padding-top: var(--spacing-xs);
+            border-top: 1px solid var(--color-border);
+        }
+
+        .reader-search-input {
+            min-width: min(14rem, 60vw);
+            max-width: 100%;
+        }
+
+        .reader-search-count {
+            min-width: 4ch;
+            color: var(--color-muted);
+            font-size: 0.875rem;
+            text-align: center;
+        }
+
         .reader-advanced-content {
             display: flex;
             flex-wrap: wrap;
@@ -706,6 +728,18 @@
             line-height: var(--reader-line-height, 1.8);
         }
 
+        .reader-search-hit {
+            border-radius: 2px;
+            background: #fde68a;
+            color: #1a1a2e;
+        }
+
+        .reader-search-hit-active {
+            background: #f59e0b;
+            color: #111827;
+            outline: 2px solid #b45309;
+        }
+
         .reader-container.reader-font-0 { --reader-font-size: 1rem; }
         .reader-container.reader-font-1 { --reader-font-size: 1.125rem; }
         .reader-container.reader-font-2 { --reader-font-size: 1.25rem; }
@@ -764,6 +798,16 @@
             text-orientation: mixed;
         }
 
+        .reader-container.reader-sepia .reader-search-hit {
+            background: #f5d76e;
+            color: #3a2e22;
+        }
+
+        .reader-container.reader-sepia .reader-search-hit-active {
+            background: #e0a800;
+            color: #1f160c;
+        }
+
         .reader-container.reader-dragging .reader-content {
             outline: 2px dashed var(--color-primary);
             outline-offset: -4px;
@@ -796,6 +840,18 @@
         .reader-container.reader-dark .reader-html pre,
         html.dark .reader-html pre {
             background: #2a2a2a;
+        }
+
+        .reader-container.reader-dark .reader-search-hit,
+        html.dark .reader-search-hit {
+            background: #a16207;
+            color: #fef3c7;
+        }
+
+        .reader-container.reader-dark .reader-search-hit-active,
+        html.dark .reader-search-hit-active {
+            background: #f59e0b;
+            color: #111827;
         }
 
         .reader-html img {
