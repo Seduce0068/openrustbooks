@@ -5,6 +5,7 @@
 //! 2. 入れ子 ZIP（数値エントリ → HTML または入れ子 ZIP 内 HTML）の安全展開と本文抽出
 //! 3. `web_novel::build_epub3_bytes` への変換ブリッジ（fail-closed 上限・パス脱出拒否）
 
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,9 @@ use crate::web_novel::{
 
 /// カタログ CSV の想定ヘッダ列名。
 const EXPECTED_CSV_HEADERS: [&str; 5] = ["タイトル", "URL", "フォルダ", "ページ数", "未読件数"];
+
+/// カタログ CSV 入力の最大バイト数（16 MiB、fail-closed 上限）。
+pub const MAX_CATALOG_CSV_BYTES: usize = 16 * 1024 * 1024;
 
 /// 入れ子 ZIP 展開時の fail-closed 上限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,10 @@ pub struct NovelCatalogRow {
 pub enum NovelArchiveError {
     #[error("CSV が空です")]
     EmptyCsv,
+    #[error("CSV のサイズが上限 ({max} bytes) を超えています")]
+    CsvTooLarge { max: usize },
+    #[error("ZIP 内で重複するエピソード番号を検出しました: {episode}")]
+    DuplicateEpisode { episode: u32 },
     #[error("CSV ヘッダが想定形式（タイトル,URL,フォルダ,ページ数,未読件数）と一致しません: {0}")]
     InvalidHeader(String),
     #[error("CSV {line} 行目の列数が不正です（期待: 5, 実際: {count}）")]
@@ -153,6 +161,11 @@ fn parse_csv_records(input: &str) -> Vec<(usize, Vec<String>)> {
 
 /// カタログ CSV 文字列を解析して `NovelCatalogRow` 一覧を返す。
 pub fn parse_novel_catalog_csv(input: &str) -> Result<Vec<NovelCatalogRow>, NovelArchiveError> {
+    if input.len() > MAX_CATALOG_CSV_BYTES {
+        return Err(NovelArchiveError::CsvTooLarge {
+            max: MAX_CATALOG_CSV_BYTES,
+        });
+    }
     let records = parse_csv_records(input);
     let Some((_header_line, header)) = records.first() else {
         return Err(NovelArchiveError::EmptyCsv);
@@ -384,6 +397,7 @@ pub fn extract_nested_episode_zip(
 
     let mut remaining_total = limits.max_total_bytes;
     let mut episodes = Vec::new();
+    let mut seen_episodes = HashSet::new();
 
     for i in 0..archive.len() {
         let entry = archive
@@ -399,6 +413,9 @@ pub fn extract_nested_episode_zip(
         let Ok(ep_no) = clean.parse::<u32>() else {
             continue;
         };
+        if !seen_episodes.insert(ep_no) {
+            return Err(NovelArchiveError::DuplicateEpisode { episode: ep_no });
+        }
 
         let raw = read_bounded_bytes(
             entry,
@@ -609,5 +626,29 @@ mod tests {
         assert_eq!(book.chapters().len(), 2);
         let ch0 = book.chapter_html(0).expect("ch0");
         assert!(ch0.contains("<ruby>吾輩<rt>わがはい</rt></ruby>"));
+    }
+
+    #[test]
+    fn parse_novel_catalog_csv_rejects_oversized_input() {
+        let mut oversized = String::from("タイトル,URL,フォルダ,ページ数,未読件数\n");
+        oversized.push_str(&"a".repeat(MAX_CATALOG_CSV_BYTES));
+        assert!(matches!(
+            parse_novel_catalog_csv(&oversized),
+            Err(NovelArchiveError::CsvTooLarge {
+                max: MAX_CATALOG_CSV_BYTES
+            })
+        ));
+    }
+
+    #[test]
+    fn extract_nested_episode_zip_rejects_duplicate_episode_keys() {
+        let dup = make_zip(&[
+            ("1", b"<html><body><p>first</p></body></html>"),
+            ("/1", b"<html><body><p>second</p></body></html>"),
+        ]);
+        assert!(matches!(
+            extract_nested_episode_zip(&dup, &ArchiveImportLimits::default(), None),
+            Err(NovelArchiveError::DuplicateEpisode { episode: 1 })
+        ));
     }
 }

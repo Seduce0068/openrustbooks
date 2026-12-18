@@ -100,14 +100,30 @@ pub(crate) fn local_file_title(filename: &str) -> String {
     stem.trim().to_string()
 }
 
+/// ローカルテキスト／HTML 取り込みのサイズ上限（16 MiB、fail-closed）。
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) const LOCAL_NOVEL_FILE_MAX_BYTES: f64 = 16.0 * 1024.0 * 1024.0;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) const LOCAL_NOVEL_FILE_TOO_LARGE_MESSAGE: &str = "ファイルが大きすぎます。";
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) const LOCAL_NOVEL_FILE_READ_ERROR_MESSAGE: &str =
+    "ローカルファイルを読み込めませんでした。";
+
+/// `FileReader::read_as_text` の前に呼ぶ fail-closed なサイズ検査。
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn local_file_exceeds_limit(size: f64) -> bool {
+    !size.is_finite() || size < 0.0 || size > LOCAL_NOVEL_FILE_MAX_BYTES
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn read_selected_local_file(
     event: &web_sys::Event,
-    callback: impl Fn(String, String) + 'static,
+    callback: impl Fn(Result<(String, String), &'static str>) + 'static,
 ) {
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
-    let callback: std::rc::Rc<dyn Fn(String, String)> = std::rc::Rc::new(callback);
+    let callback: std::rc::Rc<dyn Fn(Result<(String, String), &'static str>)> =
+        std::rc::Rc::new(callback);
     let input = event
         .target()
         .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok());
@@ -117,33 +133,36 @@ pub(crate) fn read_selected_local_file(
     else {
         return;
     };
+    if local_file_exceeds_limit(file.size()) {
+        callback(Err(LOCAL_NOVEL_FILE_TOO_LARGE_MESSAGE));
+        return;
+    }
     let filename = file.name();
     let Ok(reader) = web_sys::FileReader::new() else {
-        callback(filename, String::new());
+        callback(Err(LOCAL_NOVEL_FILE_READ_ERROR_MESSAGE));
         return;
     };
     let reader_for_load = reader.clone();
     let name_for_load = filename.clone();
     let callback_for_load = std::rc::Rc::clone(&callback);
-    let onload = Closure::<dyn FnMut()>::new(move || {
+    let onload = Closure::once_into_js(move || {
         let raw = reader_for_load
             .result()
             .ok()
             .and_then(|value| value.as_string())
             .unwrap_or_default();
-        callback_for_load(name_for_load.clone(), raw);
+        callback_for_load(Ok((name_for_load, raw)));
     });
-    reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-    onload.forget();
+    reader.set_onload(Some(onload.unchecked_ref()));
     if reader.read_as_text(&file).is_err() {
-        callback(filename, String::new());
+        callback(Err(LOCAL_NOVEL_FILE_READ_ERROR_MESSAGE));
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn read_selected_local_file(
     _event: &web_sys::Event,
-    _callback: impl Fn(String, String) + 'static,
+    _callback: impl Fn(Result<(String, String), &'static str>) + 'static,
 ) {
 }
 
@@ -256,16 +275,21 @@ pub(crate) fn WebNovelConverter() -> impl IntoView {
         set_auto_split.set(checked);
     };
     let on_file_change = move |event: web_sys::Event| {
-        read_selected_local_file(&event, move |filename, raw| {
-            let text = local_file_import_text(&filename, &raw);
-            set_body.set(text);
-            if title.get_untracked().trim().is_empty() {
-                let stem = local_file_title(&filename);
-                if !stem.is_empty() {
-                    set_title.set(stem);
+        read_selected_local_file(&event, move |result| match result {
+            Ok((filename, raw)) => {
+                let text = local_file_import_text(&filename, &raw);
+                set_body.set(text);
+                if title.get_untracked().trim().is_empty() {
+                    let stem = local_file_title(&filename);
+                    if !stem.is_empty() {
+                        set_title.set(stem);
+                    }
                 }
+                set_status.set(format!("ローカルファイル「{filename}」を読み込みました。"));
             }
-            set_status.set(format!("ローカルファイル「{filename}」を読み込みました。"));
+            Err(message) => {
+                set_status.set(message.to_string());
+            }
         });
     };
     let on_convert = move |_: web_sys::MouseEvent| match build_local_epub(
@@ -363,7 +387,10 @@ pub(crate) fn split_rules(value: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod web_novel_converter_tests {
-    use super::{local_file_import_text, local_file_title, web_novel_filename};
+    use super::{
+        LOCAL_NOVEL_FILE_MAX_BYTES, local_file_exceeds_limit, local_file_import_text,
+        local_file_title, web_novel_filename,
+    };
 
     #[test]
     fn web_novel_filename_sanitizes_and_keeps_epub_extension() {
@@ -399,5 +426,16 @@ mod web_novel_converter_tests {
         assert_eq!(local_file_title("吾輩は猫である.txt"), "吾輩は猫である");
         assert_eq!(local_file_title("C:\\books\\novel.html"), "novel");
         assert_eq!(local_file_title("noext"), "noext");
+    }
+
+    #[test]
+    fn local_file_exceeds_limit_is_fail_closed() {
+        assert!(!local_file_exceeds_limit(0.0));
+        assert!(!local_file_exceeds_limit(LOCAL_NOVEL_FILE_MAX_BYTES));
+        assert!(local_file_exceeds_limit(LOCAL_NOVEL_FILE_MAX_BYTES + 1.0));
+        assert!(local_file_exceeds_limit(-1.0));
+        assert!(local_file_exceeds_limit(f64::NAN));
+        assert!(local_file_exceeds_limit(f64::INFINITY));
+        assert!(local_file_exceeds_limit(f64::NEG_INFINITY));
     }
 }

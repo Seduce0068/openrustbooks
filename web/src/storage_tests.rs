@@ -39,6 +39,10 @@ mod import_size_tests {
         assert!(!import_json_exceeds_limit(IMPORT_JSON_MAX_BYTES));
         assert!(import_json_exceeds_limit(IMPORT_JSON_MAX_BYTES + 1.0));
         assert!(!import_json_exceeds_limit(0.0));
+        assert!(import_json_exceeds_limit(-1.0));
+        assert!(import_json_exceeds_limit(f64::NAN));
+        assert!(import_json_exceeds_limit(f64::INFINITY));
+        assert!(import_json_exceeds_limit(f64::NEG_INFINITY));
 
         // raw.len() ベースの再チェックも境界で一致することを確認する。
         let at_limit = "x".repeat(IMPORT_JSON_MAX_BYTES as usize);
