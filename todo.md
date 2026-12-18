@@ -8,7 +8,7 @@ tags:
   - tasks
 generated:
   by: "gemini"
-  at: "2026-12-18T18:30:00+09:00"
+  at: "2026-12-18T18:45:00+09:00"
 status: "current"
 ---
 
@@ -46,6 +46,9 @@ status: "current"
 
 ## 完了
 
+- 2026-12-18: PR #34・#35 を反映。
+  - GPUI: 折りたたみ目次パネル（クリックで章移動、`g` キーで開閉）。
+  - Web: オフライン小説のローカル EPUB3 変換パネル（`core/src/wasm/web_novel.rs`、ダウンロード／すぐに開く）。
 - 2026-12-18: Wave 1〜3（PR #25〜#33）を反映。
   - パブリックドメイン EPUB サンプル 5 冊のカタログと SHA-256 検証付き取得スクリプト（`samples/README.md` / `scripts/fetch-samples.rs`）。
   - Web リーダー: セピアテーマ、縦書き、折りたたみ目次、集中モード、章内検索、モバイルタップゾーン、進捗バー、EPUB ドラッグ＆ドロップ。
