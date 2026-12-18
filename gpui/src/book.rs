@@ -98,12 +98,12 @@ pub fn toc_items(
         });
     }
     if items.is_empty() {
-        for (index, title) in titles.iter().enumerate().take(chapters.len()) {
-            let title = if title.trim().is_empty() {
-                format!("第 {} 章", index + 1)
-            } else {
-                title.trim().to_string()
-            };
+        for index in 0..chapters.len() {
+            let title = titles
+                .get(index)
+                .filter(|title| !title.trim().is_empty())
+                .map(|title| title.trim().to_string())
+                .unwrap_or_else(|| format!("第 {} 章", index + 1));
             items.push(TocItem {
                 index,
                 title: title.into(),
@@ -134,19 +134,23 @@ fn build_toc(book: &EpubBook) -> Vec<TocItem> {
         return Vec::new();
     }
     let entries = book.toc().unwrap_or_default();
-    let titles: Vec<String> =
-        if entries.is_empty() || entries.iter().any(|entry| entry.title.trim().is_empty()) {
-            (0..chapters.len())
-                .map(|index| {
-                    book.chapter_title(index)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| format!("第 {} 章", index + 1))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+    let needs_titles = entries.is_empty()
+        || entries.iter().any(|entry| entry.title.trim().is_empty())
+        || !entries
+            .iter()
+            .any(|entry| chapters.iter().any(|ch| ch.href == entry.href));
+    let titles: Vec<String> = if needs_titles {
+        (0..chapters.len())
+            .map(|index| {
+                book.chapter_title(index)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| format!("第 {} 章", index + 1))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     toc_items(&entries, chapters, &titles)
 }
 
@@ -304,6 +308,19 @@ mod tests {
         assert_eq!(fallback.len(), 2);
         assert_eq!(&*fallback[0].title, "第一章");
         assert_eq!(&*fallback[1].title, "第二章");
+
+        let unmatched = vec![EpubTocEntry {
+            title: "外の章".into(),
+            href: "OEBPS/other.xhtml".into(),
+            fragment: None,
+            depth: 0,
+        }];
+        let fallback_no_titles = toc_items(&unmatched, &chapters, &[]);
+        assert_eq!(fallback_no_titles.len(), 2);
+        assert_eq!(fallback_no_titles[0].index, 0);
+        assert_eq!(&*fallback_no_titles[0].title, "第 1 章");
+        assert_eq!(fallback_no_titles[1].index, 1);
+        assert_eq!(&*fallback_no_titles[1].title, "第 2 章");
     }
 
     #[test]
