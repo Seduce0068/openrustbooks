@@ -18,12 +18,26 @@ mod file_tree;
 mod pages;
 mod reader;
 mod reader_continuous;
+#[cfg(target_arch = "wasm32")]
+mod reader_controls;
+#[cfg(target_arch = "wasm32")]
+mod reader_history;
 mod reader_images;
+#[cfg(target_arch = "wasm32")]
+mod reader_interaction;
+#[cfg(target_arch = "wasm32")]
+mod reader_load;
 mod reader_navigation;
 mod reader_progress;
 mod reader_search;
 mod reader_settings;
+#[cfg(target_arch = "wasm32")]
+mod reader_setup;
+#[cfg(target_arch = "wasm32")]
+mod reader_state;
 mod reader_tap;
+#[cfg(target_arch = "wasm32")]
+mod reader_view;
 mod settings;
 mod storage;
 
