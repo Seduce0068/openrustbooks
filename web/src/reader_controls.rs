@@ -215,7 +215,7 @@ pub(crate) fn build_controls_handlers(
                 );
                 set_vertical.set(next);
                 persist();
-                render_chapter(snapshot.active_chapter, None, None);
+                render_chapter(snapshot.active_chapter, None, None, None);
                 return;
             }
             set_vertical.set(next);

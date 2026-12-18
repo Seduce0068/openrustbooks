@@ -9,7 +9,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::ai::DebounceSlot;
-use crate::reader_progress::content_scroll_top;
+use crate::reader_progress::{content_scroll_left, content_scroll_top, saved_scroll_left};
 use crate::reader_search::{activate_reader_search_hit, apply_reader_search};
 use crate::storage::{HistoryEntry, RenderChapter, now_millis, save_history};
 
@@ -72,7 +72,7 @@ pub(crate) fn init_reader_search_effect(signals: &ReaderSignals) {
 #[derive(Clone)]
 pub(crate) struct ReaderHistoryActions {
     pub(crate) sync_history: Rc<dyn Fn()>,
-    pub(crate) push_history_entry: Rc<dyn Fn(usize, Option<String>, i32)>,
+    pub(crate) push_history_entry: Rc<dyn Fn(usize, Option<String>, i32, Option<i32>)>,
     pub(crate) navigate_to: Rc<dyn Fn(usize, Option<String>)>,
     pub(crate) jump_to_history: Rc<dyn Fn(usize)>,
     pub(crate) back_action: Rc<dyn Fn()>,
@@ -95,6 +95,7 @@ pub(crate) fn build_history_actions(
         set_history_state,
         set_history_entries,
         current,
+        vertical,
         ..
     } = *signals;
 
@@ -122,13 +123,16 @@ pub(crate) fn build_history_actions(
     };
 
     // 現在位置を記録して移動先を履歴に積む（再描画は呼び出し側が行う）。
-    let push_history_entry: Rc<dyn Fn(usize, Option<String>, i32)> = {
+    let push_history_entry: Rc<dyn Fn(usize, Option<String>, i32, Option<i32>)> = {
         let history = Rc::clone(&history);
         let history_index = Rc::clone(&history_index);
         let sync_history = Rc::clone(&sync_history);
         let history_key_state = Rc::clone(&history_key_state);
         Rc::new(
-            move |index: usize, fragment: Option<String>, scroll_top: i32| {
+            move |index: usize,
+                  fragment: Option<String>,
+                  scroll_top: i32,
+                  scroll_left: Option<i32>| {
                 let current_index = history_index.get();
                 {
                     let mut entries = history.borrow_mut();
@@ -138,6 +142,8 @@ pub(crate) fn build_history_actions(
                     {
                         entry.fragment = None;
                         entry.scroll_top = content_scroll_top();
+                        entry.scroll_left =
+                            saved_scroll_left(vertical.get_untracked(), content_scroll_left());
                     }
                     // 戻った後に新しい移動をしたら、進む方向は捨てる。
                     entries.truncate(current_index + 1);
@@ -145,6 +151,7 @@ pub(crate) fn build_history_actions(
                         chapter_index: index,
                         fragment,
                         scroll_top,
+                        scroll_left,
                         saved_at: now_millis(),
                     });
                     if entries.len() > HISTORY_LIMIT {
@@ -166,8 +173,8 @@ pub(crate) fn build_history_actions(
         let push_history_entry = Rc::clone(&push_history_entry);
         let render_chapter = Rc::clone(&render_chapter);
         Rc::new(move |index, fragment| {
-            push_history_entry(index, fragment.clone(), 0);
-            render_chapter(index, fragment, None);
+            push_history_entry(index, fragment.clone(), 0, None);
+            render_chapter(index, fragment, None, None);
         })
     };
 
@@ -190,13 +197,20 @@ pub(crate) fn build_history_actions(
             {
                 previous.fragment = None;
                 previous.scroll_top = content_scroll_top();
+                previous.scroll_left =
+                    saved_scroll_left(vertical.get_untracked(), content_scroll_left());
             }
             history_index.set(new_index);
             sync_history();
             if let Some(key) = history_key_state.borrow().as_ref() {
                 save_history(key, &history.borrow(), history_index.get());
             }
-            render_chapter(entry.chapter_index, entry.fragment, Some(entry.scroll_top));
+            render_chapter(
+                entry.chapter_index,
+                entry.fragment,
+                Some(entry.scroll_top),
+                entry.scroll_left,
+            );
         })
     };
 
@@ -237,6 +251,7 @@ pub(crate) fn build_history_actions(
                 chapter_index: current.get(),
                 fragment: current_fragment.borrow().clone(),
                 scroll_top: content_scroll_top(),
+                scroll_left: saved_scroll_left(vertical.get_untracked(), content_scroll_left()),
                 saved_at: now_millis(),
             };
             *history.borrow_mut() = vec![entry];

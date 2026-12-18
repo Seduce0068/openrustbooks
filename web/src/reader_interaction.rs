@@ -19,8 +19,8 @@ use crate::reader_navigation::{
     decode_fragment, has_external_scheme, scroll_content_to_top, scroll_to_fragment,
 };
 use crate::reader_progress::{
-    content_horizontal_scroll_metrics, content_scroll_metrics, content_scroll_top,
-    current_reading_progress,
+    content_horizontal_scroll_metrics, content_scroll_left, content_scroll_metrics,
+    content_scroll_top, current_reading_progress, saved_scroll_left,
 };
 use crate::reader_search::reader_selection_is_non_empty;
 use crate::reader_tap::{ReaderTapZone, classify_reader_tap_zone, reader_tap_zones_active};
@@ -361,13 +361,16 @@ pub(crate) fn build_interaction_handlers(
                     };
                     // 同じフラグメントへの再移動なら履歴を増やさない。
                     if current_fragment.borrow().as_deref() != Some(fragment.as_str()) {
-                        push_history_entry(current.get(), Some(fragment.clone()), 0);
+                        push_history_entry(current.get(), Some(fragment.clone()), 0, None);
                         *current_fragment.borrow_mut() = Some(fragment.clone());
                     }
                     scroll_to_fragment(&fragment);
+                    let vertical_mode = vertical.get_untracked();
+                    let current_left = saved_scroll_left(vertical_mode, content_scroll_left());
                     // スクロール後の実位置を新しい履歴エントリへ反映する。
                     if let Some(entry) = history.borrow_mut().last_mut() {
                         entry.scroll_top = content_scroll_top();
+                        entry.scroll_left = current_left;
                     }
                     if let Some(key) = position_key.borrow().as_ref() {
                         save_position(
@@ -376,6 +379,7 @@ pub(crate) fn build_interaction_handlers(
                                 chapter_index: current.get(),
                                 fragment: Some(fragment),
                                 scroll_top: content_scroll_top(),
+                                scroll_left: current_left,
                                 saved_at: 0.0,
                             },
                         );
@@ -438,6 +442,10 @@ pub(crate) fn build_interaction_handlers(
                                 chapter_index: link.chapter_index,
                                 fragment: saved_fragment,
                                 scroll_top: content_scroll_top(),
+                                scroll_left: saved_scroll_left(
+                                    vertical.get_untracked(),
+                                    content_scroll_left(),
+                                ),
                                 saved_at: 0.0,
                             },
                         );
@@ -633,7 +641,7 @@ pub(crate) fn build_interaction_handlers(
                     return;
                 }
                 let vertical_mode = vertical.get_untracked();
-                let (scroll_top, fragment) =
+                let (scroll_top, scroll_left, fragment) =
                     if continuous_scroll.get_untracked() && chain.borrow().len() > 1 {
                         let base = chain
                             .borrow()
@@ -654,10 +662,14 @@ pub(crate) fn build_interaction_handlers(
                         } else {
                             None
                         };
-                        (snapshot.scroll_top, fragment)
+                        (snapshot.scroll_top, snapshot.scroll_left, fragment)
                     } else {
                         // 適用中のフラグメントを消さずに位置だけ更新する。
-                        (content_scroll_top(), current_fragment.borrow().clone())
+                        (
+                            content_scroll_top(),
+                            saved_scroll_left(vertical_mode, content_scroll_left()),
+                            current_fragment.borrow().clone(),
+                        )
                     };
                 if let Some(key) = position_key.borrow().as_ref() {
                     save_position(
@@ -666,6 +678,7 @@ pub(crate) fn build_interaction_handlers(
                             chapter_index,
                             fragment,
                             scroll_top,
+                            scroll_left,
                             saved_at: 0.0,
                         },
                     );
@@ -707,7 +720,12 @@ pub(crate) fn build_interaction_handlers(
                 continuous_chain.borrow_mut().reset(base);
                 set_current.set(base);
             } else {
-                render_chapter(snapshot.active_chapter, None, Some(snapshot.scroll_top));
+                render_chapter(
+                    snapshot.active_chapter,
+                    None,
+                    Some(snapshot.scroll_top),
+                    snapshot.scroll_left,
+                );
             }
         })
     };

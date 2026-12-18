@@ -20,7 +20,7 @@ use crate::reader_images::{
     resolve_images,
 };
 use crate::reader_navigation::scroll_content_to_top;
-use crate::reader_progress::reading_progress_percent;
+use crate::reader_progress::{reading_progress_percent, saved_scroll_left};
 use crate::storage::{
     HistoryEntry, RenderChapter, SavedPosition, history_key, load_history, load_position,
     now_millis, position_key, save_position,
@@ -60,10 +60,11 @@ pub(crate) fn build_render_chapter(
         set_status,
         downscale_images,
         jpeg_quality,
+        vertical,
         ..
     } = *signals;
 
-    Rc::new(move |index, fragment, scroll_top| {
+    Rc::new(move |index, fragment, scroll_top, scroll_left| {
         // 章の切り替えで古いスクロールのデバウンス保存をキャンセルする。
         if let Some(window) = web_sys::window()
             && let Some((handle, _)) = scroll_save_slot.borrow_mut().take()
@@ -122,6 +123,7 @@ pub(crate) fn build_render_chapter(
                 set_search_active.set(None);
                 set_content.set(html);
                 set_status.set(String::new());
+                let vertical_mode = vertical.get_untracked();
                 // 位置を意図した値で即座に保存する（DOM の更新を待たない）。
                 if fragment.is_none()
                     && let Some(key) = position_key.borrow().as_ref()
@@ -132,6 +134,7 @@ pub(crate) fn build_render_chapter(
                             chapter_index: index,
                             fragment: None,
                             scroll_top: scroll_top.unwrap_or(0),
+                            scroll_left: saved_scroll_left(vertical_mode, scroll_left.unwrap_or(0)),
                             saved_at: 0.0,
                         },
                     );
@@ -140,6 +143,8 @@ pub(crate) fn build_render_chapter(
                     chapter_index: index,
                     fragment,
                     scroll_top,
+                    scroll_left,
+                    vertical: vertical_mode,
                     expected_images,
                     position_key: Rc::clone(&position_key),
                     applying: Rc::clone(&applying_position),
@@ -403,15 +408,16 @@ pub(crate) fn build_file_handlers(
             }
 
             let saved = load_position(&key).filter(|position| position.chapter_index < count);
-            let (start_index, start_fragment, start_scroll) = saved
+            let (start_index, start_fragment, start_scroll, start_scroll_left) = saved
                 .map(|position| {
                     (
                         position.chapter_index,
                         position.fragment,
                         position.scroll_top,
+                        position.scroll_left,
                     )
                 })
-                .unwrap_or((0, None, 0));
+                .unwrap_or((0, None, 0, None));
 
             let restored_history = load_history(&history_key(&file), count)
                 .map(|saved| {
@@ -423,6 +429,7 @@ pub(crate) fn build_file_handlers(
                                 chapter_index: entry.chapter_index,
                                 fragment: entry.fragment,
                                 scroll_top: entry.scroll_top,
+                                scroll_left: entry.scroll_left,
                                 saved_at: entry.saved_at,
                             })
                             .collect::<Vec<_>>(),
@@ -436,6 +443,7 @@ pub(crate) fn build_file_handlers(
                         chapter_index: start_index,
                         fragment: start_fragment.clone(),
                         scroll_top: start_scroll,
+                        scroll_left: start_scroll_left,
                         saved_at: now_millis(),
                     }],
                     0,
@@ -473,7 +481,12 @@ pub(crate) fn build_file_handlers(
             if load_gen != load_generation.get() {
                 return;
             }
-            render_chapter(start_index, start_fragment, Some(start_scroll));
+            render_chapter(
+                start_index,
+                start_fragment,
+                Some(start_scroll),
+                start_scroll_left,
+            );
             // 章描画で status がクリアされるため、その後に警告を出す。
             // 既存のリモートリソース警告を優先し、nav 失敗は先頭の 1 件だけ告知する。
             if let Some(message) = remote_resources_warning.get() {
