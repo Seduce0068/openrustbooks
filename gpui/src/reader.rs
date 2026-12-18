@@ -9,38 +9,13 @@ use gpui::{
 use crate::book::{
     MAX_INPUT_BYTES, OPEN_ERROR, OpenedBook, TocItem, chapter_label, next_index, previous_index,
 };
+use crate::settings::{self, MAX_FONT_SIZE, MIN_FONT_SIZE, ReaderSettings, Theme};
 use std::io::Read;
+use std::path::PathBuf;
 
-const DEFAULT_FONT_SIZE: f32 = 16.0;
 const FONT_SIZE_STEP: f32 = 2.0;
-const MIN_FONT_SIZE: f32 = 12.0;
-const MAX_FONT_SIZE: f32 = 32.0;
-
-/// 読書テーマ。既定はダーク。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Theme {
-    Dark,
-    Light,
-    Sepia,
-}
 
 impl Theme {
-    fn next(self) -> Self {
-        match self {
-            Self::Dark => Self::Light,
-            Self::Light => Self::Sepia,
-            Self::Sepia => Self::Dark,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Dark => "ダーク",
-            Self::Light => "ライト",
-            Self::Sepia => "セピア",
-        }
-    }
-
     fn palette(self) -> ThemePalette {
         match self {
             Self::Dark => ThemePalette {
@@ -139,6 +114,7 @@ pub struct ReaderView {
     theme: Theme,
     font_size: f32,
     toc_open: bool,
+    settings_path: Option<PathBuf>,
     pub(crate) focus_handle: FocusHandle,
 }
 
@@ -160,6 +136,18 @@ impl ReaderState {
 
 impl ReaderView {
     pub fn new(path: Option<String>, cx: &mut Context<Self>) -> Self {
+        Self::new_with_settings_path(path, settings::default_settings_path(), cx)
+    }
+
+    fn new_with_settings_path(
+        path: Option<String>,
+        settings_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = match settings_path.as_deref() {
+            Some(path) => settings::load_from_path(path),
+            None => ReaderSettings::default(),
+        };
         match path {
             None => Self {
                 path: "（ファイル未指定）".into(),
@@ -169,16 +157,22 @@ impl ReaderView {
                 )
                 .into(),
                 state: ReaderState::Missing,
-                theme: Theme::Dark,
-                font_size: DEFAULT_FONT_SIZE,
-                toc_open: true,
+                theme: settings.theme,
+                font_size: settings.font_size,
+                toc_open: settings.toc_open,
+                settings_path,
                 focus_handle: cx.focus_handle(),
             },
-            Some(path) => Self::open(path, cx),
+            Some(path) => Self::open(path, &settings, settings_path, cx),
         }
     }
 
-    fn open(path: String, cx: &mut Context<Self>) -> Self {
+    fn open(
+        path: String,
+        settings: &ReaderSettings,
+        settings_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus_handle = cx.focus_handle();
         match read_epub_bytes(&path).and_then(OpenedBook::open) {
             Ok(book) => {
@@ -191,9 +185,10 @@ impl ReaderView {
                     path: path.into(),
                     status: status.into(),
                     state: ReaderState::Loaded(Box::new(book)),
-                    theme: Theme::Dark,
-                    font_size: DEFAULT_FONT_SIZE,
-                    toc_open: true,
+                    theme: settings.theme,
+                    font_size: settings.font_size,
+                    toc_open: settings.toc_open,
+                    settings_path,
                     focus_handle,
                 }
             }
@@ -201,11 +196,26 @@ impl ReaderView {
                 path: path.into(),
                 status: error.into(),
                 state: ReaderState::Failed(error),
-                theme: Theme::Dark,
-                font_size: DEFAULT_FONT_SIZE,
-                toc_open: true,
+                theme: settings.theme,
+                font_size: settings.font_size,
+                toc_open: settings.toc_open,
+                settings_path,
                 focus_handle,
             },
+        }
+    }
+
+    fn current_settings(&self) -> ReaderSettings {
+        ReaderSettings {
+            theme: self.theme,
+            font_size: self.font_size,
+            toc_open: self.toc_open,
+        }
+    }
+
+    fn persist_settings(&self) {
+        if let Some(path) = self.settings_path.as_deref() {
+            let _ = settings::save_to_path(path, &self.current_settings());
         }
     }
 
@@ -233,16 +243,19 @@ impl ReaderView {
 
     fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
         self.font_size = (self.font_size + delta).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        self.persist_settings();
         cx.notify();
     }
 
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         self.theme = self.theme.next();
+        self.persist_settings();
         cx.notify();
     }
 
     fn toggle_toc(&mut self, cx: &mut Context<Self>) {
         self.toc_open = !self.toc_open;
+        self.persist_settings();
         cx.notify();
     }
 }
@@ -594,13 +607,15 @@ impl Render for ReaderView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::DEFAULT_FONT_SIZE;
     use gpui::{Background, TestAppContext, rgb};
     use std::io::{Cursor, Write};
     use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
     #[gpui::test]
     fn reader_view_paints_expected_backgrounds(cx: &mut TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_, cx| ReaderView::new(None, cx));
+        let (_view, cx) =
+            cx.add_window_view(|_, cx| ReaderView::new_with_settings_path(None, None, cx));
         let quads = cx.update(|window, _| window.painted_quads());
 
         assert!(
@@ -625,7 +640,8 @@ mod tests {
 
     #[gpui::test]
     fn reader_view_without_path_has_fixed_status(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, cx| ReaderView::new(None, cx));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| ReaderView::new_with_settings_path(None, None, cx));
         cx.update(|_, app| {
             let view = view.read(app);
             assert!(
@@ -661,7 +677,8 @@ mod tests {
 
     #[gpui::test]
     fn font_size_and_theme_keys_update_view(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, cx| ReaderView::new(None, cx));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| ReaderView::new_with_settings_path(None, None, cx));
         let focus_handle = cx.update(|_, app| view.read(app).focus_handle.clone());
         cx.update(|window, app| window.focus(&focus_handle, app));
 
@@ -762,9 +779,49 @@ mod tests {
                 theme: Theme::Dark,
                 font_size: DEFAULT_FONT_SIZE,
                 toc_open: true,
+                settings_path: None,
                 focus_handle: cx.focus_handle(),
             }
         }
+    }
+
+    #[gpui::test]
+    fn display_settings_persist_and_restore_across_views(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!(
+            "openrustbooks-gpui-reader-settings-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("一時ディレクトリを作成できませんでした");
+        let path = dir.join("gpui-reader.json");
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            ReaderView::new_with_settings_path(None, Some(path.clone()), cx)
+        });
+        let focus_handle = cx.update(|_, app| view.read(app).focus_handle.clone());
+        cx.update(|window, app| window.focus(&focus_handle, app));
+
+        cx.simulate_keystrokes("t g +");
+        cx.update(|_, app| {
+            let view = view.read(app);
+            assert_eq!(view.theme, Theme::Light);
+            assert!(!view.toc_open);
+            assert_eq!(view.font_size, DEFAULT_FONT_SIZE + FONT_SIZE_STEP);
+        });
+
+        let settings = settings::load_from_path(&path);
+        assert_eq!(settings.theme, Theme::Light);
+        assert!(!settings.toc_open);
+        assert_eq!(settings.font_size, DEFAULT_FONT_SIZE + FONT_SIZE_STEP);
+
+        let (restored, cx) = cx.add_window_view(|_, cx| {
+            ReaderView::new_with_settings_path(None, Some(path.clone()), cx)
+        });
+        cx.update(|_, app| {
+            let view = restored.read(app);
+            assert_eq!(view.theme, Theme::Light);
+            assert!(!view.toc_open);
+            assert_eq!(view.font_size, DEFAULT_FONT_SIZE + FONT_SIZE_STEP);
+        });
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[gpui::test]

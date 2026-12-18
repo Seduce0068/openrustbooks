@@ -6,6 +6,7 @@
 
 mod book;
 mod reader;
+mod settings;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
