@@ -429,7 +429,7 @@ pub(crate) fn append_continuous_chapter(
     heading.set_attribute("class", "reader-continuous-heading")?;
     let trimmed = title.trim_start();
     let label = if trimmed.is_empty() {
-        format!("第{}章", chapter_index + 1)
+        format!("第{}章", chapter_index.saturating_add(1))
     } else {
         trimmed.to_string()
     };

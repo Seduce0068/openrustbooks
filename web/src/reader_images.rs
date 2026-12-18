@@ -97,27 +97,29 @@ pub(crate) fn count_images_with_src(html: &str) -> usize {
             }
             end += 1;
         }
-        // 属性名 `src` を探す。直前が空白で、直後が区切りなら一致。
+        // 属性名 `src` を探す。直前が空白または閉じクォートで、直後が区切りなら一致。
         // クォート内は属性値なので、そこに " src " があっても無視する。
         let mut position = name_end;
         let mut quote = None;
         let mut has_src = false;
         while position < end {
             let byte = bytes[position];
+            let mut at_boundary = is_space(byte);
             if let Some(quoted) = quote {
                 if byte == quoted {
                     quote = None;
+                    at_boundary = true;
+                } else {
+                    position += 1;
+                    continue;
                 }
-                position += 1;
-                continue;
-            }
-            if byte == b'"' || byte == b'\'' {
+            } else if byte == b'"' || byte == b'\'' {
                 quote = Some(byte);
                 position += 1;
                 continue;
             }
-            if is_space(byte)
-                && position + 4 <= bytes.len()
+            if at_boundary
+                && position + 4 <= end
                 && bytes[position + 1..position + 4].eq_ignore_ascii_case(b"src")
             {
                 let after = position + 4;
@@ -770,5 +772,9 @@ mod image_count_tests {
             count_images_with_src(r#"<img alt="image src here"><img src="x">"#),
             1
         );
+        // 閉じクォート直後に空白なしで続く src 属性も検出し、タグ外の src は誤検出しない。
+        assert_eq!(count_images_with_src(r#"<img alt="x"src="y">"#), 1);
+        assert_eq!(count_images_with_src(r#"<img alt="x"srcdoc="y">"#), 0);
+        assert_eq!(count_images_with_src(r#"<img >src="y""#), 0);
     }
 }

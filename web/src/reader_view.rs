@@ -182,7 +182,8 @@ pub(crate) fn reader_view(
     let on_help_click = callback(on_help_click);
 
     // view マクロ内の比較で `>` を使わないよう、条件を外で計算する。
-    let font_larger_disabled = Memo::new(move |_| font_scale.get() + 1 >= FONT_SCALES.len());
+    let font_larger_disabled =
+        Memo::new(move |_| font_scale.get().saturating_add(1) >= FONT_SCALES.len());
     let on_toggle_toc = move |_: web_sys::MouseEvent| {
         set_toc_open.set(!toc_open.get_untracked());
     };
@@ -304,7 +305,7 @@ pub(crate) fn reader_view(
                                 .get()
                                 .get(chapter_index)
                                 .map(|(_, title, _)| title.trim_start().to_string())
-                                .unwrap_or_else(|| format!("Chapter {}", chapter_index + 1));
+                                .unwrap_or_else(|| format!("Chapter {}", chapter_index.saturating_add(1)));
                             let label = match fragment {
                                 Some(fragment) => format!("{label}#{fragment}"),
                                 None => label,
