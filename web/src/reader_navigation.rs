@@ -103,6 +103,7 @@ pub(crate) fn scroll_content_to_top() {
         return;
     };
     element.set_scroll_top(0);
+    element.set_scroll_left(0);
 }
 
 #[cfg(test)]

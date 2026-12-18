@@ -30,8 +30,8 @@ use crate::reader_navigation::{
 };
 #[cfg(target_arch = "wasm32")]
 use crate::reader_progress::{
-    content_horizontal_scroll_metrics, content_scroll_metrics, content_scroll_top,
-    current_reading_progress, reading_progress_percent,
+    content_horizontal_scroll_metrics, content_scroll_left, content_scroll_metrics,
+    content_scroll_top, current_reading_progress, reading_progress_percent, saved_scroll_left,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::reader_search::{
@@ -344,7 +344,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let current_generation = Rc::clone(&current_generation);
         let current_chapter = Rc::clone(&current_chapter);
         let continuous_chain = Rc::clone(&continuous_chain);
-        Rc::new(move |index, fragment, scroll_top| {
+        Rc::new(move |index, fragment, scroll_top, scroll_left| {
             // 章の切り替えで古いスクロールのデバウンス保存をキャンセルする。
             if let Some(window) = web_sys::window()
                 && let Some((handle, _)) = scroll_save_slot.borrow_mut().take()
@@ -403,6 +403,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     set_search_active.set(None);
                     set_content.set(html);
                     set_status.set(String::new());
+                    let vertical_mode = vertical.get_untracked();
                     // 位置を意図した値で即座に保存する（DOM の更新を待たない）。
                     if fragment.is_none()
                         && let Some(key) = position_key.borrow().as_ref()
@@ -413,6 +414,10 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                                 chapter_index: index,
                                 fragment: None,
                                 scroll_top: scroll_top.unwrap_or(0),
+                                scroll_left: saved_scroll_left(
+                                    vertical_mode,
+                                    scroll_left.unwrap_or(0),
+                                ),
                                 saved_at: 0.0,
                             },
                         );
@@ -421,6 +426,8 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                         chapter_index: index,
                         fragment,
                         scroll_top,
+                        scroll_left,
+                        vertical: vertical_mode,
                         expected_images,
                         position_key: Rc::clone(&position_key),
                         applying: Rc::clone(&applying_position),
@@ -517,7 +524,10 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let sync_history = Rc::clone(&sync_history);
         let history_key_state = Rc::clone(&history_key_state);
         Rc::new(
-            move |index: usize, fragment: Option<String>, scroll_top: i32| {
+            move |index: usize,
+                  fragment: Option<String>,
+                  scroll_top: i32,
+                  scroll_left: Option<i32>| {
                 let current_index = history_index.get();
                 {
                     let mut entries = history.borrow_mut();
@@ -527,6 +537,8 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     {
                         entry.fragment = None;
                         entry.scroll_top = content_scroll_top();
+                        entry.scroll_left =
+                            saved_scroll_left(vertical.get_untracked(), content_scroll_left());
                     }
                     // 戻った後に新しい移動をしたら、進む方向は捨てる。
                     entries.truncate(current_index + 1);
@@ -534,6 +546,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                         chapter_index: index,
                         fragment,
                         scroll_top,
+                        scroll_left,
                         saved_at: now_millis(),
                     });
                     if entries.len() > HISTORY_LIMIT {
@@ -555,8 +568,8 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let push_history_entry = Rc::clone(&push_history_entry);
         let render_chapter = Rc::clone(&render_chapter);
         Rc::new(move |index, fragment| {
-            push_history_entry(index, fragment.clone(), 0);
-            render_chapter(index, fragment, None);
+            push_history_entry(index, fragment.clone(), 0, None);
+            render_chapter(index, fragment, None, None);
         })
     };
 
@@ -579,13 +592,20 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             {
                 previous.fragment = None;
                 previous.scroll_top = content_scroll_top();
+                previous.scroll_left =
+                    saved_scroll_left(vertical.get_untracked(), content_scroll_left());
             }
             history_index.set(new_index);
             sync_history();
             if let Some(key) = history_key_state.borrow().as_ref() {
                 save_history(key, &history.borrow(), history_index.get());
             }
-            render_chapter(entry.chapter_index, entry.fragment, Some(entry.scroll_top));
+            render_chapter(
+                entry.chapter_index,
+                entry.fragment,
+                Some(entry.scroll_top),
+                entry.scroll_left,
+            );
         })
     };
 
@@ -649,6 +669,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 chapter_index: current.get(),
                 fragment: current_fragment.borrow().clone(),
                 scroll_top: content_scroll_top(),
+                scroll_left: saved_scroll_left(vertical.get_untracked(), content_scroll_left()),
                 saved_at: now_millis(),
             };
             *history.borrow_mut() = vec![entry];
@@ -933,15 +954,16 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 }
 
                 let saved = load_position(&key).filter(|position| position.chapter_index < count);
-                let (start_index, start_fragment, start_scroll) = saved
+                let (start_index, start_fragment, start_scroll, start_scroll_left) = saved
                     .map(|position| {
                         (
                             position.chapter_index,
                             position.fragment,
                             position.scroll_top,
+                            position.scroll_left,
                         )
                     })
-                    .unwrap_or((0, None, 0));
+                    .unwrap_or((0, None, 0, None));
 
                 let restored_history = load_history(&history_key(&file), count)
                     .map(|saved| {
@@ -953,6 +975,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                                     chapter_index: entry.chapter_index,
                                     fragment: entry.fragment,
                                     scroll_top: entry.scroll_top,
+                                    scroll_left: entry.scroll_left,
                                     saved_at: entry.saved_at,
                                 })
                                 .collect::<Vec<_>>(),
@@ -966,6 +989,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                             chapter_index: start_index,
                             fragment: start_fragment.clone(),
                             scroll_top: start_scroll,
+                            scroll_left: start_scroll_left,
                             saved_at: now_millis(),
                         }],
                         0,
@@ -1003,7 +1027,12 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 if load_gen != load_generation.get() {
                     return;
                 }
-                render_chapter(start_index, start_fragment, Some(start_scroll));
+                render_chapter(
+                    start_index,
+                    start_fragment,
+                    Some(start_scroll),
+                    start_scroll_left,
+                );
                 // 章描画で status がクリアされるため、その後に警告を出す。
                 // 既存のリモートリソース警告を優先し、nav 失敗は先頭の 1 件だけ告知する。
                 if let Some(message) = remote_resources_warning.get() {
@@ -1299,13 +1328,16 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     };
                     // 同じフラグメントへの再移動なら履歴を増やさない。
                     if current_fragment.borrow().as_deref() != Some(fragment.as_str()) {
-                        push_history_entry(current.get(), Some(fragment.clone()), 0);
+                        push_history_entry(current.get(), Some(fragment.clone()), 0, None);
                         *current_fragment.borrow_mut() = Some(fragment.clone());
                     }
                     scroll_to_fragment(&fragment);
+                    let vertical_mode = vertical.get_untracked();
+                    let current_left = saved_scroll_left(vertical_mode, content_scroll_left());
                     // スクロール後の実位置を新しい履歴エントリへ反映する。
                     if let Some(entry) = history.borrow_mut().last_mut() {
                         entry.scroll_top = content_scroll_top();
+                        entry.scroll_left = current_left;
                     }
                     if let Some(key) = position_key.borrow().as_ref() {
                         save_position(
@@ -1314,6 +1346,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                                 chapter_index: current.get(),
                                 fragment: Some(fragment),
                                 scroll_top: content_scroll_top(),
+                                scroll_left: current_left,
                                 saved_at: 0.0,
                             },
                         );
@@ -1376,6 +1409,10 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                                 chapter_index: link.chapter_index,
                                 fragment: saved_fragment,
                                 scroll_top: content_scroll_top(),
+                                scroll_left: saved_scroll_left(
+                                    vertical.get_untracked(),
+                                    content_scroll_left(),
+                                ),
                                 saved_at: 0.0,
                             },
                         );
@@ -1569,7 +1606,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     return;
                 }
                 let vertical_mode = vertical.get_untracked();
-                let (scroll_top, fragment) =
+                let (scroll_top, scroll_left, fragment) =
                     if continuous_scroll.get_untracked() && chain.borrow().len() > 1 {
                         let base = chain
                             .borrow()
@@ -1590,10 +1627,14 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                         } else {
                             None
                         };
-                        (snapshot.scroll_top, fragment)
+                        (snapshot.scroll_top, snapshot.scroll_left, fragment)
                     } else {
                         // 適用中のフラグメントを消さずに位置だけ更新する。
-                        (content_scroll_top(), current_fragment.borrow().clone())
+                        (
+                            content_scroll_top(),
+                            saved_scroll_left(vertical_mode, content_scroll_left()),
+                            current_fragment.borrow().clone(),
+                        )
                     };
                 if let Some(key) = position_key.borrow().as_ref() {
                     save_position(
@@ -1602,6 +1643,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                             chapter_index,
                             fragment,
                             scroll_top,
+                            scroll_left,
                             saved_at: 0.0,
                         },
                     );
@@ -1660,7 +1702,12 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 continuous_chain.borrow_mut().reset(base);
                 set_current.set(base);
             } else {
-                render_chapter(snapshot.active_chapter, None, Some(snapshot.scroll_top));
+                render_chapter(
+                    snapshot.active_chapter,
+                    None,
+                    Some(snapshot.scroll_top),
+                    snapshot.scroll_left,
+                );
             }
         })
     };
@@ -1753,7 +1800,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 );
                 set_vertical.set(next);
                 persist();
-                render_chapter(snapshot.active_chapter, None, None);
+                render_chapter(snapshot.active_chapter, None, None, None);
                 return;
             }
             set_vertical.set(next);

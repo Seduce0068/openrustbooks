@@ -3,7 +3,10 @@
 #[cfg(target_arch = "wasm32")]
 use crate::reader_navigation::{scroll_content_to_top, scroll_to_fragment};
 #[cfg(target_arch = "wasm32")]
-use crate::reader_progress::{content_scroll_top, set_content_scroll_top};
+use crate::reader_progress::{
+    content_scroll_left, content_scroll_top, saved_scroll_left, scroll_position_matches,
+    set_content_scroll_left, set_content_scroll_top,
+};
 #[cfg(target_arch = "wasm32")]
 use crate::storage::{SavedPosition, SharedPositionKey, now_millis, save_position};
 // Shared crate-level imports used by this module.
@@ -193,6 +196,8 @@ pub(crate) struct PositionApplyCtx {
     pub(crate) chapter_index: usize,
     pub(crate) fragment: Option<String>,
     pub(crate) scroll_top: Option<i32>,
+    pub(crate) scroll_left: Option<i32>,
+    pub(crate) vertical: bool,
     pub(crate) expected_images: usize,
     pub(crate) position_key: SharedPositionKey,
     /// 位置の適用中フラグ。適用中のスクロール保存を抑制する。
@@ -464,13 +469,24 @@ pub(crate) fn apply_position_frame(ctx: PositionApplyCtx, attempt: u32, deadline
         }
         match ctx.fragment.as_deref() {
             Some(fragment) => scroll_to_fragment(fragment),
-            None => match ctx.scroll_top {
-                Some(offset) if offset > 0 => set_content_scroll_top(offset),
-                _ => scroll_content_to_top(),
-            },
+            None => {
+                if ctx.vertical {
+                    match ctx.scroll_left {
+                        Some(offset) if offset != 0 => set_content_scroll_left(offset),
+                        _ => scroll_content_to_top(),
+                    }
+                } else {
+                    match ctx.scroll_top {
+                        Some(offset) if offset > 0 => set_content_scroll_top(offset),
+                        _ => scroll_content_to_top(),
+                    }
+                }
+            }
         }
-        let actual = content_scroll_top();
-        let wanted = ctx.scroll_top.unwrap_or(0);
+        let actual_top = content_scroll_top();
+        let actual_left = content_scroll_left();
+        let wanted_top = ctx.scroll_top.unwrap_or(0);
+        let wanted_left = ctx.scroll_left.unwrap_or(0);
         // 要求した位置に届いていない場合は再試行する。スクロール位置は
         // レイアウトが終わるまで反映されないことがあるため。
         // フラグメント移動でも、画像のレイアウト確定前に scrollIntoView が
@@ -478,7 +494,12 @@ pub(crate) fn apply_position_frame(ctx: PositionApplyCtx, attempt: u32, deadline
         // Reduce では画像確定待ちの後に 1 回だけ適用し、この再試行ループを
         // 回さない（位置保存や後始末は従来どおり必ず通す）。
         let reduced_motion = prefers_reduced_motion();
-        let fragment_not_applied = ctx.fragment.is_some() && actual == 0;
+        let fragment_not_applied = ctx.fragment.is_some()
+            && if ctx.vertical {
+                actual_left == 0
+            } else {
+                actual_top == 0
+            };
         if !reduced_motion && ctx.fragment.is_some() && fragment_not_applied && attempt < 12 {
             // 画像のレイアウトが確定する前に scrollTop を設定すると 0 のまま
             // になるため、1 フレーム相当の間隔を空けて再試行する。
@@ -494,7 +515,17 @@ pub(crate) fn apply_position_frame(ctx: PositionApplyCtx, attempt: u32, deadline
             }
             return;
         }
-        if !reduced_motion && ctx.fragment.is_none() && actual != wanted && attempt < 3 {
+        if !reduced_motion
+            && ctx.fragment.is_none()
+            && !scroll_position_matches(
+                ctx.vertical,
+                actual_top,
+                wanted_top,
+                actual_left,
+                wanted_left,
+            )
+            && attempt < 3
+        {
             apply_position_frame(ctx.clone(), attempt + 1, deadline);
             return;
         }
@@ -508,7 +539,8 @@ pub(crate) fn apply_position_frame(ctx: PositionApplyCtx, attempt: u32, deadline
                 &SavedPosition {
                     chapter_index: ctx.chapter_index,
                     fragment: ctx.fragment.clone(),
-                    scroll_top: actual,
+                    scroll_top: actual_top,
+                    scroll_left: saved_scroll_left(ctx.vertical, actual_left),
                     saved_at: 0.0,
                 },
             );
