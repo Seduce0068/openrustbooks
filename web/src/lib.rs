@@ -1863,6 +1863,63 @@ fn set_content_scroll_top(offset: i32) {
     element.set_scroll_top(offset);
 }
 
+/// 章位置と章内スクロール率から読書進捗（0〜100%）を計算する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn reading_progress_percent(
+    chapter_index: usize,
+    chapter_count: usize,
+    scroll_top: i32,
+    scroll_height: i32,
+    client_height: i32,
+) -> u8 {
+    if chapter_count == 0 || chapter_index >= chapter_count {
+        return 0;
+    }
+    let scrollable = (scroll_height - client_height).max(0);
+    let chapter_fraction = if scrollable > 0 {
+        f64::from(scroll_top.clamp(0, scrollable)) / f64::from(scrollable)
+    } else {
+        0.0
+    };
+    let progress = ((chapter_index as f64 + chapter_fraction) / chapter_count as f64) * 100.0;
+    if !progress.is_finite() {
+        return 0;
+    }
+    progress.clamp(0.0, 100.0).floor() as u8
+}
+
+/// 本文領域のスクロール位置・内容高・表示高を取得する。
+#[cfg(target_arch = "wasm32")]
+fn content_scroll_metrics() -> (i32, i32, i32) {
+    let Some(window) = web_sys::window() else {
+        return (0, 0, 0);
+    };
+    let Some(document) = window.document() else {
+        return (0, 0, 0);
+    };
+    let Ok(Some(element)) = document.query_selector(".reader-content") else {
+        return (0, 0, 0);
+    };
+    (
+        element.scroll_top(),
+        element.scroll_height(),
+        element.client_height(),
+    )
+}
+
+/// 現在の章位置とスクロール状態から進捗率を求める。
+#[cfg(target_arch = "wasm32")]
+fn current_reading_progress(chapter_index: usize, chapter_count: usize) -> u8 {
+    let (scroll_top, scroll_height, client_height) = content_scroll_metrics();
+    reading_progress_percent(
+        chapter_index,
+        chapter_count,
+        scroll_top,
+        scroll_height,
+        client_height,
+    )
+}
+
 /// 次の描画フレームで位置を適用し、実際の位置を保存する。
 ///
 /// 本文の更新は非同期に DOM へ反映されるため、更新直後に
@@ -3227,6 +3284,14 @@ const FONT_SCALES: [f64; 5] = [1.0, 1.125, 1.25, 1.5, 1.75];
 #[cfg(any(target_arch = "wasm32", test))]
 const LINE_HEIGHTS: [f64; 3] = [1.5, 1.8, 2.1];
 
+/// 本文フォントの種類。システムフォントのみを使い、外部フォントは参照しない。
+#[cfg(any(target_arch = "wasm32", test))]
+const READER_FONT_FAMILIES: [&str; 2] = ["sans", "serif"];
+
+/// 本文幅の段階。
+#[cfg(any(target_arch = "wasm32", test))]
+const READER_WIDTHS: [&str; 3] = ["narrow", "standard", "wide"];
+
 /// 既定の文字サイズの段階。
 #[cfg(any(target_arch = "wasm32", test))]
 const DEFAULT_FONT_SCALE: usize = 1;
@@ -3234,6 +3299,14 @@ const DEFAULT_FONT_SCALE: usize = 1;
 /// 既定の行間の段階。
 #[cfg(any(target_arch = "wasm32", test))]
 const DEFAULT_LINE_HEIGHT: usize = 1;
+
+/// 既定の本文フォント（ゴシック）。
+#[cfg(any(target_arch = "wasm32", test))]
+const DEFAULT_READER_FONT_FAMILY: usize = 0;
+
+/// 既定の本文幅（標準）。
+#[cfg(any(target_arch = "wasm32", test))]
+const DEFAULT_READER_WIDTH: usize = 1;
 
 /// リーダーの表示設定。
 #[cfg(any(target_arch = "wasm32", test))]
@@ -3263,6 +3336,15 @@ struct ReaderSettings {
     /// 縮小 JPEG の品質（パーセント）。既定 85、範囲 50〜100。
     #[serde(rename = "jpegQuality", default = "default_jpeg_quality")]
     jpeg_quality: usize,
+    /// 本文フォント（0=ゴシック / 1=明朝）。
+    #[serde(rename = "fontFamily", default = "default_reader_font_family")]
+    font_family: usize,
+    /// 本文幅（0=狭め / 1=標準 / 2=広め）。
+    #[serde(rename = "readerWidth", default = "default_reader_width")]
+    reader_width: usize,
+    /// セピアテーマ。
+    #[serde(default)]
+    sepia: bool,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -3291,6 +3373,16 @@ fn default_line_height() -> usize {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
+fn default_reader_font_family() -> usize {
+    DEFAULT_READER_FONT_FAMILY
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn default_reader_width() -> usize {
+    DEFAULT_READER_WIDTH
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
 impl Default for ReaderSettings {
     fn default() -> Self {
         Self {
@@ -3302,6 +3394,9 @@ impl Default for ReaderSettings {
             vertical_scroll_threshold: 30,
             downscale_images: false,
             jpeg_quality: 85,
+            font_family: DEFAULT_READER_FONT_FAMILY,
+            reader_width: DEFAULT_READER_WIDTH,
+            sepia: false,
         }
     }
 }
@@ -3328,8 +3423,33 @@ impl ReaderSettings {
             vertical_scroll_threshold: self.vertical_scroll_threshold.clamp(10, 80),
             downscale_images: self.downscale_images,
             jpeg_quality: self.jpeg_quality.clamp(50, 100),
+            font_family: if self.font_family < READER_FONT_FAMILIES.len() {
+                self.font_family
+            } else {
+                DEFAULT_READER_FONT_FAMILY
+            },
+            reader_width: if self.reader_width < READER_WIDTHS.len() {
+                self.reader_width
+            } else {
+                DEFAULT_READER_WIDTH
+            },
+            sepia: self.sepia,
         }
     }
+}
+
+/// セレクトの値（`sans` / `serif`）を内部インデックスへ変換する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn parse_reader_font_family(value: &str) -> Option<usize> {
+    READER_FONT_FAMILIES
+        .iter()
+        .position(|family| *family == value)
+}
+
+/// セレクトの値（`narrow` / `standard` / `wide`）を内部インデックスへ変換する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn parse_reader_width(value: &str) -> Option<usize> {
+    READER_WIDTHS.iter().position(|width| *width == value)
 }
 
 /// 表示設定を読み込む。localStorage が使えない・壊れている場合は既定。
@@ -3473,8 +3593,9 @@ fn apply_reader_settings_from_config(reader: &SettingsReaderView) -> Option<Resu
 #[cfg(test)]
 mod reader_settings_mapping_tests {
     use super::{
-        ReaderSettings, SettingsReaderView, reader_font_size_to_scale, reader_line_height_to_index,
-        reader_settings_for_first_run,
+        DEFAULT_READER_FONT_FAMILY, DEFAULT_READER_WIDTH, ReaderSettings, SettingsReaderView,
+        parse_reader_font_family, parse_reader_width, reader_font_size_to_scale,
+        reader_line_height_to_index, reader_settings_for_first_run,
     };
 
     #[test]
@@ -3554,8 +3675,71 @@ mod reader_settings_mapping_tests {
             vertical_scroll_threshold: 70,
             downscale_images: true,
             jpeg_quality: 60,
+            font_family: 1,
+            reader_width: 2,
+            sepia: true,
         };
         assert!(reader_settings_for_first_run(true, &reader_view(), base).is_none());
+    }
+
+    #[test]
+    fn reader_typography_options_parse_known_values_only() {
+        assert_eq!(parse_reader_font_family("sans"), Some(0));
+        assert_eq!(parse_reader_font_family("serif"), Some(1));
+        assert_eq!(parse_reader_font_family(""), None);
+        assert_eq!(parse_reader_font_family("external"), None);
+
+        assert_eq!(parse_reader_width("narrow"), Some(0));
+        assert_eq!(parse_reader_width("standard"), Some(1));
+        assert_eq!(parse_reader_width("wide"), Some(2));
+        assert_eq!(parse_reader_width("full"), None);
+    }
+
+    #[test]
+    fn reader_settings_defaults_keep_existing_typography_and_sepia_off() {
+        let settings = ReaderSettings::default();
+        assert_eq!(settings.font_family, 0);
+        assert_eq!(settings.reader_width, 1);
+        assert!(!settings.sepia);
+    }
+
+    #[test]
+    fn reader_settings_deserialize_legacy_payload_without_new_fields() {
+        let legacy = r#"{"fontScale":2,"lineHeight":0,"dark":true}"#;
+        let settings: ReaderSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(settings.font_scale, 2);
+        assert_eq!(settings.line_height, 0);
+        assert_eq!(settings.font_family, DEFAULT_READER_FONT_FAMILY);
+        assert_eq!(settings.reader_width, DEFAULT_READER_WIDTH);
+        assert!(!settings.sepia);
+    }
+}
+
+#[cfg(test)]
+mod reading_progress_tests {
+    use super::reading_progress_percent;
+
+    #[test]
+    fn progress_spans_zero_to_one_hundred_across_chapters() {
+        assert_eq!(reading_progress_percent(0, 4, 0, 1000, 500), 0);
+        assert_eq!(reading_progress_percent(1, 4, 0, 1000, 500), 25);
+        assert_eq!(reading_progress_percent(3, 4, 500, 1000, 500), 100);
+    }
+
+    #[test]
+    fn progress_includes_scroll_fraction_within_chapter() {
+        assert_eq!(reading_progress_percent(0, 2, 250, 1000, 500), 25);
+        assert_eq!(reading_progress_percent(1, 2, 250, 1000, 500), 75);
+        assert_eq!(reading_progress_percent(2, 4, 250, 1000, 500), 62);
+    }
+
+    #[test]
+    fn progress_handles_empty_unscrollable_and_out_of_range_inputs() {
+        assert_eq!(reading_progress_percent(0, 0, 0, 1000, 500), 0);
+        assert_eq!(reading_progress_percent(5, 4, 0, 1000, 500), 0);
+        assert_eq!(reading_progress_percent(1, 4, 0, 400, 500), 25);
+        assert_eq!(reading_progress_percent(1, 4, -100, 1000, 500), 25);
+        assert_eq!(reading_progress_percent(3, 4, 9999, 1000, 500), 100);
     }
 }
 
@@ -3918,6 +4102,20 @@ fn import_positions(
                     .and_then(|v| v.as_u64())
                     .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().jpeg_quality))
                     .unwrap_or_else(|| load_settings().jpeg_quality),
+                font_family: settings
+                    .get("fontFamily")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().font_family))
+                    .unwrap_or_else(|| load_settings().font_family),
+                reader_width: settings
+                    .get("readerWidth")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| usize::try_from(v).unwrap_or_else(|_| load_settings().reader_width))
+                    .unwrap_or_else(|| load_settings().reader_width),
+                sepia: settings
+                    .get("sepia")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             }
             .normalized();
             save_settings(&merged);
@@ -4252,11 +4450,18 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         signal(initial_settings.vertical_scroll_threshold);
     let (downscale_images, set_downscale_images) = signal(initial_settings.downscale_images);
     let (jpeg_quality, set_jpeg_quality) = signal(initial_settings.jpeg_quality);
+    let (font_family, set_font_family) = signal(initial_settings.font_family);
+    let (reader_width, set_reader_width) = signal(initial_settings.reader_width);
+    let (sepia, set_sepia) = signal(initial_settings.sepia);
+    let (progress, set_progress) = signal(0_u8);
+    let (dragging, set_dragging) = signal(false);
     // OS の prefers-color-scheme の現在値。OS 側の変更で更新する。
     let (system_dark, set_system_dark) = signal(system_prefers_dark());
     // 実際に適用するダーク表示。follow_system が true なら OS の設定に追従する。
     let effective_dark = Memo::new(move |_| {
-        if follow_system.get() {
+        if sepia.get() {
+            false
+        } else if follow_system.get() {
             system_dark.get()
         } else {
             dark.get()
@@ -4395,6 +4600,13 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     // src を削除された画像は待たないため、src を持つ img だけを数える。
                     let expected_images = count_images_with_src(&html);
                     set_current.set(index);
+                    set_progress.set(reading_progress_percent(
+                        index,
+                        chapters.get_untracked().len(),
+                        0,
+                        0,
+                        0,
+                    ));
                     // DOM の更新前にスクロール位置をリセットする（ブラウザの
                     // スクロール保持を避けるため）。
                     if fragment.is_none() {
@@ -4689,7 +4901,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         }
     };
 
-    let on_file_change = {
+    let load_epub_file: Rc<dyn Fn(web_sys::File)> = {
         let book = Rc::clone(&book);
         let load_generation = Rc::clone(&load_generation);
         let object_urls = Rc::clone(&object_urls);
@@ -4700,17 +4912,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let history = Rc::clone(&history);
         let history_index = Rc::clone(&history_index);
         let sync_history = Rc::clone(&sync_history);
-        move |event: Event| {
-            let Some(input) = event
-                .target()
-                .and_then(|target| target.dyn_into::<HtmlInputElement>().ok())
-            else {
-                set_status.set("ファイルを読み込めませんでした。".to_string());
-                return;
-            };
-            let Some(file) = input.files().and_then(|files| files.item(0)) else {
-                return;
-            };
+        Rc::new(move |file: web_sys::File| {
             if file.size() > MAX_EPUB_FILE_BYTES {
                 set_status.set(format!(
                     "この EPUB が大きすぎます（上限: {MAX_EPUB_FILE_MIB} MiB）。"
@@ -4732,6 +4934,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             set_status.set(format!("{} を開いています…", file.name()));
             set_content.set(String::new());
             set_chapters.set(Vec::new());
+            set_progress.set(0);
             set_chapter_filter.set(String::new());
             set_chapter_hrefs.set(Vec::new());
             set_landmarks.set(Vec::new());
@@ -4975,6 +5178,57 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     set_status.set((*message).to_string());
                 }
             });
+        })
+    };
+
+    let on_file_change = {
+        let load_epub_file = Rc::clone(&load_epub_file);
+        move |event: Event| {
+            let Some(input) = event
+                .target()
+                .and_then(|target| target.dyn_into::<HtmlInputElement>().ok())
+            else {
+                set_status.set("ファイルを読み込めませんでした。".to_string());
+                return;
+            };
+            let Some(file) = input.files().and_then(|files| files.item(0)) else {
+                return;
+            };
+            load_epub_file(file);
+        }
+    };
+    let on_drag_enter = move |event: web_sys::DragEvent| {
+        if event.data_transfer().is_some() {
+            event.prevent_default();
+            set_dragging.set(true);
+        }
+    };
+    let on_drag_over = move |event: web_sys::DragEvent| {
+        if event.data_transfer().is_some() {
+            event.prevent_default();
+            set_dragging.set(true);
+        }
+    };
+    let on_drag_leave = move |_event: web_sys::DragEvent| {
+        set_dragging.set(false);
+    };
+    let on_drop = {
+        let load_epub_file = Rc::clone(&load_epub_file);
+        move |event: web_sys::DragEvent| {
+            event.prevent_default();
+            set_dragging.set(false);
+            let Some(file) = event
+                .data_transfer()
+                .and_then(|transfer| transfer.files())
+                .and_then(|files| files.item(0))
+            else {
+                return;
+            };
+            if !file.name().to_ascii_lowercase().ends_with(".epub") {
+                set_status.set("EPUB ファイル（.epub）をドロップしてください。".to_string());
+                return;
+            }
+            load_epub_file(file);
         }
     };
 
@@ -5291,6 +5545,10 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let applying_position = Rc::clone(&applying_position);
         let last_apply_time = Rc::clone(&last_apply_time);
         move |_event: web_sys::Event| {
+            set_progress.set(current_reading_progress(
+                current.get(),
+                chapters.get().len(),
+            ));
             if applying_position.get() {
                 return;
             }
@@ -5347,6 +5605,9 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             vertical_scroll_threshold: vertical_scroll_threshold.get(),
             downscale_images: downscale_images.get(),
             jpeg_quality: jpeg_quality.get(),
+            font_family: font_family.get(),
+            reader_width: reader_width.get(),
+            sepia: sepia.get(),
         });
     });
     let font_smaller_action: Rc<dyn Fn()> = {
@@ -5370,6 +5631,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             if follow_system.get() {
                 set_follow_system.set(false);
             }
+            set_sepia.set(false);
             set_dark.set(!dark.get());
             persist();
         })
@@ -5380,11 +5642,57 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             let next = !follow_system.get();
             set_follow_system.set(next);
             if next {
+                set_sepia.set(false);
                 // 自動に切り替えたら、現在の OS 設定を反映する。
                 set_system_dark.set(system_prefers_dark());
             }
             persist();
         })
+    };
+    let sepia_action: Rc<dyn Fn()> = {
+        let persist = Rc::clone(&persist_settings);
+        Rc::new(move || {
+            let next = !sepia.get();
+            set_sepia.set(next);
+            if next {
+                // セピアはダーク／OS 追従より優先し、排他にする。
+                set_dark.set(false);
+                set_follow_system.set(false);
+            }
+            persist();
+        })
+    };
+    let on_font_family_change = {
+        let persist = Rc::clone(&persist_settings);
+        move |event: web_sys::Event| {
+            let Some(select) = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::HtmlSelectElement>().ok())
+            else {
+                return;
+            };
+            let Some(next) = parse_reader_font_family(&select.value()) else {
+                return;
+            };
+            set_font_family.set(next);
+            persist();
+        }
+    };
+    let on_reader_width_change = {
+        let persist = Rc::clone(&persist_settings);
+        move |event: web_sys::Event| {
+            let Some(select) = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::HtmlSelectElement>().ok())
+            else {
+                return;
+            };
+            let Some(next) = parse_reader_width(&select.value()) else {
+                return;
+            };
+            set_reader_width.set(next);
+            persist();
+        }
     };
     let on_swipe_threshold_change = {
         let persist = Rc::clone(&persist_settings);
@@ -5437,6 +5745,10 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let action = Rc::clone(&dark_auto_action);
         move |_: web_sys::MouseEvent| action()
     };
+    let on_toggle_sepia = {
+        let action = Rc::clone(&sepia_action);
+        move |_: web_sys::MouseEvent| action()
+    };
     let on_jpeg_quality_change = {
         let persist = Rc::clone(&persist_settings);
         move |event: web_sys::Event| {
@@ -5467,6 +5779,9 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         set_vertical_scroll_threshold.set(30);
         set_downscale_images.set(false);
         set_jpeg_quality.set(85);
+        set_font_family.set(DEFAULT_READER_FONT_FAMILY);
+        set_reader_width.set(DEFAULT_READER_WIDTH);
+        set_sepia.set(false);
         // 失敗時は report_save_failure のリスナーが status を更新済みなので
         // 成功文言で上書きしない（ADR-0165）。
         if save_settings(&ReaderSettings::default()) {
@@ -5741,7 +6056,18 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             class:reader-line-0=move || line_height.get() == 0
             class:reader-line-1=move || line_height.get() == 1
             class:reader-line-2=move || line_height.get() == 2
+            class:reader-sepia=move || sepia.get()
+            class:reader-font-sans=move || font_family.get() == 0
+            class:reader-font-serif=move || font_family.get() == 1
+            class:reader-width-narrow=move || reader_width.get() == 0
+            class:reader-width-standard=move || reader_width.get() == 1
+            class:reader-width-wide=move || reader_width.get() == 2
+            class:reader-dragging=move || dragging.get()
             data-doc-id=move || doc_id.get()
+            on:dragenter=on_drag_enter
+            on:dragover=on_drag_over
+            on:dragleave=on_drag_leave
+            on:drop=on_drop
         >
             <div class="reader-toolbar">
                 <label class="btn btn-primary" for="epub-file">"EPUB を開く"</label>
@@ -5750,11 +6076,21 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 <button id="reader-font-smaller" class="btn" title="文字を小さくする" aria-label="Smaller text" aria-keyshortcuts="-" on:click=on_font_smaller disabled=move || font_scale.get() == 0>"A-"</button>
                 <button id="reader-font-larger" class="btn" title="文字を大きくする" aria-label="Larger text" aria-keyshortcuts="+" on:click=on_font_larger disabled=move || font_larger_disabled.get()>"A+"</button>
                 <button id="reader-line-spacing" class="btn" title="行間を切り替える" aria-label="行間を切り替える" on:click=on_line_spacing>"行間"</button>
+                <select id="reader-font-family" class="reader-chapter-select" aria-label="フォントファミリー" title="フォントファミリー（システムフォントのみ）" on:change=on_font_family_change>
+                    <option value="sans" prop:selected=move || font_family.get() == 0>"ゴシック"</option>
+                    <option value="serif" prop:selected=move || font_family.get() == 1>"明朝"</option>
+                </select>
+                <select id="reader-width" class="reader-chapter-select" aria-label="本文幅" title="本文幅" on:change=on_reader_width_change>
+                    <option value="narrow" prop:selected=move || reader_width.get() == 0>"狭め"</option>
+                    <option value="standard" prop:selected=move || reader_width.get() == 1>"標準"</option>
+                    <option value="wide" prop:selected=move || reader_width.get() == 2>"広め"</option>
+                </select>
                 // aria-pressed はボタン操作対象のダーク表示が実際に有効か（effective_dark）を示す。
                 // 可視ラベルも同じ実効値に揃え、OS 追従中に状態表示と告知が食い違わないようにする。
                 // 追従の ON/OFF は隣の #reader-theme-auto が follow_system で担う。
                 <button id="reader-theme" class="btn" title="ダーク表示を切り替える" aria-label="ダーク表示を切り替える" aria-pressed=move || if effective_dark.get() { "true" } else { "false" } aria-keyshortcuts="d" on:click=on_toggle_dark>{move || if effective_dark.get() { "ライト表示" } else { "ダーク表示" }}</button>
                 <button id="reader-theme-auto" class="btn" title="OS の配色設定に追従する" aria-label="OS の配色に追従する" aria-pressed=move || if follow_system.get() { "true" } else { "false" } on:click=on_dark_auto>{move || if follow_system.get() { "自動:on" } else { "自動:off" }}</button>
+                <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
                 <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
                 <input id="reader-jpeg-quality" class="reader-chapter-select" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change style="max-width: 6rem;" prop:value=move || jpeg_quality.get().to_string()/>
                 <button id="reader-clear-data" class="btn btn-danger" title="読書データを削除（元に戻せません）" aria-label="読書データを削除（元に戻せません）" on:click=on_clear_data>"読書データを削除"</button>
@@ -5843,6 +6179,12 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 <span id="reader-chapter-title" class="reader-chapter-title">{move || current_title.get()}</span>
             </div>
             <p class="reader-status" role="status" aria-live="polite">{move || status.get()}</p>
+            <div class="reader-progress-wrap">
+                <div id="reader-progress-bar" class="reader-progress-bar" role="progressbar" aria-label="読書進捗" aria-valuemin="0" aria-valuemax="100" aria-valuenow=move || progress.get().to_string() aria-valuetext=move || format!("{}%", progress.get())>
+                    <div class="reader-progress-fill" style:width=move || format!("{}%", progress.get())></div>
+                </div>
+                <span class="reader-progress-label" aria-hidden="true">{move || format!("{}%", progress.get())}</span>
+            </div>
             // 削除の確認ダイアログ。ネイティブ <dialog> のモーダル機能を使う。
             <dialog id="reader-delete-dialog" node_ref=dialog_ref aria-labelledby="reader-delete-title">
                 <h2 id="reader-delete-title">{move || if delete_target.get() == "clear" { "すべての閲覧履歴を消去しますか？" } else { "この履歴を削除しますか？" }}</h2>

@@ -93,6 +93,7 @@
             --color-success: #16a34a;
             --font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Consolas, monospace;
             --font-sans: system-ui, -apple-system, 'Segoe UI', 'Noto Sans JP', sans-serif;
+            --font-serif: 'Noto Serif JP', 'Yu Mincho', 'Hiragino Mincho ProN', Georgia, 'Times New Roman', serif;
             --spacing-xs: 4px;
             --spacing-sm: 8px;
             --spacing-md: 16px;
@@ -526,6 +527,36 @@
             font-size: 0.875rem;
         }
 
+        .reader-progress-wrap {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-sm);
+            padding: 0 var(--spacing-md);
+            min-height: 1.5rem;
+        }
+
+        .reader-progress-bar {
+            flex: 1;
+            min-width: 0;
+            height: 6px;
+            overflow: hidden;
+            border-radius: 999px;
+            background: var(--color-secondary-hover);
+        }
+
+        .reader-progress-fill {
+            height: 100%;
+            background: var(--color-primary);
+            border-radius: inherit;
+        }
+
+        .reader-progress-label {
+            min-width: 3ch;
+            color: var(--color-muted);
+            font-size: 0.75rem;
+            text-align: right;
+        }
+
         .reader-body {
             display: flex;
             flex: 1;
@@ -555,9 +586,10 @@
         }
 
         .reader-html {
-            max-width: 800px;
+            max-width: var(--reader-max-width, 800px);
             margin: 0 auto;
             overflow-wrap: anywhere;
+            font-family: var(--reader-font-family, var(--font-sans));
             font-size: var(--reader-font-size, 1.125rem);
             line-height: var(--reader-line-height, 1.8);
         }
@@ -571,6 +603,46 @@
         .reader-container.reader-line-0 { --reader-line-height: 1.5; }
         .reader-container.reader-line-1 { --reader-line-height: 1.8; }
         .reader-container.reader-line-2 { --reader-line-height: 2.1; }
+
+        .reader-container.reader-font-sans { --reader-font-family: var(--font-sans); }
+        .reader-container.reader-font-serif { --reader-font-family: var(--font-serif); }
+
+        .reader-container.reader-width-narrow { --reader-max-width: 640px; }
+        .reader-container.reader-width-standard { --reader-max-width: 800px; }
+        .reader-container.reader-width-wide { --reader-max-width: 1080px; }
+
+        .reader-container.reader-sepia .reader-toolbar {
+            border-bottom-color: #d8cbb0;
+            background: #efe5cf;
+        }
+
+        .reader-container.reader-sepia .reader-content {
+            background: #f4ecd8;
+            color: #5b4636;
+        }
+
+        .reader-container.reader-sepia .reader-html a {
+            color: #8a5a2b;
+        }
+
+        .reader-container.reader-sepia .reader-html th,
+        .reader-container.reader-sepia .reader-html td {
+            border-color: #d8cbb0;
+        }
+
+        .reader-container.reader-sepia .reader-html blockquote {
+            border-color: #d8cbb0;
+            color: #7a6450;
+        }
+
+        .reader-container.reader-sepia .reader-html pre {
+            background: #e8ddc4;
+        }
+
+        .reader-container.reader-dragging .reader-content {
+            outline: 2px dashed var(--color-primary);
+            outline-offset: -4px;
+        }
 
         .reader-container.reader-dark .reader-content,
         html.dark .reader-content {

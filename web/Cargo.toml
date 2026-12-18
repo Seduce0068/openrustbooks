@@ -33,7 +33,7 @@ web-sys = { version = "0.3", features = [
     "BlobPropertyBag",
     "Event", "MouseEvent", "KeyboardEvent", "InputEvent",
     "TouchEvent", "Touch", "TouchList",
-    "DragEvent", "FocusEvent", "ClipboardEvent", "SubmitEvent",
+    "DragEvent", "DataTransfer", "FocusEvent", "ClipboardEvent", "SubmitEvent",
     "Storage", "History",
     "Location", "Navigator", "Screen", "MediaQueryList",
     "IntersectionObserver", "MutationObserver", "ResizeObserver",
