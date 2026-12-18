@@ -156,23 +156,26 @@ pub(crate) fn list_positions(storage: &web_sys::Storage) -> Vec<(String, f64)> {
     entries
 }
 
-/// 保存時刻の新しい順に並べ替える（`savedAt` が 0 の旧形式は最も古い扱い）。
-#[cfg(target_arch = "wasm32")]
+/// 保存時刻の新しい順に並べ替える（`savedAt` が 0・非有限の値は最も古い扱い）。
+///
+/// 同時刻のエントリはキーの辞書順で安定化し、`localStorage` の列挙順に
+/// 依存しない決定論的な順序にする。
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn sort_newest_first(entries: &mut [(String, f64)]) {
     entries.sort_by(|left, right| {
-        let left_time = if left.1 > 0.0 {
+        let left_time = if left.1.is_finite() && left.1 > 0.0 {
             left.1
         } else {
             f64::NEG_INFINITY
         };
-        let right_time = if right.1 > 0.0 {
+        let right_time = if right.1.is_finite() && right.1 > 0.0 {
             right.1
         } else {
             f64::NEG_INFINITY
         };
         right_time
-            .partial_cmp(&left_time)
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&left_time)
+            .then_with(|| left.0.cmp(&right.0))
     });
 }
 
@@ -524,7 +527,8 @@ pub(crate) fn import_positions(
         // 既存の値が新しい場合は上書きしない（マージ）。
         if let Ok(Some(existing_raw)) = storage.get_item(key)
             && let Ok(existing) = serde_json::from_str::<SavedPosition>(&existing_raw)
-            && existing.saved_at >= incoming.saved_at
+            && existing.saved_at.is_finite()
+            && (!incoming.saved_at.is_finite() || existing.saved_at >= incoming.saved_at)
         {
             continue;
         }
@@ -695,3 +699,29 @@ pub(crate) fn import_positions(
 /// エクスポート JSON の形式バージョン。未知のバージョンは受け付けない。
 #[cfg(target_arch = "wasm32")]
 pub(crate) const EXPORT_VERSION: u32 = 1;
+
+#[cfg(test)]
+mod storage_sort_tests {
+    use super::sort_newest_first;
+
+    #[test]
+    fn sort_newest_first_is_deterministic_and_demotes_non_finite_timestamps() {
+        let mut entries = vec![
+            ("k-zero-b".to_string(), 0.0),
+            ("k-nan".to_string(), f64::NAN),
+            ("k-inf".to_string(), f64::INFINITY),
+            ("k-tie-b".to_string(), 1000.0),
+            ("k-tie-a".to_string(), 1000.0),
+            ("k-newest".to_string(), 2000.0),
+            ("k-zero-a".to_string(), 0.0),
+        ];
+        sort_newest_first(&mut entries);
+        let keys: Vec<&str> = entries.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "k-newest", "k-tie-a", "k-tie-b", "k-inf", "k-nan", "k-zero-a", "k-zero-b",
+            ]
+        );
+    }
+}
