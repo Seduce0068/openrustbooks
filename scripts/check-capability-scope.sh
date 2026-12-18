@@ -57,8 +57,28 @@ def read_text(rel: str) -> str | None:
         return None
 
 
-# --- web/src/lib.rs: 設定画面の IPC 呼び出し -----------------------------------
-web_rs = read_text("web/src/lib.rs")
+# --- web/src/*.rs: 設定画面の IPC 呼び出し ------------------------------------
+WEB_SOURCES_LABEL = "web/src/*.rs"
+
+
+def read_web_sources() -> str | None:
+    web_dir = root / "web/src"
+    if not web_dir.is_dir():
+        errors.append("web/src はディレクトリではありません")
+        return None
+    paths = sorted(web_dir.rglob("*.rs"), key=lambda path: path.as_posix())
+    if not paths:
+        errors.append("web/src 配下に .rs ファイルがありません")
+        return None
+    chunks: list[str] = []
+    for path in paths:
+        text = read_text(path.relative_to(root).as_posix())
+        if text is not None:
+            chunks.append(text)
+    return "\n".join(chunks)
+
+
+web_rs = read_web_sources()
 if web_rs is not None:
     # invoke("...") / invoke_update("...") の第 1 引数（文字列リテラル）だけを抽出する。
     # 許可集合は ALLOWED_COMMANDS の 8 command で、集合外の抽出結果は extra で検出する。
@@ -69,25 +89,23 @@ if web_rs is not None:
 
     if not found:
         errors.append(
-            "web/src/lib.rs に設定画面用の invoke 呼び出しが見つかりません "
+            f"{WEB_SOURCES_LABEL} に設定画面用の invoke 呼び出しが見つかりません "
             f"(期待: {', '.join(sorted(ALLOWED_COMMANDS))})"
         )
     missing = ALLOWED_COMMANDS - found
     if missing:
         errors.append(
-            "web/src/lib.rs に許可 command の呼び出しがありません: "
-            + ", ".join(sorted(missing))
+            f"{WEB_SOURCES_LABEL} に許可 command の呼び出しがありません: {', '.join(sorted(missing))}"
         )
     extra = found - ALLOWED_COMMANDS
     if extra:
         errors.append(
-            "web/src/lib.rs に許可されていない command 呼び出しがあります: "
-            + ", ".join(sorted(extra))
+            f"{WEB_SOURCES_LABEL} に許可されていない command 呼び出しがあります: {', '.join(sorted(extra))}"
         )
 
     # Tauri plugin の invoke スキーム（plugin:fs|... 等）は設定画面から呼ばない。
     if "plugin:" in web_rs:
-        errors.append("web/src/lib.rs に plugin: 参照（Tauri plugin invoke）が存在します")
+        errors.append(f"{WEB_SOURCES_LABEL} に plugin: 参照（Tauri plugin invoke）が存在します")
 
     # 更新チェック API / command は web 側に置かない。
     # 設定フィールドの `check_updates`（複数形）は現状の正当なコードなので、
@@ -104,7 +122,7 @@ if web_rs is not None:
     for pattern, label in updater_patterns:
         if re.search(pattern, web_rs) is not None:
             errors.append(
-                "web/src/lib.rs に更新チェック呼び出しがあります "
+                f"{WEB_SOURCES_LABEL} に更新チェック呼び出しがあります "
                 f"({label}, pattern={pattern!r})"
             )
 

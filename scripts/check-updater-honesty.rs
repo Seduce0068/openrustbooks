@@ -208,6 +208,52 @@ fn read_text(path: &std::path::Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn read_web_sources(root: &std::path::Path, errors: &mut Vec<String>) -> Option<String> {
+    let web_dir = root.join("web/src");
+    if !web_dir.is_dir() {
+        errors.push("web/src はディレクトリではありません".to_string());
+        return None;
+    }
+    let mut paths = Vec::new();
+    if let Err(err) = collect_rs_files(&web_dir, &mut paths) {
+        errors.push(format!("web/src を読み込めません: {}", err));
+        return None;
+    }
+    paths.sort();
+    if paths.is_empty() {
+        errors.push("web/src 配下に .rs ファイルがありません".to_string());
+        return None;
+    }
+    let mut chunks = Vec::new();
+    for path in paths {
+        match fs::read_to_string(&path) {
+            Ok(text) => chunks.push(text),
+            Err(err) => {
+                let rel = path
+                    .strip_prefix(root)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| path.display().to_string());
+                errors.push(format!("{} を読み込めません: {}", rel, err));
+            }
+        }
+    }
+    Some(chunks.join("\n"))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let root = repo_root();
@@ -289,25 +335,35 @@ fn main() -> ExitCode {
         errors.push("desktop/tauri.conf.json を読み込めません".to_string());
     }
 
-    // --- web/src/lib.rs ---
-    let web_path = root.join("web/src/lib.rs");
-    if let Some(web_rs) = read_text(&web_path) {
+    // --- web/src/*.rs ---
+    let web_label = "web/src/*.rs";
+    if let Some(web_rs) = read_web_sources(&root, &mut errors) {
         if !web_rs.contains("更新確認: 未配線") {
-            errors.push("web/src/lib.rs に固定文言『更新確認: 未配線』がありません".to_string());
+            errors.push(format!(
+                "{} に固定文言『更新確認: 未配線』がありません",
+                web_label
+            ));
         }
         if web_rs.contains(r#"id="settings-check-updates""#) {
-            errors.push(r#"web/src/lib.rs に editable な id="settings-check-updates" が存在します"#.to_string());
+            errors.push(format!(
+                r#"{} に editable な id="settings-check-updates" が存在します"#,
+                web_label
+            ));
         }
         // plugin の初期化のみ (with optional の / whitespace)
         // crude regex-ish: search for "plugin" then optional の/whitespace then "初期化のみ"
         if contains_pattern(&web_rs, "plugin", "初期化のみ") {
-            errors.push("web/src/lib.rs に陳腐化した updater コメント『plugin 初期化のみ』があります（実事実は plugin 未登録）".to_string());
+            errors.push(format!(
+                "{} に陳腐化した updater コメント『plugin 初期化のみ』があります（実事実は plugin 未登録）",
+                web_label
+            ));
         }
         if !contains_plugin_unregistered(&web_rs) {
-            errors.push("web/src/lib.rs に updater の実事実コメント『plugin 未登録』がありません".to_string());
+            errors.push(format!(
+                "{} に updater の実事実コメント『plugin 未登録』がありません",
+                web_label
+            ));
         }
-    } else {
-        errors.push("web/src/lib.rs を読み込めません".to_string());
     }
 
     // --- desktop/src/commands/config.rs ---

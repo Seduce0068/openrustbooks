@@ -9,7 +9,7 @@
 // - meta に http:// / https:// オリジンは禁止。
 // - config の外部オリジンは許可リストのみ（未知オリジンは fail-closed）。
 // - app.withGlobalTauri は bool true（desktop の __TAURI__ 経路を有効化 / R6 A05）。
-// - web/src/lib.rs は __TAURI / core / invoke の reflect 経路と、
+// - web/src/*.rs は __TAURI / core / invoke の reflect 経路と、
 //   browser fallback の固定文言 desktop only を保持する（GOAL.md）。
 //
 // 第 1 引数で検査対象の repo root を差し替えられる（負向 test 用）。
@@ -38,6 +38,52 @@ fn script_dir() -> PathBuf {
         }
     }
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn read_web_sources(root: &std::path::Path, errors: &mut Vec<String>) -> Option<String> {
+    let web_dir = root.join("web/src");
+    if !web_dir.is_dir() {
+        errors.push("web/src はディレクトリではありません".to_string());
+        return None;
+    }
+    let mut paths = Vec::new();
+    if let Err(err) = collect_rs_files(&web_dir, &mut paths) {
+        errors.push(format!("web/src を読み込めません: {}", err));
+        return None;
+    }
+    paths.sort();
+    if paths.is_empty() {
+        errors.push("web/src 配下に .rs ファイルがありません".to_string());
+        return None;
+    }
+    let mut chunks = Vec::new();
+    for path in paths {
+        match fs::read_to_string(&path) {
+            Ok(text) => chunks.push(text),
+            Err(err) => {
+                let rel = path
+                    .strip_prefix(root)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| path.display().to_string());
+                errors.push(format!("{} を読み込めません: {}", rel, err));
+            }
+        }
+    }
+    Some(chunks.join("\n"))
 }
 
 // ---------- minimal JSON parser ----------
@@ -630,35 +676,35 @@ fn main() -> ExitCode {
         }
     }
 
-    // --- web/src/lib.rs の IPC reflect 経路と browser fallback ---
-    let web_lib_rel = "web/src/lib.rs";
-    match fs::read_to_string(root.join(web_lib_rel)) {
-        Err(err) => errors.push(format!("{} を読み込めません: {}", web_lib_rel, err)),
-        Ok(web_lib) => {
+    // --- web/src/*.rs の IPC reflect 経路と browser fallback ---
+    let web_label = "web/src/*.rs";
+    match read_web_sources(&root, &mut errors) {
+        None => {}
+        Some(web_lib) => {
             for needle in ["\"__TAURI__\"", "\"core\"", "\"invoke\""] {
                 if !web_lib.contains(needle) {
                     errors.push(format!(
                         "{} に reflect 経路の参照がありません: {}",
-                        web_lib_rel, needle
+                        web_label, needle
                     ));
                 }
             }
             if web_lib.contains("\"__TAURI\"") {
                 errors.push(format!(
                     "{} に末尾 __ が欠落した __TAURI 参照があります（正: __TAURI__）",
-                    web_lib_rel
+                    web_label
                 ));
             }
             if !web_lib.contains("Reflect::get") {
                 errors.push(format!(
                     "{} に Reflect::get による reflect 経路がありません",
-                    web_lib_rel
+                    web_label
                 ));
             }
             if !web_lib.contains("\"desktop only\"") {
                 errors.push(format!(
                     "{} に browser fallback の固定文言 desktop only がありません",
-                    web_lib_rel
+                    web_label
                 ));
             }
         }
