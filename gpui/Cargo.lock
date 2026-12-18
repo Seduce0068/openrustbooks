@@ -4656,6 +4656,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "openrustbooks-core",
+ "serde",
+ "serde_json",
  "zip",
 ]
 

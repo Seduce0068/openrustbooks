@@ -44,6 +44,15 @@ cargo run --locked -- /path/to/book.epub
 章が 1 章のみの場合はキー操作では移動しません（既存ボタンと同じ can_navigate ガード）。
 ボタンの onclick 挙動は変更していません。
 
+## 表示設定の保存
+
+テーマ（`theme`）・文字サイズ（`font_size`）・目次パネル開閉（`toc_open`）は、
+起動時に `XDG_CONFIG_HOME/openrustbooks/gpui-reader.json`（未設定なら
+`~/.config/openrustbooks/gpui-reader.json`）から復元し、テーマ切り替え・
+文字サイズ変更・目次開閉のたびに保存します。
+読み込み失敗・破損 JSON・範囲外フォントサイズ（12〜32px 以外）は fail-closed で
+既定値（ダーク / 16px / 目次開）へフォールバックします。
+
 ## 検証
 
 `gpui` の `test-support` feature を dev-dependency として有効化すると、
@@ -89,7 +98,7 @@ ydotool key -d 50 105:1 105:0
 
 - `cargo fmt --all` / `cargo check --all-targets` /
   `cargo clippy --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`: rc=0
-- `cargo test`: rc=0、**12 passed / 0 failed**（`arrow_keys_move_chapter` / `g_key_toggles_toc_and_toc_lists_chapters` を含む）
+- `cargo test`: rc=0、**18 passed / 0 failed**（`arrow_keys_move_chapter` / `g_key_toggles_toc_and_toc_lists_chapters` / 表示設定の保存・復元・破損耐性テストを含む）
 - OS レベル: 活性化した Window へ `ydotool key -d 50 106:1 106:0` で 1 / 2 → 2 / 2、
   `105:1 105:0` で 2 / 2 → 1 / 2 を `spectacle` + `tesseract` の OCR で確認。
 
