@@ -107,15 +107,16 @@ OKF `type: Decision` と `##` 見出しで記述する。追加時は次をす�
   253 件への追従は [ADR-0220](decisions/0220-traceability-refresh.md) が根拠。
 - 254 件（check 237 + equal 17）は
   [ADR-0225](decisions/0225-broken-image-settling.md) の履歴更新として保持する。
-- current 値は 273 件（check 256 + equal 17）で、
-  出典は `tools/verify-web-reader.py` の `Checker(expected=273)` であり、
-  REQ-011（PWA / 小画面対応）の 10 件を加えた割当ては
-  [ADR-0353](decisions/0353-mobile-pwa-responsive.md) に記録する。
-  出典は `tools/verify-web-reader.py` の `Checker(expected=273)` であり、
+- current 値は 282 件（check 265 + equal 17）で、
+  出典は `tools/verify-web-reader.py` の `Checker(expected=282)` であり、
+  連続スクロール（`#reader-continuous-scroll`）および縦書き横スクロール位置復元の
+  9 件を追加した最新値である。
+  履歴の 273 件（check 256 + equal 17、REQ-011 の 10 件追加、
+  [ADR-0353](decisions/0353-mobile-pwa-responsive.md)）と
+  255 件（check 238 + equal 17、
+  [ADR-0245](decisions/0245-position-prune-notification.md)）は変更履歴として保持し、
   文書側の current 表記を追従させる決定は
   [ADR-0262](decisions/0262-e2e-count-documentation-refresh.md) に記録する。
-  履歴の 255 件（check 238 + equal 17、
-  [ADR-0245](decisions/0245-position-prune-notification.md)）は変更履歴として保持する。
 - current 値の単一情報源はコード（`Checker(expected=...)` と `checker.check` / `checker.equal`
   の実数）であり、文書側の current 表記は頻出 drift を防ぐ補助検査に留める。
   current 表記とコード出典が drift した場合はコード出典が正とし、文書側を更新する。

@@ -55,13 +55,14 @@ pub(crate) const POSITION_MIN_KEEP: usize = 10;
 #[cfg(target_arch = "wasm32")]
 pub(crate) type SharedPositionKey = std::rc::Rc<std::cell::RefCell<Option<String>>>;
 
-/// 章を描画するコールバックの型。(章インデックス, フラグメント, スクロール位置)。
+/// 章を描画するコールバックの型。(章インデックス, フラグメント, 縦スクロール位置, 横スクロール位置)。
 #[cfg(target_arch = "wasm32")]
-pub(crate) type RenderChapter = std::rc::Rc<dyn Fn(usize, Option<String>, Option<i32>)>;
+pub(crate) type RenderChapter =
+    std::rc::Rc<dyn Fn(usize, Option<String>, Option<i32>, Option<i32>)>;
 
 /// localStorage に保存する読書位置。
-#[cfg(target_arch = "wasm32")]
-#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 pub(crate) struct SavedPosition {
     #[serde(rename = "chapterIndex")]
     pub(crate) chapter_index: usize,
@@ -69,6 +70,13 @@ pub(crate) struct SavedPosition {
     /// 章内のスクロール位置（px）。旧形式の保存値には無いので 0 とする。
     #[serde(rename = "scrollTop", default)]
     pub(crate) scroll_top: i32,
+    /// 縦書き時の章内横スクロール位置（px）。横書き・旧形式では省略する。
+    #[serde(
+        rename = "scrollLeft",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) scroll_left: Option<i32>,
     /// 保存した時刻（Unix ミリ秒）。旧形式の保存値には無いので 0 とする。
     #[serde(rename = "savedAt", default)]
     pub(crate) saved_at: f64,
@@ -955,22 +963,28 @@ pub(crate) const HISTORY_KEY_PREFIX: &str = "openrustbooks:history:";
 pub(crate) const EXPORT_VERSION: u32 = 1;
 
 /// 履歴の 1 エントリを JSON に変換するための構造体。
-#[cfg(target_arch = "wasm32")]
-#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 pub(crate) struct SavedHistoryEntry {
     #[serde(rename = "chapterIndex")]
     pub(crate) chapter_index: usize,
     pub(crate) fragment: Option<String>,
     #[serde(rename = "scrollTop", default)]
     pub(crate) scroll_top: i32,
+    #[serde(
+        rename = "scrollLeft",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) scroll_left: Option<i32>,
     /// 旧データは 0 として読む（後方互換）。
     #[serde(rename = "savedAt", default)]
     pub(crate) saved_at: f64,
 }
 
 /// 履歴全体を JSON に変換するための構造体。
-#[cfg(target_arch = "wasm32")]
-#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 pub(crate) struct SavedHistory {
     pub(crate) entries: Vec<SavedHistoryEntry>,
     pub(crate) index: usize,
@@ -1024,6 +1038,7 @@ pub(crate) fn save_history(key: &str, history: &[HistoryEntry], index: usize) {
                 chapter_index: entry.chapter_index,
                 fragment: entry.fragment.clone(),
                 scroll_top: entry.scroll_top,
+                scroll_left: entry.scroll_left,
                 saved_at: entry.saved_at,
             })
             .collect(),
@@ -1043,6 +1058,7 @@ pub(crate) struct HistoryEntry {
     pub(crate) chapter_index: usize,
     pub(crate) fragment: Option<String>,
     pub(crate) scroll_top: i32,
+    pub(crate) scroll_left: Option<i32>,
     /// その位置を訪れた時刻（エポックミリ秒）。
     pub(crate) saved_at: f64,
 }
@@ -1232,5 +1248,82 @@ mod import_size_tests {
             import_json_structure_allowed(&over),
             Err(ImportJsonStructureError::Limit)
         );
+    }
+
+    #[test]
+    fn saved_position_scroll_left_is_optional_and_backward_compatible() {
+        use super::SavedPosition;
+
+        let legacy: SavedPosition = serde_json::from_str(
+            r#"{"chapterIndex":2,"fragment":null,"scrollTop":120,"savedAt":1000.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.chapter_index, 2);
+        assert_eq!(legacy.scroll_top, 120);
+        assert_eq!(legacy.scroll_left, None);
+
+        let serialized_horizontal = serde_json::to_string(&legacy).unwrap();
+        assert!(!serialized_horizontal.contains("scrollLeft"));
+
+        let vertical = SavedPosition {
+            chapter_index: 3,
+            fragment: None,
+            scroll_top: 0,
+            scroll_left: Some(-420),
+            saved_at: 2000.0,
+        };
+        let serialized_vertical = serde_json::to_string(&vertical).unwrap();
+        assert!(serialized_vertical.contains(r#""scrollLeft":-420"#));
+        let restored: SavedPosition = serde_json::from_str(&serialized_vertical).unwrap();
+        assert_eq!(restored, vertical);
+    }
+
+    #[test]
+    fn saved_history_scroll_left_roundtrips_and_accepts_legacy_payload() {
+        use super::{SavedHistory, SavedHistoryEntry};
+
+        let legacy: SavedHistory = serde_json::from_str(
+            r#"{"entries":[{"chapterIndex":1,"fragment":null,"scrollTop":50,"savedAt":100.0}],"index":0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.entries[0].scroll_left, None);
+        assert!(
+            !serde_json::to_string(&legacy)
+                .unwrap()
+                .contains("scrollLeft")
+        );
+
+        let vertical = SavedHistory {
+            entries: vec![SavedHistoryEntry {
+                chapter_index: 1,
+                fragment: None,
+                scroll_top: 0,
+                scroll_left: Some(-300),
+                saved_at: 200.0,
+            }],
+            index: 0,
+        };
+        let raw = serde_json::to_string(&vertical).unwrap();
+        assert!(raw.contains(r#""scrollLeft":-300"#));
+        assert_eq!(
+            serde_json::from_str::<SavedHistory>(&raw).unwrap(),
+            vertical
+        );
+    }
+
+    #[test]
+    fn export_payload_with_scroll_left_passes_structure_check() {
+        let raw = r#"{
+            "version": 1,
+            "positions": {
+                "openrustbooks:position:ch1": "{\"chapterIndex\":1,\"fragment\":null,\"scrollTop\":0,\"scrollLeft\":-420,\"savedAt\":1700000000000.0}"
+            },
+            "settings": {"vertical": true, "continuousScroll": true},
+            "history": {
+                "openrustbooks:history:doc": {"entries":[{"chapterIndex":1,"fragment":null,"scrollTop":0,"scrollLeft":-420,"savedAt":1700000000000.0}],"index":0}
+            },
+            "drafts": {}
+        }"#;
+        assert!(import_json_structure_allowed(raw).is_ok());
     }
 }

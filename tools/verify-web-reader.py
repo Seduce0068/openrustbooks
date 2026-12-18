@@ -299,6 +299,82 @@ def build_sample_epub2() -> bytes:
     return buffer.getvalue()
 
 
+def build_sample_continuous(chapter_count: int = 10) -> bytes:
+    """連続スクロール・縦書きスクロール検証用の多章 EPUB を組み立てる。"""
+    manifest_items = [
+        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+    ]
+    spine_items = []
+    toc_items = []
+    chapters: list[tuple[str, str]] = []
+    for index in range(chapter_count):
+        num = index + 1
+        href = f"ch{index}.xhtml"
+        title = f"Continuous Chapter {num}"
+        manifest_items.append(
+            f'<item id="ch{index}" href="{href}" media-type="application/xhtml+xml"/>'
+        )
+        spine_items.append(f'<itemref idref="ch{index}"/>')
+        toc_items.append(f'<li><a href="{href}">{title}</a></li>')
+        paragraphs = "\n".join(
+            f"<p>Continuous paragraph {num}-{p} — 縦書きと連続スクロールの十分な長さを確保する本文サンプルです。</p>"
+            for p in range(45)
+        )
+        xhtml = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<!DOCTYPE html>\n"
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
+            f"<head><title>{title}</title></head>\n"
+            "<body>\n"
+            f'<h1 id="top">{title}</h1>\n'
+            f"<p>Continuous chapter {num} body.</p>\n"
+            f"{paragraphs}\n"
+            "</body>\n"
+            "</html>\n"
+        )
+        chapters.append((f"OEBPS/{href}", xhtml))
+
+    opf = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">\n'
+        '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "    <dc:title>Continuous Sample Book</dc:title>\n"
+        "    <dc:language>ja</dc:language>\n"
+        '    <dc:identifier id="pub-id">urn:uuid:00000000-0000-0000-0000-000000000003</dc:identifier>\n'
+        '    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>\n'
+        "  </metadata>\n"
+        "  <manifest>\n    "
+        + "\n    ".join(manifest_items)
+        + "\n  </manifest>\n"
+        "  <spine>\n    "
+        + "\n    ".join(spine_items)
+        + "\n  </spine>\n"
+        "</package>\n"
+    )
+    nav = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<!DOCTYPE html>\n"
+        '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
+        "<head><title>Contents</title></head>\n"
+        '<body><nav epub:type="toc"><ol>\n'
+        + "\n".join(toc_items)
+        + "\n</ol></nav></body></html>\n"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr(
+            zipfile.ZipInfo("mimetype"),
+            "application/epub+zip",
+            compress_type=zipfile.ZIP_STORED,
+        )
+        z.writestr("META-INF/container.xml", CONTAINER, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/content.opf", opf, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/nav.xhtml", nav, compress_type=zipfile.ZIP_DEFLATED)
+        for path, body in chapters:
+            z.writestr(path, body, compress_type=zipfile.ZIP_DEFLATED)
+    return buffer.getvalue()
+
+
 class SpaHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST), **kwargs)
@@ -791,6 +867,15 @@ async def reload_reader(cdp: Cdp) -> bool:
     return await wait_until(cdp, "document.querySelector('.reader-container') !== null")
 
 
+async def reload_editor(cdp: Cdp) -> bool:
+    """ページを再読み込みし、Editor のマウントを待つ。"""
+    await cdp.evaluate("window.__orb_reload_marker = true")
+    await cdp.send("Page.reload", {"ignoreCache": True})
+    await wait_until(cdp, "window.__orb_reload_marker === undefined", timeout=15)
+    await wait_until(cdp, "document.readyState === 'complete'", timeout=15)
+    return await wait_until(cdp, "document.querySelector('#editor-input') !== null")
+
+
 async def saved_position(cdp: Cdp):
     """localStorage に保存された読書位置を返す。"""
     return await cdp.evaluate(
@@ -1025,7 +1110,8 @@ async def run_checks(cdp: Cdp) -> int:
     # service worker 登録、install ボタンの隠蔽、320px 横スクロール無し、
     # coarse pointer の 44px 操作領域、About の iOS インストール案内、
     # 320px の reader / editor 横スクロール無しと safe-area 適用。
-    checker = Checker(expected=273)
+    # 連続スクロール（#reader-continuous-scroll）および縦書き横スクロール位置復元 +9。
+    checker = Checker(expected=282)
     try:
         return await _run_checks(cdp, checker)
     except RuntimeError as exc:
@@ -4958,10 +5044,12 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         )
         draft_saved = saved_raw == draft_text and "下書きを保存しました" in str(draft_status)
 
-        await cdp.send("Page.reload", {"ignoreCache": True})
-        await wait_until(cdp, "document.querySelector('#editor-input') !== null")
-        # リロード前の古い DOM を読まないよう、描画が落ち着くまで待つ。
-        await asyncio.sleep(0.5)
+        await reload_editor(cdp)
+        await wait_until(
+            cdp,
+            f"document.querySelector('#editor-input')?.value === {json.dumps(draft_text)}",
+            timeout=5,
+        )
         restored_value = await cdp.evaluate(
             "document.querySelector('#editor-input')?.value ?? ''"
         )
@@ -4994,8 +5082,12 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
                 "document.querySelector('.editor-status')?.textContent.includes('未保存の変更があります')",
                 timeout=5,
             )
-            # デバウンス (800ms) より長く待つ。Save ボタンはクリックしない。
-            await asyncio.sleep(1.0)
+            await wait_until(
+                cdp,
+                f"localStorage.getItem({json.dumps(draft_key)}) === {json.dumps(autosave_text)}"
+                " && (document.querySelector('.editor-status')?.textContent ?? '') === '下書きを自動保存しました'",
+                timeout=5,
+            )
             autosave_status = await cdp.evaluate(
                 "document.querySelector('.editor-status')?.textContent ?? ''"
             )
@@ -5003,10 +5095,12 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
                 await cdp.evaluate(f"localStorage.getItem('{draft_key}')")
                 == autosave_text
             )
-            await cdp.send("Page.reload", {"ignoreCache": True})
-            await wait_until(cdp, "document.querySelector('#editor-input') !== null")
-            # リロード前の古い DOM を読まないよう、描画が落ち着くまで待つ。
-            await asyncio.sleep(0.5)
+            await reload_editor(cdp)
+            await wait_until(
+                cdp,
+                f"document.querySelector('#editor-input')?.value === {json.dumps(autosave_text)}",
+                timeout=5,
+            )
             autosave_restored = await cdp.evaluate(
                 "document.querySelector('#editor-input')?.value ?? ''"
             )
@@ -5329,6 +5423,245 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         ncx_moved and ncx_index == "1" and ncx_title == "NCX Chapter Two",
         f"(moved={ncx_moved}, index={ncx_index!r}, title={ncx_title!r})",
     )
+
+    # --- 連続スクロール（#reader-continuous-scroll）および縦書き横位置復元 ---
+    continuous_epub = SAMPLE.parent / "continuous.epub"
+    continuous_epub.write_bytes(build_sample_continuous(10))
+    await cdp.evaluate("localStorage.clear()")
+    await reload_reader(cdp)
+    cont_default = await cdp.evaluate(
+        "(() => {"
+        " const btn = document.querySelector('#reader-continuous-scroll');"
+        " return btn ? { pressed: btn.getAttribute('aria-pressed'), label: btn.textContent.trim() } : null;"
+        "})()"
+    )
+    checker.check(
+        "連続スクロールは既定でオフでラベルが表示される",
+        isinstance(cont_default, dict)
+        and cont_default.get("pressed") == "false"
+        and "連続スクロール" in str(cont_default.get("label", "")),
+        f"(state={cont_default!r})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-continuous-scroll')?.click()")
+    cont_saved = await wait_until(
+        cdp,
+        "JSON.parse(localStorage.getItem('openrustbooks:settings') || '{}').continuousScroll === true",
+        timeout=5,
+    )
+    await reload_reader(cdp)
+    cont_restored_pressed = await cdp.evaluate(
+        "document.querySelector('#reader-continuous-scroll')?.getAttribute('aria-pressed')"
+    )
+    checker.check(
+        "連続スクロール ON が設定に保存されリロード後も維持される",
+        cont_saved and cont_restored_pressed == "true",
+        f"(saved={cont_saved}, pressed={cont_restored_pressed!r})",
+    )
+
+    opened_cont = await open_sample(cdp, continuous_epub)
+    cont_ready = opened_cont and await wait_until(
+        cdp,
+        "document.querySelector('.reader-html')?.textContent.includes('Continuous chapter 1 body.')",
+        timeout=10,
+    )
+    await asyncio.sleep(0.4)
+    await cdp.evaluate(
+        "(() => {"
+        " const el = document.querySelector('.reader-content');"
+        " if (!el) return;"
+        " el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);"
+        " el.dispatchEvent(new Event('scroll'));"
+        "})()"
+    )
+    first_appended = cont_ready and await wait_until(
+        cdp,
+        "document.querySelector('.reader-continuous-section[data-continuous-chapter=\"1\"]') !== null",
+        timeout=5,
+    )
+    first_heading = await cdp.evaluate(
+        "document.querySelector('.reader-continuous-section[data-continuous-chapter=\"1\"] .reader-continuous-heading')?.textContent ?? ''"
+    )
+    checker.check(
+        "連続スクロールで末尾到達時に見出し付きで次の章が連結される",
+        first_appended and first_heading == "Continuous Chapter 2",
+        f"(appended={first_appended}, heading={first_heading!r})",
+    )
+
+    for _ in range(12):
+        await cdp.evaluate(
+            "(() => {"
+            " const el = document.querySelector('.reader-content');"
+            " if (!el) return;"
+            " el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);"
+            " el.dispatchEvent(new Event('scroll'));"
+            "})()"
+        )
+        await asyncio.sleep(0.1)
+    connected_indices = await cdp.evaluate(
+        "Array.from(document.querySelectorAll('.reader-continuous-section'))"
+        ".map((el) => Number(el.getAttribute('data-continuous-chapter')))"
+    )
+    checker.check(
+        "連続スクロールは同時連結上限 8 章で自動連結が止まる",
+        connected_indices == [1, 2, 3, 4, 5, 6, 7],
+        f"(connected={connected_indices!r})",
+    )
+
+    await cdp.evaluate(
+        "(() => {"
+        " const el = document.querySelector('.reader-content');"
+        " const sec = document.querySelector('.reader-continuous-section[data-continuous-chapter=\"1\"]');"
+        " if (!el || !sec) return;"
+        " const delta = sec.getBoundingClientRect().top - el.getBoundingClientRect().top;"
+        " el.scrollTop = Math.max(0, Math.round(el.scrollTop + delta + 180));"
+        " el.dispatchEvent(new Event('scroll'));"
+        "})()"
+    )
+    active_updated = await wait_until(
+        cdp,
+        "document.querySelector('#reader-chapter-select')?.value === '1'"
+        " && document.querySelector('.reader-chapter-title')?.textContent === 'Continuous Chapter 2'",
+        timeout=5,
+    )
+    cont_progress = await cdp.evaluate(
+        "Number(document.querySelector('#reader-progress-bar')?.getAttribute('aria-valuenow') ?? '0')"
+    )
+    cont_saved_pos = await wait_saved(
+        cdp,
+        lambda pos: pos.get("chapterIndex") == 1 and pos.get("scrollTop", 0) > 0,
+        timeout=5,
+    )
+    checker.check(
+        "連続スクロール中のスクロールで表示中章・進捗・保存位置が更新される",
+        active_updated
+        and isinstance(cont_progress, (int, float))
+        and cont_progress > 0
+        and cont_saved_pos is not None,
+        f"(updated={active_updated}, progress={cont_progress!r}, saved={cont_saved_pos!r})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-continuous-scroll')?.click()")
+    off_reset = await wait_until(
+        cdp,
+        "document.querySelectorAll('.reader-continuous-section').length === 0",
+        timeout=5,
+    )
+    chapter_after_off = await cdp.evaluate(
+        "document.querySelector('#reader-chapter-select')?.value"
+    )
+    checker.check(
+        "連続スクロール OFF で連結が解除され表示中章が維持される",
+        off_reset and chapter_after_off == "1",
+        f"(reset={off_reset}, chapter={chapter_after_off!r})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-continuous-scroll')?.click()")
+    await asyncio.sleep(0.4)
+    await cdp.evaluate(
+        "(() => {"
+        " const el = document.querySelector('.reader-content');"
+        " if (!el) return;"
+        " el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);"
+        " el.dispatchEvent(new Event('scroll'));"
+        "})()"
+    )
+    reconnected = await wait_until(
+        cdp,
+        "document.querySelectorAll('.reader-continuous-section').length >= 1",
+        timeout=5,
+    )
+    before_nav_chapter = int(
+        await cdp.evaluate("document.querySelector('#reader-chapter-select')?.value ?? '0'")
+    )
+    await cdp.evaluate("document.body.focus()")
+    await cdp.evaluate(
+        "window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true }))"
+    )
+    nav_reset = reconnected and await wait_until(
+        cdp,
+        "document.querySelectorAll('.reader-continuous-section').length === 0"
+        f" && document.querySelector('#reader-chapter-select')?.value === '{before_nav_chapter + 1}'",
+        timeout=5,
+    )
+    checker.check(
+        "明示的な章移動で連続スクロールの連結がリセットされる",
+        nav_reset,
+        f"(reconnected={reconnected}, reset={nav_reset})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-writing-mode')?.click()")
+    vertical_on = await wait_until(
+        cdp,
+        "document.querySelector('.reader-container')?.classList.contains('reader-vertical') === true",
+        timeout=5,
+    )
+    await asyncio.sleep(0.4)
+    await cdp.evaluate(
+        "(() => {"
+        " const el = document.querySelector('.reader-content');"
+        " if (!el) return;"
+        " const max = Math.max(0, el.scrollWidth - el.clientWidth);"
+        " el.scrollLeft = -max;"
+        " if (el.scrollLeft === 0 && max > 0) el.scrollLeft = max;"
+        " el.dispatchEvent(new Event('scroll'));"
+        "})()"
+    )
+    vertical_connected = vertical_on and await wait_until(
+        cdp,
+        "document.querySelectorAll('.reader-continuous-section').length >= 1",
+        timeout=5,
+    )
+    checker.check(
+        "縦書きモードでも連続スクロールで次の章が連結される",
+        vertical_connected,
+        f"(vertical={vertical_on}, connected={vertical_connected})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-continuous-scroll')?.click()")
+    await wait_until(
+        cdp,
+        "document.querySelectorAll('.reader-continuous-section').length === 0",
+        timeout=5,
+    )
+    await asyncio.sleep(0.4)
+    target_scroll_left = await cdp.evaluate(
+        "(() => {"
+        " const el = document.querySelector('.reader-content');"
+        " if (!el) return 0;"
+        " const max = Math.max(0, el.scrollWidth - el.clientWidth);"
+        " const step = Math.min(300, Math.floor(max / 2));"
+        " if (step <= 0) return 0;"
+        " el.scrollLeft = -step;"
+        " if (el.scrollLeft === 0) el.scrollLeft = step;"
+        " el.dispatchEvent(new Event('scroll'));"
+        " return el.scrollLeft;"
+        "})()"
+    )
+    vertical_saved = (
+        isinstance(target_scroll_left, (int, float))
+        and target_scroll_left != 0
+        and await wait_saved(
+            cdp,
+            lambda pos: pos.get("scrollLeft") == int(target_scroll_left),
+            timeout=5,
+        )
+        is not None
+    )
+    await reload_reader(cdp)
+    reopened_vertical = await open_sample(cdp, continuous_epub)
+    restored_vertical_scroll = reopened_vertical and await wait_until(
+        cdp,
+        f"Math.abs((document.querySelector('.reader-content')?.scrollLeft ?? 0) - {int(target_scroll_left or 0)}) <= 2",
+        timeout=10,
+    )
+    checker.check(
+        "縦書きモードの横スクロール位置が保存されリロード後に復元される",
+        vertical_saved and restored_vertical_scroll,
+        f"(target={target_scroll_left!r}, saved={vertical_saved}, restored={restored_vertical_scroll})",
+    )
+    await cdp.evaluate("localStorage.clear()")
+    continuous_epub.unlink(missing_ok=True)
 
     # --- PWA / 小画面対応（REQ-011） ----------------------------------------
     # ホーム画面へ遷移し、manifest・theme-color・Service Worker・インストール導線と、

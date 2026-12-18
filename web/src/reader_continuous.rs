@@ -222,6 +222,34 @@ pub(crate) fn continuous_progress_percent(
     progress.clamp(0.0, 100.0).floor() as u8
 }
 
+/// 連続スクロール中の縦書き章内相対 `scrollLeft` を計算する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn continuous_vertical_scroll_left(
+    active_chapter: usize,
+    base_chapter: usize,
+    container_scroll_left: i32,
+    container_left: f64,
+    container_right: f64,
+    active_span: ContinuousSectionSpan,
+) -> i32 {
+    if active_chapter == base_chapter {
+        return container_scroll_left;
+    }
+    if !container_left.is_finite()
+        || !container_right.is_finite()
+        || !active_span.start.is_finite()
+        || !active_span.end.is_finite()
+    {
+        return 0;
+    }
+    if container_scroll_left > 0 {
+        (container_left - active_span.start).round().max(0.0) as i32
+    } else {
+        let consumed = (active_span.end - container_right).round().max(0.0) as i32;
+        if consumed == 0 { 0 } else { -consumed }
+    }
+}
+
 /// スクロール中の表示状態（表示中の章・進捗・保存用の章内位置）。
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy)]
@@ -229,6 +257,7 @@ pub(crate) struct ContinuousScrollSnapshot {
     pub(crate) active_chapter: usize,
     pub(crate) progress_percent: u8,
     pub(crate) scroll_top: i32,
+    pub(crate) scroll_left: Option<i32>,
 }
 
 /// 現在の DOM から連続スクロールの表示状態を取得する。
@@ -242,6 +271,7 @@ pub(crate) fn continuous_scroll_snapshot(
         active_chapter: base_chapter,
         progress_percent: 0,
         scroll_top: 0,
+        scroll_left: if vertical { Some(0) } else { None },
     };
     let Some(window) = web_sys::window() else {
         return fallback;
@@ -336,10 +366,23 @@ pub(crate) fn continuous_scroll_snapshot(
     } else {
         (head - active_span.start).round().max(0.0) as i32
     };
+    let scroll_left = if vertical {
+        Some(continuous_vertical_scroll_left(
+            active_chapter,
+            base_chapter,
+            content.scroll_left(),
+            content_rect.left(),
+            content_rect.right(),
+            active_span,
+        ))
+    } else {
+        None
+    };
     ContinuousScrollSnapshot {
         active_chapter,
         progress_percent,
         scroll_top,
+        scroll_left,
     }
 }
 
@@ -405,8 +448,8 @@ mod continuous_scroll_tests {
     use super::{
         AUTO_CONNECT_THRESHOLD_PX, ContinuousChapterChain, ContinuousLoadAction,
         ContinuousSectionSpan, MAX_CONNECTED_CHAPTERS, active_continuous_chapter,
-        continuous_chapter_fraction, continuous_progress_percent, near_scroll_end,
-        remaining_scroll_distance,
+        continuous_chapter_fraction, continuous_progress_percent, continuous_vertical_scroll_left,
+        near_scroll_end, remaining_scroll_distance,
     };
 
     #[test]
@@ -559,5 +602,56 @@ mod continuous_scroll_tests {
         assert_eq!(continuous_progress_percent(5, 4, 0.5), 0);
         assert_eq!(continuous_progress_percent(1, 0, 0.5), 0);
         assert_eq!(continuous_progress_percent(1, 4, f64::NAN), 25);
+    }
+
+    #[test]
+    fn continuous_vertical_scroll_left_handles_base_and_connected_chapters() {
+        let base_span = ContinuousSectionSpan {
+            chapter_index: 0,
+            start: 0.0,
+            end: 1000.0,
+        };
+        assert_eq!(
+            continuous_vertical_scroll_left(0, 0, -350, 0.0, 500.0, base_span),
+            -350
+        );
+        assert_eq!(
+            continuous_vertical_scroll_left(0, 0, 350, 0.0, 500.0, base_span),
+            350
+        );
+
+        let connected_negative = ContinuousSectionSpan {
+            chapter_index: 1,
+            start: -200.0,
+            end: 800.0,
+        };
+        assert_eq!(
+            continuous_vertical_scroll_left(1, 0, -1400, 0.0, 500.0, connected_negative),
+            -300
+        );
+        let connected_at_start = ContinuousSectionSpan {
+            chapter_index: 1,
+            start: -500.0,
+            end: 400.0,
+        };
+        assert_eq!(
+            continuous_vertical_scroll_left(1, 0, -900, 0.0, 500.0, connected_at_start),
+            0
+        );
+
+        let connected_positive = ContinuousSectionSpan {
+            chapter_index: 1,
+            start: -500.0,
+            end: 700.0,
+        };
+        assert_eq!(
+            continuous_vertical_scroll_left(1, 0, 900, 0.0, 500.0, connected_positive),
+            500
+        );
+
+        assert_eq!(
+            continuous_vertical_scroll_left(1, 0, -100, f64::NAN, 500.0, connected_negative),
+            0
+        );
     }
 }

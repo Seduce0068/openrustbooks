@@ -32,6 +32,74 @@ pub(crate) fn set_content_scroll_top(offset: i32) {
     element.set_scroll_top(offset);
 }
 
+/// 本文の現在の横スクロール位置を返す（縦書き用）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn content_scroll_left() -> i32 {
+    let Some(window) = web_sys::window() else {
+        return 0;
+    };
+    let Some(document) = window.document() else {
+        return 0;
+    };
+    let Ok(Some(element)) = document.query_selector(".reader-content") else {
+        return 0;
+    };
+    element.scroll_left()
+}
+
+/// 縦書き時の横スクロール位置をスクロール可能範囲へ収める。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn clamp_vertical_scroll_left(
+    scroll_left: i32,
+    scroll_width: i32,
+    client_width: i32,
+) -> i32 {
+    let scrollable = (scroll_width - client_width).max(0);
+    if scrollable == 0 {
+        return 0;
+    }
+    scroll_left.clamp(-scrollable, scrollable)
+}
+
+/// 保存用の `scrollLeft` を決める。横書きでは `None` にして旧スキーマとの互換を保つ。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn saved_scroll_left(vertical: bool, scroll_left: i32) -> Option<i32> {
+    if vertical { Some(scroll_left) } else { None }
+}
+
+/// 適用後のスクロール位置が要求値に一致しているか判定する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn scroll_position_matches(
+    vertical: bool,
+    actual_top: i32,
+    wanted_top: i32,
+    actual_left: i32,
+    wanted_left: i32,
+) -> bool {
+    if vertical {
+        actual_left == wanted_left
+    } else {
+        actual_top == wanted_top
+    }
+}
+
+/// 本文の横スクロール位置を設定する（縦書き用）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn set_content_scroll_left(offset: i32) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let Ok(Some(element)) = document.query_selector(".reader-content") else {
+        return;
+    };
+    let clamped =
+        clamp_vertical_scroll_left(offset, element.scroll_width(), element.client_width());
+    element.set_scroll_left(clamped);
+}
+
 /// 章位置と章内スクロール率から読書進捗（0〜100%）を計算する。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn reading_progress_percent(
@@ -183,7 +251,8 @@ pub(crate) fn current_reading_progress(
 #[cfg(test)]
 mod reading_progress_tests {
     use super::{
-        reading_progress_percent, vertical_chapter_progress_percent,
+        clamp_vertical_scroll_left, reading_progress_percent, saved_scroll_left,
+        scroll_position_matches, vertical_chapter_progress_percent,
         vertical_reading_progress_percent,
     };
 
@@ -270,5 +339,25 @@ mod reading_progress_tests {
             vertical_chapter_progress_percent(5, 4, 0.0, 1000.0, 500.0),
             0
         );
+    }
+
+    #[test]
+    fn vertical_scroll_left_helpers_handle_negative_positive_and_horizontal_modes() {
+        assert_eq!(saved_scroll_left(false, -300), None);
+        assert_eq!(saved_scroll_left(false, 200), None);
+        assert_eq!(saved_scroll_left(true, 0), Some(0));
+        assert_eq!(saved_scroll_left(true, -300), Some(-300));
+        assert_eq!(saved_scroll_left(true, 200), Some(200));
+
+        assert_eq!(clamp_vertical_scroll_left(-250, 1000, 500), -250);
+        assert_eq!(clamp_vertical_scroll_left(-9999, 1000, 500), -500);
+        assert_eq!(clamp_vertical_scroll_left(250, 1000, 500), 250);
+        assert_eq!(clamp_vertical_scroll_left(9999, 1000, 500), 500);
+        assert_eq!(clamp_vertical_scroll_left(-250, 400, 500), 0);
+
+        assert!(scroll_position_matches(false, 120, 120, -999, 0));
+        assert!(!scroll_position_matches(false, 0, 120, 0, 0));
+        assert!(scroll_position_matches(true, 0, 120, -250, -250));
+        assert!(!scroll_position_matches(true, 0, 0, 0, -250));
     }
 }
