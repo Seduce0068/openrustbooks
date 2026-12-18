@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 369 件）。
+openrustbooks の ADR 一覧（全 371 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
