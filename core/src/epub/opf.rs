@@ -180,6 +180,11 @@ fn normalize_container_path(raw: &str) -> CoreResult<String> {
             "container.xml の full-path に NUL 文字が含まれています",
         ));
     }
+    if trimmed.contains('\\') {
+        return Err(CoreError::archive(
+            "container.xml の full-path にバックスラッシュが含まれています",
+        ));
+    }
 
     let mut components: Vec<&str> = Vec::new();
     for component in trimmed.split('/') {

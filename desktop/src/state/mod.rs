@@ -6,7 +6,17 @@ use openrustbooks_core::{
     document::{Document, DocumentId},
 };
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+/// ロックが poison 状態でもパニックさせず内部ガードを回収する。
+fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// ロックが poison 状態でもパニックさせず内部ガードを回収する。
+fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// 起動時の config.toml 読み込み失敗時に保存を拒否する固定文言。
 ///
@@ -121,12 +131,12 @@ impl AppState {
 
     /// 起動時に config.toml の読み込みに失敗したか。
     pub fn config_load_failed(&self) -> bool {
-        self.config.read().unwrap().config_load_failed
+        read_lock(&self.config).config_load_failed
     }
 
     /// Get current configuration
     pub fn config(&self) -> AppConfig {
-        self.config.read().unwrap().config.clone()
+        read_lock(&self.config).config.clone()
     }
 
     /// 現在の `LintConfig` のクローンを返す。
@@ -135,14 +145,14 @@ impl AppState {
     /// AI 無効時でも設定を反映して実行できるようにする（返り値は clone なので
     /// 呼び出し側が書き換えても state は変化しない）。
     pub fn lint_config(&self) -> LintConfig {
-        self.config.read().unwrap().config.lint.clone()
+        read_lock(&self.config).config.lint.clone()
     }
 
     /// 現在の設定と revision を同一ロック・同一時点で取得する。
     ///
     /// 設定コマンドはここで得た `expected` を後続の `commit_config` へ渡す。
     pub fn config_with_revision(&self) -> (AppConfig, u64) {
-        let state = self.config.read().unwrap();
+        let state = read_lock(&self.config);
         (state.config.clone(), state.revision)
     }
 
@@ -151,7 +161,7 @@ impl AppState {
     /// 設定コマンドの保存経路には使わず、CAS を含む `commit_config` を使うこと。
     #[cfg(test)]
     pub fn update_config(&self, config: AppConfig) -> CoreResult<()> {
-        self.config.write().unwrap().config = config;
+        write_lock(&self.config).config = config;
         Ok(())
     }
 
@@ -185,7 +195,7 @@ impl AppState {
     ) -> CoreResult<()> {
         // --- 短い write クリティカルセクション: 失敗状態確認・比較・予約のみ ---
         let next_revision = {
-            let mut state = self.config.write().unwrap();
+            let mut state = write_lock(&self.config);
             // 起動時に config.toml を読み込めていない場合は、既定値での上書きを
             // 防ぐため一切保存しない（固定文言のみ返し、設定値は出さない）。
             if state.config_load_failed {
@@ -209,26 +219,26 @@ impl AppState {
             // メモリはまだ変更していないため、旧 config / revision はそのまま。
             // 予約を保持したまま旧設定を読み、ディスクを再保存する（他コミットの
             // 割込みを防ぐ）。2 次失敗あり得る。
-            let previous = self.config.read().unwrap().config.clone();
+            let previous = read_lock(&self.config).config.clone();
             if let Err(restore_error) = previous.save() {
-                self.config.write().unwrap().pending = false;
+                write_lock(&self.config).pending = false;
                 // エラーの表示文字列だけを連結し、設定値（シークレット含む）は出さない。
                 return Err(CoreError::internal(format!(
                     "config save failed and rollback re-save also failed: {save_error}; {restore_error}"
                 )));
             }
-            self.config.write().unwrap().pending = false;
+            write_lock(&self.config).pending = false;
             return Err(save_error);
         }
 
         // --- 成功時のみ、短い guard で確定（revision 前進・service 置換） ---
         // ロックは config -> ai_service の順で取得し（逆順の箇所は無い）、
         // 設定と service を不可分に反映する。
-        let mut state = self.config.write().unwrap();
+        let mut state = write_lock(&self.config);
         state.config = config;
         state.revision = next_revision;
         state.pending = false;
-        *self.ai_service.write().unwrap() = service;
+        *write_lock(&self.ai_service) = service;
         Ok(())
     }
 
@@ -245,17 +255,17 @@ impl AppState {
         if !self.is_ai_enabled() {
             return None;
         }
-        self.ai_service.read().unwrap().clone()
+        read_lock(&self.ai_service).clone()
     }
 
     /// Check if AI features are enabled
     pub fn is_ai_enabled(&self) -> bool {
-        self.config.read().unwrap().config.ai.enabled
+        read_lock(&self.config).config.ai.enabled
     }
 
     /// Clear the in-memory AI service (設定無効化時に呼ぶ)
     pub fn disable_ai_service(&self) {
-        *self.ai_service.write().unwrap() = None;
+        *write_lock(&self.ai_service) = None;
     }
 
     /// 設定変更後に AI service を同期する（fail-closed）。
@@ -286,15 +296,14 @@ impl AppState {
                 // ロック順は commit_config と同じ config -> ai_service。
                 // clippy は revision を読むだけと判定するが、書き込まないこと
                 // 自体が CAS を壊さないための要件（意図的な排他）。
-                #[allow(clippy::readonly_write_lock)]
-                let state = self.config.write().unwrap();
+                let state = write_lock(&self.config);
                 if state.revision != expected {
                     // 古い config から生成した service は捨て、commit 側を守る。
                     return Ok(());
                 }
                 // state（config の write guard）はこのスコープ末尾まで保持される。
                 match service {
-                    Some(service) => *self.ai_service.write().unwrap() = Some(service),
+                    Some(service) => *write_lock(&self.ai_service) = Some(service),
                     // 無効設定なら disable と同義。生成前ではなく確認後に呼ぶ。
                     None => self.disable_ai_service(),
                 }
@@ -302,8 +311,7 @@ impl AppState {
             }
             Err(error) => {
                 // 上と同じく、確認から disable までを commit_config と排他する。
-                #[allow(clippy::readonly_write_lock)]
-                let state = self.config.write().unwrap();
+                let state = write_lock(&self.config);
                 if state.revision == expected {
                     // 競合が無ければ旧 service を残さない（fail-closed）。
                     // 競合していれば commit_config の service を守る。
@@ -322,8 +330,8 @@ impl AppState {
     /// ロック順は `documents` -> `document_generations` で、他の経路と同じにする。
     pub fn add_document(&self, document: Document) {
         let id = document.metadata.id.clone();
-        let mut documents = self.documents.write().unwrap();
-        let mut generations = self.document_generations.write().unwrap();
+        let mut documents = write_lock(&self.documents);
+        let mut generations = write_lock(&self.document_generations);
         documents.insert(id.clone(), document);
         // 世代は単調に増やす。overflow しても値が戻って古い expected と
         // 一致しないよう saturating で留める（実用上到達しないが fail-closed）。
@@ -348,9 +356,9 @@ impl AppState {
         id: &DocumentId,
         content: String,
     ) -> CoreResult<Document> {
-        let mut documents = self.documents.write().unwrap();
-        let mut generations = self.document_generations.write().unwrap();
-        let mut unsaved = self.unsaved_changes.write().unwrap();
+        let mut documents = write_lock(&self.documents);
+        let mut generations = write_lock(&self.document_generations);
+        let mut unsaved = write_lock(&self.unsaved_changes);
 
         let document = documents
             .get_mut(id)
@@ -381,7 +389,7 @@ impl AppState {
 
     /// Get a document
     pub fn get_document(&self, id: &DocumentId) -> Option<Document> {
-        self.documents.read().unwrap().get(id).cloned()
+        read_lock(&self.documents).get(id).cloned()
     }
 
     /// 現在の文書と generation を同じロック・同じ時点で取得する。
@@ -390,8 +398,8 @@ impl AppState {
     /// 渡す。文書と世代を別々に読むとその間に編集が入り得るため、必ず両方を
     /// 同じクリティカルセクションで読む。
     pub fn document_with_generation(&self, id: &DocumentId) -> Option<(Document, u64)> {
-        let documents = self.documents.read().unwrap();
-        let generations = self.document_generations.read().unwrap();
+        let documents = read_lock(&self.documents);
+        let generations = read_lock(&self.document_generations);
         let document = documents.get(id)?.clone();
         let generation = generations.get(id).copied().unwrap_or(0);
         Some((document, generation))
@@ -400,7 +408,7 @@ impl AppState {
     /// 現在の generation を返す。文書が未登録なら `None`。
     #[cfg(test)]
     pub fn document_generation(&self, id: &DocumentId) -> Option<u64> {
-        self.document_generations.read().unwrap().get(id).copied()
+        read_lock(&self.document_generations).get(id).copied()
     }
 
     /// 保存コミット（CAS）。
@@ -421,8 +429,8 @@ impl AppState {
         document: Document,
     ) -> CoreResult<()> {
         // documents -> document_generations -> unsaved_changes の順で取得する。
-        let mut documents = self.documents.write().unwrap();
-        let mut generations = self.document_generations.write().unwrap();
+        let mut documents = write_lock(&self.documents);
+        let mut generations = write_lock(&self.document_generations);
         // 閉じられた文書は復活させない。generation が一致していても
         // documents に無ければ競合として扱う（force close の隔挿入対策）。
         if !documents.contains_key(id) {
@@ -443,10 +451,7 @@ impl AppState {
         generations.insert(id.clone(), next);
         // unsaved も同じクリティカルセクションで更新し、コミット直後の
         // 編集との取り残しを防ぐ。
-        self.unsaved_changes
-            .write()
-            .unwrap()
-            .insert(id.clone(), false);
+        write_lock(&self.unsaved_changes).insert(id.clone(), false);
         Ok(())
     }
 
@@ -518,7 +523,7 @@ impl AppState {
         force: bool,
     ) -> CoreResult<Option<Document>> {
         // 既存の remove_document と同じく documents を先に取得する。
-        let mut documents = self.documents.write().unwrap();
+        let mut documents = write_lock(&self.documents);
 
         #[cfg(test)]
         {
@@ -537,8 +542,8 @@ impl AppState {
         // 世代も同じクリティカルセクションで保持する。
         // documents -> document_generations -> unsaved_changes の順を維持し、
         // 逆順の箇所は作らない。
-        let mut generations = self.document_generations.write().unwrap();
-        let mut unsaved = self.unsaved_changes.write().unwrap();
+        let mut generations = write_lock(&self.document_generations);
+        let mut unsaved = write_lock(&self.unsaved_changes);
 
         if !force && unsaved.get(id).copied().unwrap_or(false) {
             return Err(CoreError::validation(DOCUMENT_UNSAVED_MESSAGE));
@@ -555,9 +560,11 @@ impl AppState {
         Ok(removed)
     }
 
-    /// List all documents
+    /// List all documents in deterministic ID order
     pub fn list_documents(&self) -> Vec<Document> {
-        self.documents.read().unwrap().values().cloned().collect()
+        let mut docs: Vec<Document> = read_lock(&self.documents).values().cloned().collect();
+        docs.sort_by(|a, b| a.metadata.id.0.cmp(&b.metadata.id.0));
+        docs
     }
 
     /// Mark document as having unsaved changes
@@ -567,18 +574,12 @@ impl AppState {
     /// 専用の API として `cfg(test)` でのみ公開する。
     #[cfg(test)]
     pub fn mark_unsaved(&self, id: &DocumentId) {
-        self.unsaved_changes
-            .write()
-            .unwrap()
-            .insert(id.clone(), true);
+        write_lock(&self.unsaved_changes).insert(id.clone(), true);
     }
 
     /// Mark document as saved
     pub fn mark_saved(&self, id: &DocumentId) {
-        self.unsaved_changes
-            .write()
-            .unwrap()
-            .insert(id.clone(), false);
+        write_lock(&self.unsaved_changes).insert(id.clone(), false);
     }
 
     /// Check if document has unsaved changes
@@ -587,9 +588,7 @@ impl AppState {
     /// では未使用。unit test 専用の状態確認 API として `cfg(test)` でのみ公開する。
     #[cfg(test)]
     pub fn is_unsaved(&self, id: &DocumentId) -> bool {
-        self.unsaved_changes
-            .read()
-            .unwrap()
+        read_lock(&self.unsaved_changes)
             .get(id)
             .copied()
             .unwrap_or(false)
@@ -597,13 +596,13 @@ impl AppState {
 
     /// Check if any document has unsaved changes
     pub fn has_unsaved_changes(&self) -> bool {
-        self.unsaved_changes.read().unwrap().values().any(|&v| v)
+        read_lock(&self.unsaved_changes).values().any(|&v| v)
     }
 
     /// Save configuration to disk（テスト用。commit は再ロック回避のため直接 save する）
     #[cfg(test)]
     pub fn save_config(&self) -> CoreResult<()> {
-        self.config.read().unwrap().config.save()
+        read_lock(&self.config).config.save()
     }
 }
 
@@ -1593,5 +1592,37 @@ mod tests {
             Some(generation_before + 1),
             "編集のみが世代を進め、拒否された close は進めない"
         );
+    }
+
+    #[test]
+    fn list_documents_returns_deterministic_id_order() {
+        let state = AppState::new(AppConfig::default());
+        for id in ["doc-z", "doc-a", "doc-m", "doc-b"] {
+            state.add_document(sample_document(id));
+        }
+
+        let ids: Vec<String> = state
+            .list_documents()
+            .into_iter()
+            .map(|doc| doc.metadata.id.0)
+            .collect();
+        assert_eq!(ids, vec!["doc-a", "doc-b", "doc-m", "doc-z"]);
+    }
+
+    #[test]
+    fn app_state_recovers_from_poisoned_rwlock_without_panicking() {
+        let state = Arc::new(AppState::new(AppConfig::default()));
+        state.add_document(sample_document("doc-survive"));
+
+        let poisoned = state.clone();
+        let handle = std::thread::spawn(move || {
+            let _guard = poisoned.documents.write().unwrap();
+            panic!("intentional poison for test");
+        });
+        assert!(handle.join().is_err());
+
+        let docs = state.list_documents();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].metadata.id.0, "doc-survive");
     }
 }

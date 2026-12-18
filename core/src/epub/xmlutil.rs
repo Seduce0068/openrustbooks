@@ -46,6 +46,16 @@ pub(super) fn resolve_reference(base_dir: &str, href: &str, subject: &str) -> Co
     if target.is_empty() {
         return Err(CoreError::archive(format!("{subject} が空です")));
     }
+    if target.contains('\0') {
+        return Err(CoreError::validation(format!(
+            "{subject} に NUL 文字が含まれています: {href:?}"
+        )));
+    }
+    if target.contains('\\') {
+        return Err(CoreError::validation(format!(
+            "{subject} にバックスラッシュが含まれています: {href:?}"
+        )));
+    }
     if target.starts_with('/') {
         return Err(CoreError::archive(format!(
             "{subject} が絶対パスです: {href:?}"

@@ -2202,3 +2202,41 @@
         assert_eq!(book.chapters().len(), 2);
         assert_eq!(book.toc().unwrap().len(), 2);
     }
+
+    #[test]
+    fn rejects_backslash_and_nul_in_opf_container_and_chapter_links() {
+        // container.xml の full-path にバックスラッシュを含む場合は拒否する。
+        let bad_container = r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS\content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#;
+        let epub_bad_container = epub_with_container(bad_container);
+        assert!(matches!(
+            EpubBook::open(&epub_bad_container),
+            Err(CoreError::Archive(_))
+        ));
+
+        // OPF manifest の href にバックスラッシュや NUL を含む場合は開く時点で拒否する。
+        for bad_href in ["..\\secret.xhtml", "sub\\ch1.xhtml", "ch1\0.xhtml"] {
+            let bad_opf = OPF.replace("ch1.xhtml", bad_href);
+            let epub_bad_opf = epub_with_opf(&bad_opf);
+            assert!(
+                matches!(
+                    EpubBook::open(&epub_bad_opf),
+                    Err(CoreError::Validation(_) | CoreError::Archive(_))
+                ),
+                "bad manifest href must be rejected: {bad_href:?}"
+            );
+        }
+
+        // 本文リンク解決でもバックスラッシュを含む相対リンクは None を返す（fail-closed）。
+        let bytes = sample_epub();
+        let book = EpubBook::open(&bytes).unwrap();
+        assert_eq!(
+            book.resolve_chapter_link(0, "..\\ch2.xhtml").unwrap(),
+            None
+        );
+        assert_eq!(book.resolve_chapter_link(0, "sub\\ch2.xhtml").unwrap(), None);
+    }

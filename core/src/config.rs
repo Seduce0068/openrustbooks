@@ -600,6 +600,34 @@ pub fn backup_failed_config(config_file: &std::path::Path) -> crate::CoreResult<
     }
 }
 
+/// 設定ファイルの最大サイズ（1 MiB）。巨大ファイルや特殊ファイルの無制限読込を防ぐ。
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+
+/// 読み込み前に設定ファイルが通常ファイルかつサイズ上限内であることを検証する。
+///
+/// 存在しない場合は `Ok(false)` を返す。FIFO・ディレクトリ・symlink・上限超えは
+/// fail-closed で拒否し、FIFO での `read_to_string` ハングを防ぐ。
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_config_file(path: &std::path::Path) -> crate::CoreResult<bool> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if !meta.file_type().is_file() {
+        return Err(crate::CoreError::validation(
+            "Configuration path must be a regular file",
+        ));
+    }
+    if meta.len() > MAX_CONFIG_FILE_BYTES {
+        return Err(crate::CoreError::validation(
+            "Configuration file exceeds maximum allowed size",
+        ));
+    }
+    Ok(true)
+}
+
 impl AppConfig {
     /// Load configuration from default locations.
     ///
@@ -616,7 +644,7 @@ impl AppConfig {
 
         // Load from project directory
         if let Some(config_file) = config_file_path()
-            && config_file.exists()
+            && validate_config_file(&config_file)?
         {
             figment = figment.merge(Toml::file(&config_file));
         }
@@ -694,7 +722,8 @@ fn write_private_new(path: &std::path::Path, contents: &[u8]) -> std::io::Result
         .open(path)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.write_all(contents)?;
-    file.flush()
+    file.flush()?;
+    file.sync_all()
 }
 
 /// 非 Unix fallback: パーミッション指定なしで排他的に作成して書き込む。
@@ -707,7 +736,8 @@ fn write_private_new(path: &std::path::Path, contents: &[u8]) -> std::io::Result
         .create_new(true)
         .open(path)?;
     file.write_all(contents)?;
-    file.flush()
+    file.flush()?;
+    file.sync_all()
 }
 
 /// 一時ファイルへ書き込んでから `rename` で差し替える。
@@ -1681,6 +1711,45 @@ mod tests {
                 .extract::<AppConfig>();
 
             assert!(result.is_err(), "不正 TOML は load 経路でエラーになること");
+        }
+
+        #[test]
+        fn validate_config_file_handles_missing_regular_oversized_and_special_files() {
+            let dir = TempDir::new("validate-config-file");
+            let missing = dir.path.join("missing.toml");
+            assert!(!validate_config_file(&missing).unwrap());
+
+            let regular = dir.path.join("config.toml");
+            fs::write(&regular, b"[general]\n").unwrap();
+            assert!(validate_config_file(&regular).unwrap());
+
+            let subdir = dir.path.join("subdir");
+            fs::create_dir(&subdir).unwrap();
+            assert!(matches!(
+                validate_config_file(&subdir),
+                Err(crate::CoreError::Validation(_))
+            ));
+
+            let oversized = dir.path.join("huge.toml");
+            let file = fs::File::create(&oversized).unwrap();
+            file.set_len(MAX_CONFIG_FILE_BYTES + 1).unwrap();
+            assert!(matches!(
+                validate_config_file(&oversized),
+                Err(crate::CoreError::Validation(_))
+            ));
+
+            #[cfg(unix)]
+            {
+                let fifo = dir.path.join("config.fifo");
+                if let Ok(status) = std::process::Command::new("mkfifo").arg(&fifo).status()
+                    && status.success()
+                {
+                    assert!(matches!(
+                        validate_config_file(&fifo),
+                        Err(crate::CoreError::Validation(_))
+                    ));
+                }
+            }
         }
     }
 }
