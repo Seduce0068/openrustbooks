@@ -3345,6 +3345,9 @@ struct ReaderSettings {
     /// セピアテーマ。
     #[serde(default)]
     sepia: bool,
+    /// 縦書き表示（日本語小説向け）。
+    #[serde(default)]
+    vertical: bool,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -3397,6 +3400,7 @@ impl Default for ReaderSettings {
             font_family: DEFAULT_READER_FONT_FAMILY,
             reader_width: DEFAULT_READER_WIDTH,
             sepia: false,
+            vertical: false,
         }
     }
 }
@@ -3434,6 +3438,7 @@ impl ReaderSettings {
                 DEFAULT_READER_WIDTH
             },
             sepia: self.sepia,
+            vertical: self.vertical,
         }
     }
 }
@@ -3690,6 +3695,7 @@ mod reader_settings_mapping_tests {
             font_family: 1,
             reader_width: 2,
             sepia: true,
+            vertical: true,
         };
         assert!(reader_settings_for_first_run(true, &reader_view(), base).is_none());
     }
@@ -3724,6 +3730,23 @@ mod reader_settings_mapping_tests {
         assert_eq!(settings.font_family, DEFAULT_READER_FONT_FAMILY);
         assert_eq!(settings.reader_width, DEFAULT_READER_WIDTH);
         assert!(!settings.sepia);
+        assert!(!settings.vertical);
+    }
+
+    #[test]
+    fn reader_settings_vertical_roundtrips_and_keeps_backward_compatibility() {
+        let legacy: ReaderSettings =
+            serde_json::from_str(r#"{"fontScale":2,"lineHeight":0,"dark":true}"#).unwrap();
+        assert!(!legacy.vertical);
+
+        let settings = ReaderSettings {
+            vertical: true,
+            ..ReaderSettings::default()
+        };
+        let raw = serde_json::to_string(&settings).unwrap();
+        let restored: ReaderSettings = serde_json::from_str(&raw).unwrap();
+        assert!(restored.vertical);
+        assert_eq!(restored.font_scale, settings.font_scale);
     }
 }
 
@@ -4145,6 +4168,10 @@ fn import_positions(
                     .get("sepia")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
+                vertical: settings
+                    .get("vertical")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             }
             .normalized();
             save_settings(&merged);
@@ -4483,6 +4510,8 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let (reader_width, set_reader_width) = signal(initial_settings.reader_width);
     let (sepia, set_sepia) = signal(initial_settings.sepia);
     let (focus_mode, set_focus_mode) = signal(false);
+    let (vertical, set_vertical) = signal(initial_settings.vertical);
+    let (toc_open, set_toc_open) = signal(true);
     let (progress, set_progress) = signal(0_u8);
     let (dragging, set_dragging) = signal(false);
     // OS の prefers-color-scheme の現在値。OS 側の変更で更新する。
@@ -5638,6 +5667,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             font_family: font_family.get(),
             reader_width: reader_width.get(),
             sepia: sepia.get(),
+            vertical: vertical.get(),
         });
     });
     let font_smaller_action: Rc<dyn Fn()> = {
@@ -5695,6 +5725,13 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let focus_mode_action: Rc<dyn Fn()> = Rc::new(move || {
         set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get()));
     });
+    let vertical_action: Rc<dyn Fn()> = {
+        let persist = Rc::clone(&persist_settings);
+        Rc::new(move || {
+            set_vertical.set(!vertical.get());
+            persist();
+        })
+    };
     let on_font_family_change = {
         let persist = Rc::clone(&persist_settings);
         move |event: web_sys::Event| {
@@ -5790,6 +5827,37 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let action = Rc::clone(&focus_mode_action);
         move |_: web_sys::MouseEvent| action()
     };
+    let on_toggle_vertical = {
+        let action = Rc::clone(&vertical_action);
+        move |_: web_sys::MouseEvent| action()
+    };
+    let on_toggle_toc = move |_: web_sys::MouseEvent| {
+        set_toc_open.set(!toc_open.get());
+    };
+    let on_toc_click = {
+        let navigate_to = Rc::clone(&navigate_to);
+        move |event: web_sys::MouseEvent| {
+            let Some(target) = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            else {
+                return;
+            };
+            let Ok(Some(button)) = target.closest("button[data-chapter-index]") else {
+                return;
+            };
+            let Some(index) = button
+                .get_attribute("data-chapter-index")
+                .and_then(|value| value.parse::<usize>().ok())
+            else {
+                return;
+            };
+            let fragment = button
+                .get_attribute("data-chapter-fragment")
+                .filter(|value| !value.is_empty());
+            navigate_to(index, fragment);
+        }
+    };
     let on_jpeg_quality_change = {
         let persist = Rc::clone(&persist_settings);
         move |event: web_sys::Event| {
@@ -5823,6 +5891,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         set_font_family.set(DEFAULT_READER_FONT_FAMILY);
         set_reader_width.set(DEFAULT_READER_WIDTH);
         set_sepia.set(false);
+        set_vertical.set(false);
         // 失敗時は report_save_failure のリスナーが status を更新済みなので
         // 成功文言で上書きしない（ADR-0165）。
         if save_settings(&ReaderSettings::default()) {
@@ -6107,6 +6176,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             class:reader-line-1=move || line_height.get() == 1
             class:reader-line-2=move || line_height.get() == 2
             class:reader-sepia=move || sepia.get()
+            class:reader-vertical=move || vertical.get()
             class:reader-font-sans=move || font_family.get() == 0
             class:reader-font-serif=move || font_family.get() == 1
             class:reader-width-narrow=move || reader_width.get() == 0
@@ -6149,12 +6219,13 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 // 追従の ON/OFF は隣の #reader-theme-auto が follow_system で担う。
                 <button id="reader-theme" class="btn" title="ダーク表示を切り替える" aria-label="ダーク表示を切り替える" aria-pressed=move || if effective_dark.get() { "true" } else { "false" } aria-keyshortcuts="d" on:click=on_toggle_dark>{move || if effective_dark.get() { "ライト表示" } else { "ダーク表示" }}</button>
                 <button id="reader-theme-auto" class="btn" title="OS の配色設定に追従する" aria-label="OS の配色に追従する" aria-pressed=move || if follow_system.get() { "true" } else { "false" } on:click=on_dark_auto>{move || if follow_system.get() { "自動:on" } else { "自動:off" }}</button>
-                <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
                 <button id="reader-focus-mode" class="btn" title="集中（没入）モードを切り替える (f)" aria-label="集中（没入）モード" aria-pressed=move || reader_focus_mode_aria_pressed(focus_mode.get()) aria-keyshortcuts="f" on:click=on_toggle_focus_mode>"集中モード"</button>
                 <button id="reader-help" class="btn" title="キーボードショートカット (?)" aria-label="キーボードショートカット" aria-keyshortcuts="?" on:click=on_help_click>"?"</button>
                 <details id="reader-advanced-panel" class="reader-advanced-panel" open=true>
                     <summary class="reader-advanced-summary">"詳細設定・管理"</summary>
                     <div class="reader-advanced-content">
+                        <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
+                        <button id="reader-writing-mode" class="btn" title="縦書き／横書きを切り替える" aria-label=move || if vertical.get() { "横書きにする" } else { "縦書きにする" } aria-pressed=move || if vertical.get() { "true" } else { "false" } on:click=on_toggle_vertical>{move || if vertical.get() { "横書き" } else { "縦書き" }}</button>
                         <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
                         <input id="reader-jpeg-quality" class="reader-chapter-select" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change style="max-width: 6rem;" prop:value=move || jpeg_quality.get().to_string()/>
                         <input id="reader-swipe-threshold" class="reader-chapter-select" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change style="max-width: 6rem;" prop:value=move || swipe_threshold.get().to_string()/>
@@ -6285,11 +6356,49 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 </div>
             </dialog>
             <div class="reader-body">
-                <Show when=move || cover_url.get().is_some()>
-                    <aside class="reader-sidebar">
+                <aside
+                    class="reader-sidebar"
+                    hidden=move || cover_url.get().is_none() && chapters.get().is_empty()
+                >
+                    <Show when=move || cover_url.get().is_some()>
                         <img class="reader-cover" src=move || cover_url.get().unwrap_or_default() alt="表紙"/>
-                    </aside>
-                </Show>
+                    </Show>
+                    <nav class="reader-toc" aria-label="目次">
+                        <button
+                            id="reader-toc-toggle"
+                            type="button"
+                            class="btn reader-toc-toggle"
+                            title="目次を開閉する"
+                            aria-controls="reader-toc-list"
+                            aria-expanded=move || if toc_open.get() { "true" } else { "false" }
+                            on:click=on_toggle_toc
+                        >
+                            {move || if toc_open.get() { "目次を閉じる" } else { "目次" }}
+                        </button>
+                        <ol id="reader-toc-list" class="reader-toc-list" hidden=move || !toc_open.get() on:click=on_toc_click>
+                            <For
+                                each=move || chapters.get()
+                                key=|(index, _, _)| *index
+                                children=move |(index, title, fragment)| {
+                                    let label = title.trim_start().to_string();
+                                    view! {
+                                        <li class="reader-toc-item">
+                                            <button
+                                                type="button"
+                                                class="reader-toc-link"
+                                                data-chapter-index=index.to_string()
+                                                data-chapter-fragment=fragment.unwrap_or_default()
+                                                aria-current=move || if current.get() == index { Some("page") } else { None }
+                                            >
+                                                {label}
+                                            </button>
+                                        </li>
+                                    }
+                                }
+                            />
+                        </ol>
+                    </nav>
+                </aside>
                 <div class="reader-content" role="region" aria-labelledby="reader-chapter-title" tabindex="0" on:click=on_content_click on:scroll=on_scroll on:touchstart=on_touch_start on:touchend=on_touch_end>
                     <div class="document-content reader-html" inner_html=move || content.get() lang=move || content_lang.get()></div>
                 </div>

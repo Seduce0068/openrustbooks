@@ -627,6 +627,61 @@
             border-right: 1px solid var(--color-border);
         }
 
+        .reader-toc {
+            margin-top: var(--spacing-md);
+        }
+
+        .reader-toc-toggle {
+            justify-content: center;
+            width: 100%;
+        }
+
+        .reader-toc-list {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-xs);
+            margin: var(--spacing-sm) 0 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .reader-sidebar[hidden],
+        .reader-toc-list[hidden] {
+            display: none;
+        }
+
+        .reader-toc-item {
+            margin: 0;
+        }
+
+        .reader-toc-link {
+            display: block;
+            width: 100%;
+            padding: var(--spacing-xs) var(--spacing-sm);
+            border: 1px solid transparent;
+            border-radius: var(--radius-sm);
+            background: transparent;
+            color: var(--color-fg);
+            font: inherit;
+            text-align: left;
+            overflow-wrap: anywhere;
+            cursor: pointer;
+        }
+
+        .reader-toc-link:hover {
+            background: var(--color-secondary-hover);
+        }
+
+        .reader-toc-link[aria-current="page"] {
+            background: var(--color-primary);
+            color: var(--color-on-accent);
+        }
+
+        .reader-toc-link:focus-visible {
+            outline: 2px solid var(--color-primary);
+            outline-offset: 2px;
+        }
+
         .reader-cover {
             width: 100%;
             max-height: 240px;
@@ -694,6 +749,19 @@
 
         .reader-container.reader-sepia .reader-html pre {
             background: #e8ddc4;
+        }
+
+        .reader-container.reader-vertical .reader-content {
+            overflow-x: auto;
+            overflow-y: hidden;
+        }
+
+        .reader-container.reader-vertical .reader-html {
+            max-width: none;
+            height: 100%;
+            margin: 0;
+            writing-mode: vertical-rl;
+            text-orientation: mixed;
         }
 
         .reader-container.reader-dragging .reader-content {
