@@ -3469,6 +3469,297 @@ fn reader_focus_mode_aria_pressed(enabled: bool) -> &'static str {
     if enabled { "true" } else { "false" }
 }
 
+/// モバイル向けタップゾーンを有効にする画面幅の上限（px）。
+#[cfg(any(target_arch = "wasm32", test))]
+const READER_MOBILE_MAX_WIDTH_PX: f64 = 768.0;
+/// 本文領域の左右端からタップゾーンとする割合。
+#[cfg(any(target_arch = "wasm32", test))]
+const READER_TAP_ZONE_EDGE_RATIO: f64 = 0.2;
+
+/// 本文タップの操作種別。
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReaderTapZone {
+    PrevChapter,
+    NextChapter,
+    ToggleFocus,
+    Ignore,
+}
+
+/// 画面幅がモバイル域かタッチ入力がある場合にタップゾーンを有効にする。
+#[cfg(any(target_arch = "wasm32", test))]
+fn reader_tap_zones_active(viewport_width: f64, max_touch_points: i32) -> bool {
+    (viewport_width.is_finite()
+        && viewport_width > 0.0
+        && viewport_width <= READER_MOBILE_MAX_WIDTH_PX)
+        || max_touch_points > 0
+}
+
+/// 本文領域内の x 座標からタップゾーンを判定する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn classify_reader_tap_zone(width: f64, x: f64, active: bool) -> ReaderTapZone {
+    if !active || !width.is_finite() || width <= 0.0 || !x.is_finite() || x < 0.0 || x > width {
+        return ReaderTapZone::Ignore;
+    }
+    let ratio = x / width;
+    if ratio <= READER_TAP_ZONE_EDGE_RATIO {
+        ReaderTapZone::PrevChapter
+    } else if ratio >= 1.0 - READER_TAP_ZONE_EDGE_RATIO {
+        ReaderTapZone::NextChapter
+    } else {
+        ReaderTapZone::ToggleFocus
+    }
+}
+
+/// 章内検索の一致範囲（本文に対する UTF-8 バイト範囲）を非重複で返す。
+///
+/// ASCII の大文字小文字は無視する。空のクエリは一致なしとする。
+#[cfg(any(target_arch = "wasm32", test))]
+fn find_reader_search_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
+    let query_chars: Vec<char> = query.chars().collect();
+    if query_chars.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index + query_chars.len() <= chars.len() {
+        let matched = chars[index..index + query_chars.len()]
+            .iter()
+            .zip(query_chars.iter())
+            .all(|((_, found), expected)| found.eq_ignore_ascii_case(expected));
+        if matched {
+            let start = chars[index].0;
+            let end = chars
+                .get(index + query_chars.len())
+                .map(|(offset, _)| *offset)
+                .unwrap_or(text.len());
+            ranges.push((start, end));
+            index += query_chars.len();
+        } else {
+            index += 1;
+        }
+    }
+    ranges
+}
+
+/// 検索結果の前後移動先を折り返しで返す。
+#[cfg(any(target_arch = "wasm32", test))]
+fn wrapped_search_hit_index(current: Option<usize>, total: usize, forward: bool) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    Some(match (current, forward) {
+        (Some(index), true) => (index % total + 1) % total,
+        (Some(index), false) => (index % total + total - 1) % total,
+        (None, true) => 0,
+        (None, false) => total - 1,
+    })
+}
+
+/// 検索件数表示の文言を返す。
+#[cfg(any(target_arch = "wasm32", test))]
+fn search_count_label(query: &str, active: Option<usize>, total: usize) -> String {
+    if query.trim().is_empty() {
+        return String::new();
+    }
+    if total == 0 {
+        return String::from("0 / 0");
+    }
+    let position = active.unwrap_or(0).min(total - 1) + 1;
+    format!("{position} / {total}")
+}
+
+#[cfg(target_arch = "wasm32")]
+fn reader_selection_is_non_empty() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let Ok(Some(selection)) = window.get_selection() else {
+        return false;
+    };
+    !selection.is_collapsed()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn clear_reader_search_highlights(document: &web_sys::Document) {
+    let Ok(marks) = document.query_selector_all(".reader-search-hit") else {
+        return;
+    };
+    let mut elements = Vec::with_capacity(marks.length() as usize);
+    for index in 0..marks.length() {
+        if let Some(node) = marks.item(index)
+            && let Ok(element) = node.dyn_into::<web_sys::Element>()
+        {
+            elements.push(element);
+        }
+    }
+    for mark in elements {
+        let Some(parent) = mark.parent_node() else {
+            continue;
+        };
+        let text = mark.text_content().unwrap_or_default();
+        let text_node = document.create_text_node(&text);
+        if parent
+            .replace_child(text_node.as_ref(), mark.as_ref())
+            .is_ok()
+        {
+            parent.normalize();
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn collect_reader_text_nodes(node: &web_sys::Node, out: &mut Vec<web_sys::Text>) {
+    if node.node_type() == web_sys::Node::TEXT_NODE {
+        let Some(text) = node.dyn_ref::<web_sys::Text>() else {
+            return;
+        };
+        if text.data().is_empty() {
+            return;
+        }
+        if let Some(parent) = node.parent_element() {
+            let tag = parent.tag_name().to_ascii_uppercase();
+            if matches!(tag.as_str(), "SCRIPT" | "STYLE" | "NOSCRIPT" | "TEXTAREA") {
+                return;
+            }
+        }
+        out.push(text.clone());
+        return;
+    }
+    let children = node.child_nodes();
+    for index in 0..children.length() {
+        if let Some(child) = children.item(index) {
+            collect_reader_text_nodes(&child, out);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn highlight_reader_search_text_node(
+    document: &web_sys::Document,
+    text_node: &web_sys::Text,
+    ranges: &[(usize, usize)],
+) -> usize {
+    if ranges.is_empty() {
+        return 0;
+    }
+    let Some(parent) = text_node.parent_node() else {
+        return 0;
+    };
+    let next_sibling = text_node.next_sibling();
+    let content = text_node.data();
+    let mut pieces: Vec<web_sys::Node> = Vec::new();
+    let mut cursor = 0usize;
+    let mut count = 0usize;
+    for &(start, end) in ranges {
+        if start < cursor || start >= end || end > content.len() {
+            continue;
+        }
+        if start > cursor {
+            let before = document.create_text_node(&content[cursor..start]);
+            let before: web_sys::Node = before.unchecked_into();
+            pieces.push(before);
+        }
+        let Ok(mark) = document.create_element("mark") else {
+            continue;
+        };
+        let _ = mark.set_attribute("class", "reader-search-hit");
+        let hit = document.create_text_node(&content[start..end]);
+        if mark.append_child(hit.as_ref()).is_err() {
+            continue;
+        }
+        let mark: web_sys::Node = mark.unchecked_into();
+        pieces.push(mark);
+        count += 1;
+        cursor = end;
+    }
+    if count == 0 {
+        return 0;
+    }
+    if cursor < content.len() {
+        let after = document.create_text_node(&content[cursor..]);
+        let after: web_sys::Node = after.unchecked_into();
+        pieces.push(after);
+    }
+    if parent.remove_child(text_node.as_ref()).is_err() {
+        return 0;
+    }
+    for piece in pieces {
+        let _ = parent.insert_before(&piece, next_sibling.as_ref());
+    }
+    count
+}
+
+#[cfg(target_arch = "wasm32")]
+fn apply_reader_search(query: &str) -> usize {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return 0;
+    };
+    clear_reader_search_highlights(&document);
+    let query = query.trim();
+    if query.is_empty() {
+        return 0;
+    }
+    let Ok(Some(root)) = document.query_selector(".reader-html") else {
+        return 0;
+    };
+    let mut text_nodes = Vec::new();
+    collect_reader_text_nodes(root.as_ref(), &mut text_nodes);
+    let mut total = 0usize;
+    for text_node in text_nodes {
+        let text = text_node.data();
+        let ranges = find_reader_search_ranges(&text, query);
+        if ranges.is_empty() {
+            continue;
+        }
+        total += highlight_reader_search_text_node(&document, &text_node, &ranges);
+    }
+    total
+}
+
+#[cfg(target_arch = "wasm32")]
+fn activate_reader_search_hit(index: usize) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let Ok(marks) = document.query_selector_all(".reader-search-hit") else {
+        return;
+    };
+    let mut active_mark: Option<web_sys::Element> = None;
+    for position in 0..marks.length() {
+        let Some(node) = marks.item(position) else {
+            continue;
+        };
+        let Ok(element) = node.dyn_into::<web_sys::Element>() else {
+            continue;
+        };
+        let is_active = position as usize == index;
+        let _ = element.set_attribute(
+            "class",
+            if is_active {
+                "reader-search-hit reader-search-hit-active"
+            } else {
+                "reader-search-hit"
+            },
+        );
+        if is_active {
+            active_mark = Some(element);
+        }
+    }
+    let Some(mark) = active_mark else {
+        return;
+    };
+    let Ok(Some(content)) = document.query_selector(".reader-content") else {
+        return;
+    };
+    let content_rect = content.get_bounding_client_rect();
+    let mark_rect = mark.get_bounding_client_rect();
+    let current = content.scroll_top();
+    let target = current + (mark_rect.top() - content_rect.top()) as i32 - 24;
+    content.set_scroll_top(target.max(0));
+}
+
 /// 表示設定を読み込む。localStorage が使えない・壊れている場合は既定。
 #[cfg(target_arch = "wasm32")]
 fn load_settings() -> ReaderSettings {
@@ -3764,6 +4055,115 @@ mod reader_focus_mode_tests {
     fn focus_mode_aria_pressed_reflects_state() {
         assert_eq!(reader_focus_mode_aria_pressed(false), "false");
         assert_eq!(reader_focus_mode_aria_pressed(true), "true");
+    }
+}
+
+#[cfg(test)]
+mod reader_search_and_tap_tests {
+    use super::{
+        ReaderTapZone, classify_reader_tap_zone, find_reader_search_ranges,
+        reader_tap_zones_active, search_count_label, wrapped_search_hit_index,
+    };
+
+    #[test]
+    fn search_ranges_find_non_overlapping_ascii_case_insensitive_matches() {
+        assert_eq!(
+            find_reader_search_ranges("Hello hello HELLO", "hello"),
+            vec![(0, 5), (6, 11), (12, 17)]
+        );
+        assert_eq!(
+            find_reader_search_ranges("あいうあい", "あい"),
+            vec![(0, 6), (9, 15)]
+        );
+        assert!(find_reader_search_ranges("あいう", "").is_empty());
+        assert!(find_reader_search_ranges("あいう", "え").is_empty());
+    }
+
+    #[test]
+    fn search_ranges_skip_overlapping_candidates() {
+        assert_eq!(
+            find_reader_search_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+        assert_eq!(find_reader_search_ranges("aaa", "aa"), vec![(0, 2)]);
+    }
+
+    #[test]
+    fn search_hit_navigation_wraps_in_both_directions() {
+        assert_eq!(wrapped_search_hit_index(None, 0, true), None);
+        assert_eq!(wrapped_search_hit_index(None, 3, true), Some(0));
+        assert_eq!(wrapped_search_hit_index(None, 3, false), Some(2));
+        assert_eq!(wrapped_search_hit_index(Some(0), 3, false), Some(2));
+        assert_eq!(wrapped_search_hit_index(Some(2), 3, true), Some(0));
+        assert_eq!(wrapped_search_hit_index(Some(1), 3, true), Some(2));
+        assert_eq!(wrapped_search_hit_index(Some(1), 3, false), Some(0));
+    }
+
+    #[test]
+    fn search_count_label_reflects_query_and_wrapped_position() {
+        assert_eq!(search_count_label("", Some(0), 3), "");
+        assert_eq!(search_count_label("  ", None, 0), "");
+        assert_eq!(search_count_label("x", None, 0), "0 / 0");
+        assert_eq!(search_count_label("x", Some(1), 3), "2 / 3");
+        assert_eq!(search_count_label("x", None, 2), "1 / 2");
+    }
+
+    #[test]
+    fn tap_zones_require_mobile_width_or_touch_support() {
+        assert!(reader_tap_zones_active(768.0, 0));
+        assert!(reader_tap_zones_active(320.0, 0));
+        assert!(!reader_tap_zones_active(769.0, 0));
+        assert!(reader_tap_zones_active(1280.0, 1));
+        assert!(!reader_tap_zones_active(f64::NAN, 0));
+        assert!(!reader_tap_zones_active(0.0, 0));
+    }
+
+    #[test]
+    fn tap_zone_classification_uses_twenty_percent_edges_and_center() {
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 0.0, true),
+            ReaderTapZone::PrevChapter
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 200.0, true),
+            ReaderTapZone::PrevChapter
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 201.0, true),
+            ReaderTapZone::ToggleFocus
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 500.0, true),
+            ReaderTapZone::ToggleFocus
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 799.0, true),
+            ReaderTapZone::ToggleFocus
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 800.0, true),
+            ReaderTapZone::NextChapter
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 1000.0, true),
+            ReaderTapZone::NextChapter
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 100.0, false),
+            ReaderTapZone::Ignore
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, -1.0, true),
+            ReaderTapZone::Ignore
+        );
+        assert_eq!(
+            classify_reader_tap_zone(1000.0, 1001.0, true),
+            ReaderTapZone::Ignore
+        );
+        assert_eq!(
+            classify_reader_tap_zone(0.0, 0.0, true),
+            ReaderTapZone::Ignore
+        );
     }
 }
 
@@ -4512,6 +4912,12 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let (focus_mode, set_focus_mode) = signal(false);
     let (vertical, set_vertical) = signal(initial_settings.vertical);
     let (toc_open, set_toc_open) = signal(true);
+    let focus_mode_action: Rc<dyn Fn()> = Rc::new(move || {
+        set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get()));
+    });
+    let (search_query, set_search_query) = signal(String::new());
+    let (search_total, set_search_total) = signal(0_usize);
+    let (search_active, set_search_active) = signal(None::<usize>);
     let (progress, set_progress) = signal(0_u8);
     let (dragging, set_dragging) = signal(false);
     // OS の prefers-color-scheme の現在値。OS 側の変更で更新する。
@@ -4671,6 +5077,9 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     if fragment.is_none() {
                         scroll_content_to_top();
                     }
+                    set_search_query.set(String::new());
+                    set_search_total.set(0);
+                    set_search_active.set(None);
                     set_content.set(html);
                     set_status.set(String::new());
                     // 位置を意図した値で即座に保存する（DOM の更新を待たない）。
@@ -4716,6 +5125,46 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             }
         })
     };
+
+    // 検索入力・章切り替え後に DOM へ安全にハイライトを適用する。
+    let search_slot: DebounceSlot = Rc::new(std::cell::RefCell::new(None));
+    {
+        let slot = SendWrapper::new(Rc::clone(&search_slot));
+        on_cleanup(move || {
+            if let Some(window) = web_sys::window()
+                && let Some((handle, _)) = (**slot).borrow_mut().take()
+            {
+                window.clear_timeout_with_handle(handle);
+            }
+        });
+    }
+    Effect::new(move |_| {
+        let _ = content.get();
+        let query = search_query.get();
+        if let Some(window) = web_sys::window()
+            && let Some((handle, _)) = search_slot.borrow_mut().take()
+        {
+            window.clear_timeout_with_handle(handle);
+        }
+        let callback = Closure::wrap(Box::new(move || {
+            let total = apply_reader_search(&query);
+            set_search_total.set(total);
+            if total == 0 {
+                set_search_active.set(None);
+            } else {
+                set_search_active.set(Some(0));
+                activate_reader_search_hit(0);
+            }
+        }) as Box<dyn FnMut()>);
+        if let Some(window) = web_sys::window()
+            && let Ok(handle) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                callback.as_ref().unchecked_ref(),
+                0,
+            )
+        {
+            *search_slot.borrow_mut() = Some((handle, callback));
+        }
+    });
 
     // 履歴の件数と現在位置を UI 用の signal に反映する。
     let sync_history = {
@@ -4995,6 +5444,9 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             set_chapters.set(Vec::new());
             set_progress.set(0);
             set_chapter_filter.set(String::new());
+            set_search_query.set(String::new());
+            set_search_total.set(0);
+            set_search_active.set(None);
             set_chapter_hrefs.set(Vec::new());
             set_landmarks.set(Vec::new());
             set_landmark_options.set(Vec::new());
@@ -5484,6 +5936,9 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let on_content_click = {
         let book = Rc::clone(&book);
         let navigate_to = Rc::clone(&navigate_to);
+        let prev_action = Rc::clone(&prev_action);
+        let next_action = Rc::clone(&next_action);
+        let focus_mode_action = Rc::clone(&focus_mode_action);
         let push_history_entry = Rc::clone(&push_history_entry);
         let current_fragment = Rc::clone(&current_fragment);
         let history = Rc::clone(&history);
@@ -5495,105 +5950,139 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             else {
                 return;
             };
-            let Ok(Some(anchor)) = target.closest("a") else {
-                return;
-            };
-            let Some(href) = anchor.get_attribute("href") else {
-                return;
-            };
-            event.prevent_default();
-            if let Some(raw_fragment) = href.strip_prefix('#') {
-                // 未復号の文字列を位置指定子として使わない。復号失敗は
-                // リンクを開かせず fail-closed で報告する（core と同じ規則）。
-                let Some(fragment) = decode_fragment(raw_fragment) else {
+            if let Ok(Some(anchor)) = target.closest("a") {
+                let Some(href) = anchor.get_attribute("href") else {
+                    return;
+                };
+                event.prevent_default();
+                if let Some(raw_fragment) = href.strip_prefix('#') {
+                    // 未復号の文字列を位置指定子として使わない。復号失敗は
+                    // リンクを開かせず fail-closed で報告する（core と同じ規則）。
+                    let Some(fragment) = decode_fragment(raw_fragment) else {
+                        set_status.set("このリンクは開けません。".to_string());
+                        return;
+                    };
+                    // 同じフラグメントへの再移動なら履歴を増やさない。
+                    if current_fragment.borrow().as_deref() != Some(fragment.as_str()) {
+                        push_history_entry(current.get(), Some(fragment.clone()), 0);
+                        *current_fragment.borrow_mut() = Some(fragment.clone());
+                    }
+                    scroll_to_fragment(&fragment);
+                    // スクロール後の実位置を新しい履歴エントリへ反映する。
+                    if let Some(entry) = history.borrow_mut().last_mut() {
+                        entry.scroll_top = content_scroll_top();
+                    }
+                    if let Some(key) = position_key.borrow().as_ref() {
+                        save_position(
+                            key,
+                            &SavedPosition {
+                                chapter_index: current.get(),
+                                fragment: Some(fragment),
+                                scroll_top: content_scroll_top(),
+                                saved_at: 0.0,
+                            },
+                        );
+                    }
+                    return;
+                }
+                if has_external_scheme(&href) {
+                    // スキームの検出規則は core の `has_scheme` と同じ。外部リンクとして
+                    // 開くのは http(s) / mailto だけに限り、file: / data: / javascript:
+                    // などは章リンクとして解決させず拒否する（fail-closed）。
+                    let scheme = href
+                        .split_once(':')
+                        .map(|(prefix, _)| prefix.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if !matches!(scheme.as_str(), "http" | "https" | "mailto") {
+                        set_status.set("このリンクは開けません。".to_string());
+                        return;
+                    }
+                    if let Some(window) = web_sys::window() {
+                        let _ = window.open_with_url_and_target_and_features(
+                            &href,
+                            "_blank",
+                            "noopener,noreferrer",
+                        );
+                    }
+                    return;
+                }
+                let resolved = {
+                    let book = book.borrow();
+                    let Some(book) = book.as_ref() else {
+                        return;
+                    };
+                    book.resolve_chapter_link(current.get(), href)
+                };
+                let link = match resolved {
+                    Ok(value) if !value.is_null() => {
+                        serde_wasm_bindgen::from_value::<ChapterLink>(value).ok()
+                    }
+                    Ok(_) => None,
+                    Err(_) => {
+                        report_reader_error("Link resolution failed");
+                        set_status.set(LINK_RESOLUTION_FAILED_MESSAGE.to_string());
+                        return;
+                    }
+                };
+                let Some(link) = link else {
                     set_status.set("このリンクは開けません。".to_string());
                     return;
                 };
-                // 同じフラグメントへの再移動なら履歴を増やさない。
-                if current_fragment.borrow().as_deref() != Some(fragment.as_str()) {
-                    push_history_entry(current.get(), Some(fragment.clone()), 0);
-                    *current_fragment.borrow_mut() = Some(fragment.clone());
-                }
-                scroll_to_fragment(&fragment);
-                // スクロール後の実位置を新しい履歴エントリへ反映する。
-                if let Some(entry) = history.borrow_mut().last_mut() {
-                    entry.scroll_top = content_scroll_top();
-                }
-                if let Some(key) = position_key.borrow().as_ref() {
-                    save_position(
-                        key,
-                        &SavedPosition {
-                            chapter_index: current.get(),
-                            fragment: Some(fragment),
-                            scroll_top: content_scroll_top(),
-                            saved_at: 0.0,
-                        },
-                    );
-                }
-                return;
-            }
-            if has_external_scheme(&href) {
-                // スキームの検出規則は core の `has_scheme` と同じ。外部リンクとして
-                // 開くのは http(s) / mailto だけに限り、file: / data: / javascript:
-                // などは章リンクとして解決させず拒否する（fail-closed）。
-                let scheme = href
-                    .split_once(':')
-                    .map(|(prefix, _)| prefix.to_ascii_lowercase())
-                    .unwrap_or_default();
-                if !matches!(scheme.as_str(), "http" | "https" | "mailto") {
-                    set_status.set("このリンクは開けません。".to_string());
-                    return;
-                }
-                if let Some(window) = web_sys::window() {
-                    let _ = window.open_with_url_and_target_and_features(
-                        &href,
-                        "_blank",
-                        "noopener,noreferrer",
-                    );
+                if link.chapter_index == current.get() {
+                    let saved_fragment = link.fragment.clone();
+                    match link.fragment {
+                        Some(fragment) => scroll_to_fragment(&fragment),
+                        None => scroll_content_to_top(),
+                    }
+                    if let Some(key) = position_key.borrow().as_ref() {
+                        save_position(
+                            key,
+                            &SavedPosition {
+                                chapter_index: link.chapter_index,
+                                fragment: saved_fragment,
+                                scroll_top: content_scroll_top(),
+                                saved_at: 0.0,
+                            },
+                        );
+                    }
+                } else {
+                    navigate_to(link.chapter_index, link.fragment);
                 }
                 return;
             }
-            let resolved = {
-                let book = book.borrow();
-                let Some(book) = book.as_ref() else {
-                    return;
-                };
-                book.resolve_chapter_link(current.get(), href)
-            };
-            let link = match resolved {
-                Ok(value) if !value.is_null() => {
-                    serde_wasm_bindgen::from_value::<ChapterLink>(value).ok()
-                }
-                Ok(_) => None,
-                Err(_) => {
-                    report_reader_error("Link resolution failed");
-                    set_status.set(LINK_RESOLUTION_FAILED_MESSAGE.to_string());
-                    return;
-                }
-            };
-            let Some(link) = link else {
-                set_status.set("このリンクは開けません。".to_string());
+            if target.closest("button").ok().flatten().is_some() {
+                return;
+            }
+            if reader_selection_is_non_empty() {
+                return;
+            }
+            let Some(window) = web_sys::window() else {
                 return;
             };
-            if link.chapter_index == current.get() {
-                let saved_fragment = link.fragment.clone();
-                match link.fragment {
-                    Some(fragment) => scroll_to_fragment(&fragment),
-                    None => scroll_content_to_top(),
-                }
-                if let Some(key) = position_key.borrow().as_ref() {
-                    save_position(
-                        key,
-                        &SavedPosition {
-                            chapter_index: link.chapter_index,
-                            fragment: saved_fragment,
-                            scroll_top: content_scroll_top(),
-                            saved_at: 0.0,
-                        },
-                    );
-                }
-            } else {
-                navigate_to(link.chapter_index, link.fragment);
+            let Some(document) = window.document() else {
+                return;
+            };
+            let Ok(Some(content_element)) = document.query_selector(".reader-content") else {
+                return;
+            };
+            let rect = content_element.get_bounding_client_rect();
+            let viewport_width = window
+                .inner_width()
+                .ok()
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0);
+            let active =
+                reader_tap_zones_active(viewport_width, window.navigator().max_touch_points());
+            let zone = classify_reader_tap_zone(
+                rect.width(),
+                event.client_x() as f64 - rect.left(),
+                active,
+            );
+            match zone {
+                ReaderTapZone::PrevChapter => prev_action(),
+                ReaderTapZone::NextChapter => next_action(),
+                ReaderTapZone::ToggleFocus => focus_mode_action(),
+                ReaderTapZone::Ignore => {}
             }
         }
     };
@@ -5722,9 +6211,6 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             persist();
         })
     };
-    let focus_mode_action: Rc<dyn Fn()> = Rc::new(move || {
-        set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get()));
-    });
     let vertical_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
@@ -5856,6 +6342,41 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 .get_attribute("data-chapter-fragment")
                 .filter(|value| !value.is_empty());
             navigate_to(index, fragment);
+        }
+    };
+    let on_search_input = move |event: web_sys::Event| {
+        let Some(input) = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        set_search_query.set(input.value());
+    };
+    let search_navigate: Rc<dyn Fn(bool)> = Rc::new(move |forward| {
+        let total = search_total.get_untracked();
+        let current = search_active.get_untracked();
+        if let Some(next) = wrapped_search_hit_index(current, total, forward) {
+            set_search_active.set(Some(next));
+            activate_reader_search_hit(next);
+        }
+    });
+    let on_search_prev = {
+        let search_navigate = Rc::clone(&search_navigate);
+        move |_: web_sys::MouseEvent| search_navigate(false)
+    };
+    let on_search_next = {
+        let search_navigate = Rc::clone(&search_navigate);
+        move |_: web_sys::MouseEvent| search_navigate(true)
+    };
+    let on_search_keydown = {
+        let search_navigate = Rc::clone(&search_navigate);
+        move |event: web_sys::KeyboardEvent| {
+            if event.is_composing() || event.key() != "Enter" {
+                return;
+            }
+            event.prevent_default();
+            search_navigate(!event.shift_key());
         }
     };
     let on_jpeg_quality_change = {
@@ -6224,6 +6745,12 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 <details id="reader-advanced-panel" class="reader-advanced-panel" open=true>
                     <summary class="reader-advanced-summary">"詳細設定・管理"</summary>
                     <div class="reader-advanced-content">
+                        <div class="reader-search" role="search" aria-label="章内検索">
+                            <input id="reader-search-input" class="reader-chapter-select reader-search-input" type="search" placeholder="章内を検索" aria-label="章内テキストを検索" prop:value=move || search_query.get() on:input=on_search_input on:keydown=on_search_keydown/>
+                            <button id="reader-search-prev" type="button" class="btn" title="前の検索結果へ" aria-label="前の検索結果へ" on:click=on_search_prev disabled=move || search_total.get() == 0>"前へ"</button>
+                            <button id="reader-search-next" type="button" class="btn" title="次の検索結果へ" aria-label="次の検索結果へ" on:click=on_search_next disabled=move || search_total.get() == 0>"次へ"</button>
+                            <span id="reader-search-count" class="reader-search-count" aria-live="polite" aria-label="検索件数">{move || search_count_label(&search_query.get(), search_active.get(), search_total.get())}</span>
+                        </div>
                         <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
                         <button id="reader-writing-mode" class="btn" title="縦書き／横書きを切り替える" aria-label=move || if vertical.get() { "横書きにする" } else { "縦書きにする" } aria-pressed=move || if vertical.get() { "true" } else { "false" } on:click=on_toggle_vertical>{move || if vertical.get() { "横書き" } else { "縦書き" }}</button>
                         <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
