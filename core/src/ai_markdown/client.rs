@@ -152,7 +152,9 @@ pub fn validate_base_url(url: &str, provider: ProviderKind) -> CoreResult<()> {
 /// Create an AI client from configuration
 pub async fn create_client(config: &AiConfig) -> CoreResult<Arc<dyn AiClient + Send + Sync>> {
     match config.default_provider.as_str() {
-        "openai" => Ok(Arc::new(OpenAiClient::new(&config.openai).await?)),
+        "openai" => Ok(Arc::new(
+            OpenAiClient::new_with_timeout(&config.openai, config.timeout_secs).await?,
+        )),
         "ollama" => Ok(Arc::new(
             OllamaClient::new(&config.ollama, config.timeout_secs).await?,
         )),
@@ -257,12 +259,22 @@ fn is_reserved_extra_header(name: &reqwest::header::HeaderName) -> bool {
         || name.eq_ignore_ascii_case("openai-beta")
 }
 
+/// OpenAiClient::new() で明示されない場合の既定タイムアウト（AiConfig 既定値と一致）。
+const DEFAULT_OPENAI_TIMEOUT_SECS: u64 = 60;
+
 impl OpenAiClient {
     pub async fn new(config: &OpenAiConfig) -> CoreResult<Self> {
-        validate_base_url(&config.base_url, ProviderKind::OpenAi)?;
+        Self::new_with_timeout(config, DEFAULT_OPENAI_TIMEOUT_SECS).await
+    }
 
+    pub async fn new_with_timeout(config: &OpenAiConfig, timeout_secs: u64) -> CoreResult<Self> {
+        validate_base_url(&config.base_url, ProviderKind::OpenAi)?;
+        Self::new_unchecked(config, timeout_secs)
+    }
+
+    fn new_unchecked(config: &OpenAiConfig, timeout_secs: u64) -> CoreResult<Self> {
         let openai_config = OpenAIConfig::new()
-            .with_api_base(&config.base_url)
+            .with_api_base(config.base_url.trim_end_matches('/'))
             .with_api_key(config.api_key.as_deref().unwrap_or(""))
             .with_org_id(config.organization.as_deref().unwrap_or(""));
 
@@ -285,7 +297,15 @@ impl OpenAiClient {
                 .map_err(|_| CoreError::ai_provider(INVALID_EXTRA_HEADER))?;
         }
 
-        let client = Client::with_config(openai_config);
+        // validate_base_url をリダイレクトで迂回されないようリダイレクトを無効化し、
+        // AiConfig.timeout_secs を確実に適用する。
+        let http_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(timeout_secs))
+            .build()
+            .map_err(|e| CoreError::ai_provider(e.to_string()))?;
+
+        let client = Client::with_config(openai_config).with_http_client(http_client);
         let tokenizer = bpe_for_model(&config.model)?;
 
         Ok(Self {
@@ -341,10 +361,7 @@ impl AiClient for OpenAiClient {
             .await
             .map_err(|e| CoreError::ai_provider(e.to_string()))?;
 
-        Ok(Box::new(OpenAiTokenStream {
-            stream,
-            buffer: String::new(),
-        }))
+        Ok(Box::new(OpenAiTokenStream { stream }))
     }
 
     fn count_tokens(&self, text: &str) -> CoreResult<usize> {
@@ -359,7 +376,6 @@ impl AiClient for OpenAiClient {
 /// OpenAI token stream
 struct OpenAiTokenStream {
     stream: ChatCompletionResponseStream,
-    buffer: String,
 }
 
 impl std::fmt::Debug for OpenAiTokenStream {
@@ -375,7 +391,6 @@ impl TokenStream for OpenAiTokenStream {
             let chunk = chunk.map_err(|e| CoreError::ai_provider(e.to_string()))?;
             if let Some(choice) = chunk.choices.first() {
                 if let Some(delta) = &choice.delta.content {
-                    self.buffer.push_str(delta);
                     return Ok(Some(delta.to_string()));
                 }
                 if choice.finish_reason.is_some() {
@@ -511,7 +526,6 @@ impl AiClient for OllamaClient {
         let stream = response.bytes_stream();
         Ok(Box::new(OllamaTokenStream {
             stream: Box::pin(stream),
-            buffer: String::new(),
             pending: Vec::new(),
             done: false,
             responses: VecDeque::new(),
@@ -527,7 +541,6 @@ impl AiClient for OllamaClient {
     }
 }
 
-/// 未解析行の最大バイト数。超過時は fail-closed（際限ないバッファ増加を防ぐ）。
 /// 非ストリーミング Ollama 応答の最大バイト数（4 MiB）。
 const MAX_OLLAMA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -569,12 +582,12 @@ async fn read_ollama_json_bounded(
         .map_err(|_| CoreError::ai_provider("Ollama returned invalid JSON response"))
 }
 
+/// ストリーム 1 行あたりの最大バイト数。超過時は fail-closed（際限ないバッファ増加を防ぐ）。
 const MAX_PENDING_BYTES: usize = 1024 * 1024;
 
 /// Ollama token stream
 struct OllamaTokenStream {
     stream: Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>,
-    buffer: String,
     /// 未確定のバイト列（改行がまだ来ていない行、途中のマルチバイト文字を含む）。
     pending: Vec<u8>,
     /// `done: true` を受信した、またはストリームが枯渇した。
@@ -590,20 +603,28 @@ impl OllamaTokenStream {
     /// UTF-8 のマルチバイト列中に現れないため、`\n` が見つかった時点で
     /// それより前は完全な行として安全に切り出せる。途中のマルチバイト文字は
     /// `\n` が来るまで `pending` に残り、次のチャンクで続きを待つ。
+    /// 改行を含む単一チャンクであっても、1 行が `MAX_PENDING_BYTES` を超える場合は
+    /// バッファへ取り込む前に fail-closed で拒否する。
     fn push_chunk(&mut self, chunk: &[u8]) -> CoreResult<()> {
-        self.pending.extend_from_slice(chunk);
-
-        while let Some(newline) = self.pending.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.pending[..newline].to_vec();
-            self.pending.drain(..=newline);
+        let mut remaining = chunk;
+        while let Some(newline) = remaining.iter().position(|&b| b == b'\n') {
+            if self.pending.len().saturating_add(newline) > MAX_PENDING_BYTES {
+                return Err(CoreError::ai_provider(
+                    "Ollama stream line exceeds size limit",
+                ));
+            }
+            self.pending.extend_from_slice(&remaining[..newline]);
+            let line = std::mem::take(&mut self.pending);
             self.parse_line(&line)?;
+            remaining = &remaining[newline + 1..];
         }
 
-        if self.pending.len() > MAX_PENDING_BYTES {
+        if self.pending.len().saturating_add(remaining.len()) > MAX_PENDING_BYTES {
             return Err(CoreError::ai_provider(
                 "Ollama stream line exceeds size limit",
             ));
         }
+        self.pending.extend_from_slice(remaining);
         Ok(())
     }
 
@@ -633,7 +654,6 @@ impl OllamaTokenStream {
             return Err(CoreError::ai_provider("Ollama stream reported an error"));
         }
         if let Some(response) = json["response"].as_str().filter(|r| !r.is_empty()) {
-            self.buffer.push_str(response);
             self.responses.push_back(response.to_string());
         }
         if json["done"].as_bool().unwrap_or(false) {
@@ -810,7 +830,6 @@ mod tests {
             stream: Box::pin(futures::stream::iter(
                 chunks.into_iter().map(Ok::<_, reqwest::Error>),
             )),
-            buffer: String::new(),
             pending: Vec::new(),
             done: false,
             responses: VecDeque::new(),
@@ -909,7 +928,6 @@ mod tests {
                 Ok(json_line("before", false)),
                 Err(stream_error),
             ])),
-            buffer: String::new(),
             pending: Vec::new(),
             done: false,
             responses: VecDeque::new(),
@@ -994,6 +1012,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ollama_oversized_line_with_newline_in_single_chunk_is_rejected() {
+        let mut data = vec![b'a'; MAX_PENDING_BYTES + 1];
+        data.push(b'\n');
+        let mut stream = ollama_stream(vec![bytes::Bytes::from(data)]);
+
+        let err = stream.next_token().await.unwrap_err();
+        assert!(
+            err.to_string().contains("exceeds size limit"),
+            "想定外のエラー: {err}"
+        );
+    }
+
+    #[tokio::test]
     async fn ollama_empty_response_is_not_queued() {
         let mut stream = ollama_stream(vec![json_line("", true)]);
 
@@ -1009,7 +1040,6 @@ mod tests {
                 Ok::<_, reqwest::Error>(bytes::Bytes::from("\n")),
                 Ok(json_line("ok", true)),
             ])),
-            buffer: String::new(),
             pending: Vec::new(),
             done: false,
             responses: VecDeque::new(),
@@ -1029,6 +1059,54 @@ mod tests {
         let client = create_client(&config).await.unwrap();
 
         assert_eq!(client.model_name(), config.ollama.model);
+    }
+
+    #[tokio::test]
+    async fn openai_client_uses_timeout_from_ai_config() {
+        let config = AiConfig {
+            default_provider: "openai".to_string(),
+            timeout_secs: 15,
+            ..Default::default()
+        };
+        let client = create_client(&config).await.unwrap();
+
+        assert_eq!(client.model_name(), config.openai.model);
+    }
+
+    #[tokio::test]
+    async fn openai_client_rejects_redirects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf).await;
+                let resp = "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let config = OpenAiConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1/"),
+            api_key: Some("sk-test".to_string()),
+            model: "gpt-4o".to_string(),
+            ..OpenAiConfig::default()
+        };
+        let client = OpenAiClient::new_unchecked(&config, 5).unwrap();
+
+        let err = client
+            .complete("hello", 32, false)
+            .await
+            .expect_err("redirect must not be followed by OpenAiClient");
+        assert!(
+            matches!(err, CoreError::AiProvider(_)),
+            "expected AiProvider error, got: {err:?}"
+        );
+
+        let _ = server.await;
     }
 
     #[test]
