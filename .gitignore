@@ -55,3 +55,7 @@ release-signing/
 # WebdriverIO E2E
 node_modules/
 e2e-dist/
+
+# Locally fetched public-domain sample EPUBs (reproducible via scripts/fetch-samples.rs)
+samples/*.epub
+samples/*.epub.part
