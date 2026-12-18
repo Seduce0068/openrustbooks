@@ -246,8 +246,8 @@ jobs:
           print(f"badging OK: package={name} versionCode={code} versionName={version}")
           PY
 
-          if ! grep -Fq "APK Signature Scheme v2: true" "$work/apksigner-verify.txt" \
-            && ! grep -Fq "APK Signature Scheme v3: true" "$work/apksigner-verify.txt"; then
+          if ! grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" "$work/apksigner-verify.txt" \
+            && ! grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" "$work/apksigner-verify.txt"; then
             echo "ERROR: v2/v3 署名が確認できません" >&2
             exit 1
           fi
