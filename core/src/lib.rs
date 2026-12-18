@@ -34,7 +34,8 @@ pub use sanitize::sanitize_epub_html;
 pub use web_novel::{
     EpisodeCacheEntry, FetchDecision, HostRateLimiter, NovelChapter, NovelMetadata,
     PoliteFetchPolicy, WebNovelError, WritingDirection, build_epub3_bytes,
-    convert_aozora_ruby_to_html, is_auto_fetch_denied_host,
+    convert_aozora_ruby_to_html, extract_text_from_local_html, is_auto_fetch_denied_host,
+    split_novel_chapters,
 };
 
 /// Initialize the core library (logging, panic hook for Wasm, etc.)

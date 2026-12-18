@@ -193,13 +193,15 @@ fn build_local_epub(
     chapter_title: &str,
     body_text: &str,
     vertical: bool,
+    auto_split: bool,
 ) -> Result<Vec<u8>, String> {
-    openrustbooks_core::wasm::build_web_novel_epub3_wasm(
+    openrustbooks_core::wasm::build_web_novel_epub3_auto_chapters_wasm(
         title,
         author,
         chapter_title,
         body_text,
         vertical,
+        auto_split,
     )
     .map_err(|error| {
         error
@@ -215,9 +217,73 @@ fn build_local_epub(
     chapter_title: &str,
     body_text: &str,
     vertical: bool,
+    auto_split: bool,
 ) -> Result<Vec<u8>, String> {
-    let _ = (title, author, chapter_title, body_text, vertical);
+    let _ = (
+        title,
+        author,
+        chapter_title,
+        body_text,
+        vertical,
+        auto_split,
+    );
     Err("この環境では EPUB3 を生成できません".to_string())
+}
+
+fn local_file_import_text(filename: &str, raw: &str) -> String {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".html") || lower.ends_with(".htm") {
+        openrustbooks_core::extract_text_from_local_html(raw)
+    } else {
+        raw.to_string()
+    }
+}
+
+fn local_file_title(filename: &str) -> String {
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
+    stem.trim().to_string()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_selected_local_file(event: &web_sys::Event, callback: impl Fn(String, String) + 'static) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+    let callback: std::rc::Rc<dyn Fn(String, String)> = std::rc::Rc::new(callback);
+    let input = event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok());
+    let Some(file) = input
+        .and_then(|input| input.files())
+        .and_then(|list| list.item(0))
+    else {
+        return;
+    };
+    let filename = file.name();
+    let Ok(reader) = web_sys::FileReader::new() else {
+        callback(filename, String::new());
+        return;
+    };
+    let reader_for_load = reader.clone();
+    let name_for_load = filename.clone();
+    let callback_for_load = std::rc::Rc::clone(&callback);
+    let onload = Closure::<dyn FnMut()>::new(move || {
+        let raw = reader_for_load
+            .result()
+            .ok()
+            .and_then(|value| value.as_string())
+            .unwrap_or_default();
+        callback_for_load(name_for_load.clone(), raw);
+    });
+    reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+    onload.forget();
+    if reader.read_as_text(&file).is_err() {
+        callback(filename, String::new());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_selected_local_file(_event: &web_sys::Event, _callback: impl Fn(String, String) + 'static) {
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -304,6 +370,7 @@ fn WebNovelConverter() -> impl IntoView {
     let (chapter_title, set_chapter_title) = signal(String::new());
     let (body, set_body) = signal(String::new());
     let (vertical, set_vertical) = signal(false);
+    let (auto_split, set_auto_split) = signal(false);
     let (generated, set_generated) = signal(None::<Vec<u8>>);
     let (generated_name, set_generated_name) = signal(String::new());
     let (status, set_status) = signal(String::new());
@@ -320,12 +387,33 @@ fn WebNovelConverter() -> impl IntoView {
             .is_some_and(|input| input.checked());
         set_vertical.set(checked);
     };
+    let on_auto_split_change = move |event: web_sys::Event| {
+        let checked = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+            .is_some_and(|input| input.checked());
+        set_auto_split.set(checked);
+    };
+    let on_file_change = move |event: web_sys::Event| {
+        read_selected_local_file(&event, move |filename, raw| {
+            let text = local_file_import_text(&filename, &raw);
+            set_body.set(text);
+            if title.get_untracked().trim().is_empty() {
+                let stem = local_file_title(&filename);
+                if !stem.is_empty() {
+                    set_title.set(stem);
+                }
+            }
+            set_status.set(format!("ローカルファイル「{filename}」を読み込みました。"));
+        });
+    };
     let on_convert = move |_: web_sys::MouseEvent| match build_local_epub(
         &title.get(),
         &author.get(),
         &chapter_title.get(),
         &body.get(),
         vertical.get(),
+        auto_split.get(),
     ) {
         Ok(bytes) => {
             set_generated_name.set(web_novel_filename(&title.get()));
@@ -367,7 +455,7 @@ fn WebNovelConverter() -> impl IntoView {
             <div class="web-novel-form">
                 <label for="web-novel-title">
                     "書名（必須）"
-                    <input id="web-novel-title" type="text" placeholder="例: 吾輩は猫である" aria-label="書名" on:input=on_title_input />
+                    <input id="web-novel-title" type="text" placeholder="例: 吾輩は猫である" aria-label="書名" prop:value=move || title.get() on:input=on_title_input />
                 </label>
                 <label for="web-novel-author">
                     "著者"
@@ -377,9 +465,17 @@ fn WebNovelConverter() -> impl IntoView {
                     "章タイトル（任意）"
                     <input id="web-novel-chapter-title" type="text" placeholder="例: 第一章" aria-label="章タイトル" on:input=on_chapter_title_input />
                 </label>
+                <label for="web-novel-file">
+                    "ローカルファイル（.txt / .html / .htm、外部通信なし）"
+                    <input id="web-novel-file" type="file" accept=".txt,.html,.htm,text/plain,text/html" aria-label="ローカルファイルを選択" on:change=on_file_change />
+                </label>
                 <label for="web-novel-body">
                     "本文（必須）"
-                    <textarea id="web-novel-body" rows="8" placeholder="本文を貼り付け（青空文庫ルビ記法に対応）" aria-label="本文" on:input=on_body_input></textarea>
+                    <textarea id="web-novel-body" rows="8" placeholder="本文を貼り付け（青空文庫ルビ記法に対応）" aria-label="本文" prop:value=move || body.get() on:input=on_body_input></textarea>
+                </label>
+                <label class="web-novel-checkbox" for="web-novel-auto-split">
+                    <input id="web-novel-auto-split" type="checkbox" aria-label="自動章分割" on:change=on_auto_split_change />
+                    "自動章分割（第N章 / #・##・プロローグ・エピローグ行で分割）"
                 </label>
                 <label class="web-novel-checkbox" for="web-novel-vertical">
                     <input id="web-novel-vertical" type="checkbox" aria-label="縦書きで出力" on:change=on_vertical_change />
@@ -9095,7 +9191,7 @@ fn split_rules(value: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod web_novel_converter_tests {
-    use super::web_novel_filename;
+    use super::{local_file_import_text, local_file_title, web_novel_filename};
 
     #[test]
     fn web_novel_filename_sanitizes_and_keeps_epub_extension() {
@@ -9109,5 +9205,27 @@ mod web_novel_converter_tests {
             web_novel_filename(&"あ".repeat(100)).chars().count(),
             80 + 5
         );
+    }
+
+    #[test]
+    fn local_file_import_extracts_html_and_keeps_plain_text() {
+        let html = "<body><h1>第一章</h1><p>本文</p><script>alert(1)</script></body>";
+        let text = local_file_import_text("novel.html", html);
+        assert!(text.contains("第一章"));
+        assert!(text.contains("本文"));
+        assert!(!text.contains("alert"));
+
+        assert_eq!(
+            local_file_import_text("novel.TXT", "そのままの本文"),
+            "そのままの本文"
+        );
+        assert_eq!(local_file_import_text("novel.htm", "<p>htm</p>"), "htm");
+    }
+
+    #[test]
+    fn local_file_title_uses_file_stem() {
+        assert_eq!(local_file_title("吾輩は猫である.txt"), "吾輩は猫である");
+        assert_eq!(local_file_title("C:\\books\\novel.html"), "novel");
+        assert_eq!(local_file_title("noext"), "noext");
     }
 }

@@ -181,6 +181,347 @@ fn push_escaped_char(out: &mut String, ch: char) {
     }
 }
 
+const KANJI_NUMERALS: &[char] = &[
+    '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '百', '千',
+];
+
+/// 小説本文の 1 行が見出し行なら、その章タイトルを返す。
+///
+/// 認識する形式は `第[0-9一二三四五六七八九十百千]+章`、Markdown の `# ` / `## `、
+/// `プロローグ` / `エピローグ` 行。空の見出しは `None` を返す。
+fn detect_chapter_heading(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 120 {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("## ") {
+        let title = rest.trim();
+        return if title.is_empty() {
+            None
+        } else {
+            Some(title.to_string())
+        };
+    }
+    if let Some(rest) = trimmed.strip_prefix("# ") {
+        let title = rest.trim();
+        return if title.is_empty() {
+            None
+        } else {
+            Some(title.to_string())
+        };
+    }
+    if let Some(rest) = trimmed.strip_prefix('第') {
+        let mut count = 0;
+        let mut end = 0;
+        for (idx, ch) in rest.char_indices() {
+            if ch.is_ascii_digit() || KANJI_NUMERALS.contains(&ch) {
+                count += 1;
+                end = idx + ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if count > 0 && rest[end..].starts_with('章') {
+            let after = &rest[end + '章'.len_utf8()..];
+            if after.is_empty()
+                || matches!(
+                    after.chars().next(),
+                    Some(' ' | '　' | ':' | '：' | '-' | '―' | '・' | '（' | '(')
+                )
+            {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    for keyword in ["プロローグ", "エピローグ"] {
+        if let Some(rest) = trimmed.strip_prefix(keyword) {
+            let rest = rest.trim();
+            if rest.is_empty()
+                || matches!(
+                    rest.chars().next(),
+                    Some(' ' | '　' | ':' | '：' | '-' | '―')
+                )
+            {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn trim_blank_lines(lines: &[&str]) -> String {
+    let start = lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |idx| idx + 1);
+    lines[start..end]
+        .iter()
+        .map(|line| line.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 小説本文を章見出しで複数章へ自動分割する純粋関数。
+///
+/// 見出しが 1 つも無い入力は `fallback_title` の 1 章として返す。空・空白のみの
+/// 入力は空ベクタを返し、呼び出し側で `EmptyChapters` として扱えるようにする。
+pub fn split_novel_chapters(body: &str, fallback_title: &str) -> Vec<NovelChapter> {
+    if body.trim().is_empty() {
+        return Vec::new();
+    }
+    let fallback = fallback_title.trim();
+    let fallback = if fallback.is_empty() {
+        "本文"
+    } else {
+        fallback
+    };
+
+    let mut chapters = Vec::new();
+    let mut current_title: Option<String> = None;
+    let mut current_lines: Vec<&str> = Vec::new();
+
+    for raw_line in body.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed == "#" || trimmed == "##" {
+            continue;
+        }
+        if let Some(title) = detect_chapter_heading(trimmed) {
+            let has_content = current_lines.iter().any(|line| !line.trim().is_empty());
+            if current_title.is_some() || has_content {
+                chapters.push(NovelChapter {
+                    title: current_title.take().unwrap_or_else(|| fallback.to_string()),
+                    body_text: trim_blank_lines(&current_lines),
+                });
+            }
+            current_title = Some(title);
+            current_lines.clear();
+        } else {
+            current_lines.push(raw_line.trim_end());
+        }
+    }
+
+    let has_content = current_lines.iter().any(|line| !line.trim().is_empty());
+    if current_title.is_some() || has_content {
+        chapters.push(NovelChapter {
+            title: current_title.take().unwrap_or_else(|| fallback.to_string()),
+            body_text: trim_blank_lines(&current_lines),
+        });
+    }
+
+    if chapters.is_empty() {
+        chapters.push(NovelChapter {
+            title: fallback.to_string(),
+            body_text: body.trim().to_string(),
+        });
+    }
+    chapters
+}
+
+fn find_ascii_case_insensitive(haystack_lower: &str, needle: &str, from: usize) -> Option<usize> {
+    haystack_lower[from..].find(needle).map(|idx| from + idx)
+}
+
+fn strip_tag_block(html: &str, tag: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let open_needle = format!("<{tag}");
+    let close_needle = format!("</{tag}");
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0;
+    while let Some(mut rel_start) = find_ascii_case_insensitive(&lower, &open_needle, cursor) {
+        loop {
+            let after = lower[rel_start + open_needle.len()..].chars().next();
+            if matches!(after, None | Some('>' | '/' | ' ' | '\t' | '\n' | '\r')) {
+                break;
+            }
+            let next = rel_start + 1;
+            let Some(found) = find_ascii_case_insensitive(&lower, &open_needle, next) else {
+                out.push_str(&html[cursor..]);
+                return out;
+            };
+            rel_start = found;
+        }
+        out.push_str(&html[cursor..rel_start]);
+        let Some(open_end) = lower[rel_start..].find('>').map(|idx| rel_start + idx) else {
+            return out;
+        };
+        let Some(close_start) = find_ascii_case_insensitive(&lower, &close_needle, open_end + 1)
+        else {
+            return out;
+        };
+        let Some(close_end) = lower[close_start..]
+            .find('>')
+            .map(|idx| close_start + idx + 1)
+        else {
+            return out;
+        };
+        cursor = close_end;
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+fn strip_html_comments(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0;
+    while let Some(rel_start) = html[cursor..].find("<!--").map(|idx| cursor + idx) {
+        out.push_str(&html[cursor..rel_start]);
+        let Some(rel_end) = html[rel_start + 4..].find("-->") else {
+            return out;
+        };
+        cursor = rel_start + 4 + rel_end + 3;
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+fn is_block_tag(tag_content: &str) -> bool {
+    let name = tag_content
+        .trim_start_matches('/')
+        .split(|ch: char| ch.is_whitespace() || ch == '/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "br" | "p"
+            | "div"
+            | "li"
+            | "ul"
+            | "ol"
+            | "tr"
+            | "table"
+            | "section"
+            | "article"
+            | "header"
+            | "footer"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "pre"
+            | "hr"
+            | "title"
+    )
+}
+
+fn decode_html_entity(entity: &str) -> Option<char> {
+    match entity {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        _ => {
+            let numeric = entity.strip_prefix('#')?;
+            let code = if let Some(hex) = numeric
+                .strip_prefix('x')
+                .or_else(|| numeric.strip_prefix('X'))
+            {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                numeric.parse::<u32>().ok()?
+            };
+            char::from_u32(code).filter(|ch| !ch.is_control() || *ch == '\n')
+        }
+    }
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if let Some(semi) = after.find(';').filter(|semi| *semi > 0 && *semi <= 10) {
+            let entity = &after[..semi];
+            if let Some(decoded) = decode_html_entity(entity) {
+                out.push(decoded);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// ローカル HTML から `<script>` / `<style>` / コメントを除去し、
+/// タグを落としたプレーンテキスト本文を抽出する（外部通信なし）。
+///
+/// `<body>` が存在する場合はその内側だけを対象にする。未閉じのタグやブロックは
+/// fail-closed で以降の内容を破棄する。
+pub fn extract_text_from_local_html(html: &str) -> String {
+    let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
+
+    let lower = cleaned.to_ascii_lowercase();
+    let body_slice = if let Some(open_start) = find_ascii_case_insensitive(&lower, "<body", 0) {
+        if let Some(open_end) = lower[open_start..]
+            .find('>')
+            .map(|idx| open_start + idx + 1)
+        {
+            let end =
+                find_ascii_case_insensitive(&lower, "</body", open_end).unwrap_or(cleaned.len());
+            &cleaned[open_end..end]
+        } else {
+            cleaned.as_str()
+        }
+    } else {
+        cleaned.as_str()
+    };
+
+    let mut out = String::with_capacity(body_slice.len());
+    let mut cursor = 0;
+    let bytes = body_slice.as_bytes();
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'<' {
+            let Some(rel_end) = body_slice[cursor + 1..].find('>') else {
+                break;
+            };
+            let tag_content = &body_slice[cursor + 1..cursor + 1 + rel_end];
+            if is_block_tag(tag_content) {
+                out.push('\n');
+            }
+            cursor += 1 + rel_end + 1;
+        } else {
+            let Some(ch) = body_slice[cursor..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            cursor += ch.len_utf8();
+        }
+    }
+
+    let decoded = decode_html_entities(&out);
+    let mut normalized: Vec<String> = Vec::new();
+    let mut blank_run = 0usize;
+    for line in decoded.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            blank_run += 1;
+            if blank_run <= 1 && !normalized.is_empty() {
+                normalized.push(String::new());
+            }
+        } else {
+            blank_run = 0;
+            normalized.push(trimmed.to_string());
+        }
+    }
+    while normalized.last().is_some_and(|line| line.is_empty()) {
+        normalized.pop();
+    }
+    normalized.join("\n")
+}
+
 fn render_chapter_body_html(body_text: &str) -> String {
     let mut out = String::new();
     for line in body_text.lines() {
@@ -735,5 +1076,77 @@ mod tests {
                 retry_after_ms: 3_000
             }
         );
+    }
+
+    #[test]
+    fn splits_japanese_markdown_and_prologue_headings() {
+        let body = "　プロローグ\nはじめの文。\n\n第一章 出会い\n章の本文。\n\n## 第二章 別れ\n第二章の本文。\n\nエピローグ\n終わりの文。";
+        let chapters = split_novel_chapters(body, "短編集");
+        assert_eq!(chapters.len(), 4);
+        assert_eq!(chapters[0].title, "プロローグ");
+        assert_eq!(chapters[0].body_text, "はじめの文。");
+        assert_eq!(chapters[1].title, "第一章 出会い");
+        assert_eq!(chapters[1].body_text, "章の本文。");
+        assert_eq!(chapters[2].title, "第二章 別れ");
+        assert_eq!(chapters[2].body_text, "第二章の本文。");
+        assert_eq!(chapters[3].title, "エピローグ");
+        assert_eq!(chapters[3].body_text, "終わりの文。");
+    }
+
+    #[test]
+    fn split_keeps_preamble_and_handles_single_or_empty_input() {
+        let body = "前書き。\n\n第1章\n本文一。";
+        let chapters = split_novel_chapters(body, "作品名");
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].title, "作品名");
+        assert_eq!(chapters[0].body_text, "前書き。");
+        assert_eq!(chapters[1].title, "第1章");
+        assert_eq!(chapters[1].body_text, "本文一。");
+
+        let single = split_novel_chapters("見出しのない本文だけ。", "作品名");
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].title, "作品名");
+        assert_eq!(single[0].body_text, "見出しのない本文だけ。");
+
+        assert!(split_novel_chapters("   \n\t", "作品名").is_empty());
+    }
+
+    #[test]
+    fn split_ignores_empty_markdown_headings_and_keeps_empty_heading_chapter_safe() {
+        let body = "##\n#\n## 第一章\n\n### 見出しでない行";
+        let chapters = split_novel_chapters(body, "作品名");
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].title, "第一章");
+        assert_eq!(chapters[0].body_text, "### 見出しでない行");
+    }
+
+    #[test]
+    fn extracts_local_html_text_and_strips_scripts_styles_and_comments() {
+        let html = r#"<!DOCTYPE html>
+<html><head><title>題</title><style>body { color: red; }</style></head>
+<body>
+  <h1>第一章</h1>
+  <p>本文 &amp; 続き。</p>
+  <!-- コメント -->
+  <script>alert("xss");</script>
+  <p>二行目 &lt;ok&gt; &#12354;</p>
+</body></html>"#;
+        let text = extract_text_from_local_html(html);
+        assert!(!text.contains("alert"));
+        assert!(!text.contains("color: red"));
+        assert!(!text.contains("コメント"));
+        assert!(text.contains("第一章"));
+        assert!(text.contains("本文 & 続き。"));
+        assert!(text.contains("二行目 <ok> あ"));
+    }
+
+    #[test]
+    fn extract_html_body_is_fail_closed_for_unclosed_tags() {
+        let html = "<body><p>安全</p><script>alert(1)";
+        let text = extract_text_from_local_html(html);
+        assert_eq!(text, "安全");
+
+        let body_only = extract_text_from_local_html("<p>のみ</p><style>p{}</style>");
+        assert_eq!(body_only, "のみ");
     }
 }
