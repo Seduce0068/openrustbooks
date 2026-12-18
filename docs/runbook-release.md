@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "リリース運用: 導入・更新・ロールバックと既知問題"
-description: "公開 installer / updater / 署名成果物が無い現状を開示し、検証済み Web 配布物の導入・更新・ロールバック手順を定義する。"
+description: "公開 installer / updater と署名済み Android APK の現状を開示し、導入・更新・ロールバック手順を定義する。"
 tags:
   - runbook
   - release
@@ -16,10 +16,15 @@ generated:
 
 本 Runbook は、R6 R3-release#4,#5 の運用文書として現状を正直に開示し、
 検証済み配布物を使った導入・更新・ロールバックの手順を定義する。
-判断の経緯は [ADR-0254](decisions/0254-release-operations-disclosure.md) を参照。
+判断の経緯は [ADR-0254](decisions/0254-release-operations-disclosure.md) と
+[ADR-0369](decisions/0369-android-signed-release-workflow.md) を参照。
+Android アプリ（APK）のみ GitHub Releases で署名付き配布する。
 
 ### 現状の開示
 
+- **Android APK は署名付きで公開する**。`v*` タグの push で
+  `.github/workflows/release-android.yml` が署名済み `app-universal-release.apk` と
+  `SHA256SUMS.txt` を非ドラフトの GitHub Release に公開する（ADR-0369）。
 - **公開 installer は無い**。Windows / macOS / Linux 向けの `.msi` / `.dmg` /
   `.AppImage` 等は配布していない。Tauri CLI は開発用であり、公開用成果物の
   ビルド・署名・ホスティングは行わない。
@@ -29,12 +34,13 @@ generated:
   `check_updates` は死設定である。pubkey / endpoint / 署名 workflow は未実装で、
   `scripts/check-updater-honesty.sh` が plugin 登録・`.check()`・pubkey / endpoint の
   再混入を fail-closed で拒否する。
-- **署名済み成果物は無い**。minisign 検証は fail-closed だが、署名秘密鍵・公開鍵が
-  存在しないため署名付きリリースは作っていない。
+- **minisign 署名付き成果物は無い**。minisign 検証は fail-closed だが、署名秘密鍵・
+  公開鍵が存在しないため minisign 署名付きリリースは作っていない。Android APK は
+  APK Signature Scheme v2/v3 で署名する（上記）。
 - **公開 endpoint は無い**。更新用の HTTPS URL は未定義で、
   desktop の CSP `connect-src` にも更新用 endpoint は含まれない。
-- 利用できるのは `verify.sh --dist` でローカルに保持した検証済み Web 配布物を
-  HTTP で serve する経路のみである（ADR-0219）。
+- 利用できる経路は、`verify.sh --dist` でローカルに保持した検証済み Web 配布物を
+  HTTP で serve する経路（ADR-0219）と、GitHub Releases の Android APK である。
 
 ## 前提
 
@@ -59,10 +65,29 @@ generated:
   （CLI は `betterleaks git <repo> --config .betterleaks.toml --redact --verbose`、Gitleaks の `detect --source` ではない）。
 - Tauri CLI（`cargo install tauri-cli`）は desktop のローカル開発専用である。
   公開 installer をビルド・署名・配布するためのものではない。
+- Android の公開には `vX.Y.Z` タグ（Cargo workspace の `version` と一致）と
+  4 つの Repository Secrets が必要。手順は
+  [runbook-mobile.md](runbook-mobile.md) の「GitHub Actions による署名付きリリース」を参照する。
 
 ## 導入
 
-### Web 版
+### Android 版の導入
+
+GitHub Releases の最新リリースから `app-universal-release.apk` と
+`SHA256SUMS.txt` を取得して導入する。対象は arm64-v8a、minSdk 24（Android 7 以上）。
+
+1. [Releases](https://github.com/Seduce0068/openrustbooks/releases/latest) で最新の
+   `vX.Y.Z` を確認し、`SHA256SUMS.txt` と `app-universal-release.apk` を同じ
+   ディレクトリへダウンロードする。
+2. `sha256sum -c SHA256SUMS.txt` で完全性を確認する。APK の署名は Android が
+   インストール時に検証する。
+3. APK を端末へ転送して開く。継続更新には Obtainium 等の更新管理アプリで
+   [Seduce0068/openrustbooks](https://github.com/Seduce0068/openrustbooks) を追跡する。
+
+既存のデバッグ版が入っている端末では、署名鍵が異なるため初回のみアンインストールが
+必要になる（アプリデータは消える）。
+
+### Web 版の導入
 
 検証済み dist を HTTP で serve し、ブラウザから開く。手順の詳細は
 [runbook-verified-build.md](runbook-verified-build.md) の「配布物の serve」に従う。
@@ -91,6 +116,16 @@ Tauri CLI を用意してから `cargo tauri dev` を実行する。
 
 ## 更新
 
+### Android 版の更新
+
+新しい `vX.Y.Z` タグが push され Release が公開されると、Obtainium 等は新しい APK を
+検出する。手動の場合は [Releases](https://github.com/Seduce0068/openrustbooks/releases)
+から新版を取得し、`SHA256SUMS.txt` を検証して上書きインストールする。
+`versionCode` は Tauri CLI の規則で `major * 1,000,000 + minor * 1,000 + patch`
+として増加する。
+
+### desktop / updater
+
 自動更新は無い。`tauri_plugin_updater` は登録すらせず、`check_updates` の値は
 true / false のどちらでも動作へ接続されず、設定表示は「更新確認: 未配線」のまま
 変わらない（ADR-0222 / ADR-0277）。公開 endpoint と署名 manifest も無いため、
@@ -117,6 +152,19 @@ git 操作は適用者が行う。本 Runbook は手順の定義のみで、
 自動チェック・自動ダウンロード・自動インストールを要求しない。
 
 ## ロールバック
+
+### Android 版のロールバック
+
+自動 rollback は無い。直前の Release の `app-universal-release.apk` を取得して戻す。
+
+1. [Releases](https://github.com/Seduce0068/openrustbooks/releases) で戻す `vX.Y.Z` を
+   選び、APK と `SHA256SUMS.txt` を取得する。
+2. `sha256sum -c SHA256SUMS.txt` を確認する。
+3. Obtainium 等でバージョンを固定している場合は対象リリースへ切り替える。手動の
+   場合は Android が `versionCode` の降格を拒否するため、必要に応じて
+   アンインストール後に旧版をインストールする（アプリデータは消える）。
+
+### Web 版のロールバック
 
 自動 rollback は無い。更新後の不具合では、保持済み dist の `manifest.txt` に
 記録された commit sha とディレクトリ名の short-sha を使って直前の revision を
@@ -189,14 +237,28 @@ config.toml 永続化を検証済み（ADR-0282）。WebdriverIO による独立
 `verify.sh` の末尾で実行する（ADR-0283、
 [WebdriverIO 実 WebView E2E](runbook-webdriver.md)）。
 
-自動更新、自動 rollback、公開 installer、署名済み成果物は上記のとおり提供しない。
-公開 installer / 署名成果物の導入判断は未決定として
+desktop 向けの自動更新、自動 rollback、公開 installer、minisign 署名済み成果物は
+上記のとおり提供しない。Android APK のみ GitHub Releases で署名付き公開する
+（ADR-0369）。公開 installer / minisign 署名成果物の導入判断は未決定として
 [ADR-0254](decisions/0254-release-operations-disclosure.md) に集約する。
 updater は未配線のまま固定表示と `check-updater-honesty.sh` の静的ゲートで維持する
 （ADR-0222 / ADR-0277 / ADR-0279）。
 
 ## 署名秘密鍵の取扱い
 
+- **Android 署名鍵（apksigner）**: PKCS12（alias `upload`）。ローカル控えは
+  `$HOME/.local/share/openrustbooks-signing/` のみ（ディレクトリ 700、
+  `upload-keystore.jks` と `signing.env` は 600）で、リポジトリへ置かない。
+  GitHub Repository Secrets は `ANDROID_KEYSTORE_BASE64` /
+  `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` の 4 つ。
+  証明書 SHA-256 は
+  `2c65719bf0a9a0231753b503b9c022889d9b5a92e319cc0d05d3a424bd9873e5` で、
+  ワークフローは `apksigner verify --print-certs` の digest をこの値と照合する。
+- **Android 鍵のローテーション**: 新しい keystore を生成して 4 つの Secret を更新する。
+  署名証明書が変わるため旧版からの上書き更新はできず、利用者へアンインストールが
+  必要になる旨を Release ノートに明記する。フィンガープリントは本項も更新する。
+- **バックアップ**: Android 鍵のローカルバックアップ先は上記ディレクトリとする。
+  keystore とパスワードをリポジトリ・ログ・PR へ複製しない。
 - 署名秘密鍵と release secrets はリポジトリ外（運用者の管理下）または
   将来の Release workflow の CI secrets に置く。リポジトリへコミットしない。
 - `.gitignore` で minisign 秘密鍵・署名 material のパターンを拒否する。
@@ -209,6 +271,8 @@ updater は未配線のまま固定表示と `check-updater-honesty.sh` の静�
 
 ## 参照
 
+- [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](decisions/0369-android-signed-release-workflow.md)
+- [Runbook: Android ビルド手順](runbook-mobile.md)
 - [ADR-0254: リリース運用の文書先行開示](decisions/0254-release-operations-disclosure.md)
 - [ADR-0222: updater 未配線の設計受容](decisions/0222-updater-deferred.md)
 - [ADR-0277: updater 死設定の fail-closed 復元](decisions/0277-updater-honesty-restoration.md)

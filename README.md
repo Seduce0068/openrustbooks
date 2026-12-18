@@ -25,7 +25,7 @@ openrustbooks/
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
 │       ├── 0011-web-epub-reader.md
-│       └── ...                   # 全 368 件。一覧は docs/decisions/index.md
+│       └── ...                   # 全 369 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -264,8 +264,8 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [調査レポート一覧](docs/reports/index.md)
 - [検証済み配布物の取得・保持・復旧](docs/runbook-verified-build.md) - 保持・SHA256 検証・serve・復旧手順
 - [WebdriverIO 実 WebView E2E](docs/runbook-webdriver.md) - 実 Tauri WebView の settings 検証手順と制約
-- [リリース運用](docs/runbook-release.md) - 導入・更新・ロールバック・既知問題と公開作業の未決定
-- [モバイル開発](docs/runbook-mobile.md) - Android ビルドと iOS PWA インストール手順
+- [リリース運用](docs/runbook-release.md) - 導入・更新・ロールバックと署名付き Android APK
+- [モバイル開発](docs/runbook-mobile.md) - Android ビルド、署名付き APK 公開、iOS PWA 手順
 - [ドキュメント運用規約](docs/documentation-operations.md) - OKF・索引・log・ADR・lint の運用
 - [0001-use-system-webview](docs/decisions/0001-use-system-webview.md)
   - Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -989,6 +989,8 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
   - no-external-font-refs / 配布パス / シークレット走査（現行は Betterleaks）を verify.sh と CI extra_gates の両方へ配線する決定。
   - updater 未登録、実 WebView 検証済み、build.rs 配置、ゲート一覧、ADR 要約を現行実装へ追従させる決定。
   - serde_yaml / tikv-jemalloc-sys の依存経路を cargo tree で実測し、ID・理由・期限付き例外として管理する決定。
+- [0369-android-signed-release-workflow](docs/decisions/0369-android-signed-release-workflow.md)
+  — Android 署名 APK を GitHub Actions で公開。
 
 ## ライセンス
 

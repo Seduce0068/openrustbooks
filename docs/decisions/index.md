@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 368 件）。
+openrustbooks の ADR 一覧（全 369 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -740,3 +740,5 @@ openrustbooks の ADR 一覧（全 368 件）。
   - status: accepted — 固定 JDK パスを廃止し、build と test で同一の一意検出にする。
 - [ADR-0368: Stage 2 の FileTree→編集→保存ラウンドトリップを WDIO E2E で検証する](0368-wdio-stage2-roundtrip-e2e.md)
   - status: accepted — セッション前の config 退避・注入・復元で root 設定の制約を吸収する。
+- [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](0369-android-signed-release-workflow.md)
+  - status: accepted — v* タグで署名済み APK と SHA256SUMS を公開し、モバイル入口点と wasm-opt も修復する。
