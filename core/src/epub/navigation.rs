@@ -107,7 +107,10 @@ fn select_nav_matching(
 ///
 /// 接頭辞の無い `type` 属性は EPUB navigation 指定ではないため対象にしない。
 fn has_epub_type(element: &BytesStart<'_>, expected: &str) -> CoreResult<bool> {
-    for attr in element.attributes().flatten() {
+    let mut matched = false;
+    for attr in element.attributes() {
+        let attr =
+            attr.map_err(|err| CoreError::archive(format!("nav の属性を解析できません: {err}")))?;
         if !attr.key.as_ref().contains(':') {
             continue;
         }
@@ -116,10 +119,10 @@ fn has_epub_type(element: &BytesStart<'_>, expected: &str) -> CoreResult<bool> {
         }
         let value = unescape_attribute(&attr, "type")?;
         if value.split_whitespace().any(|token| token == expected) {
-            return Ok(true);
+            matched = true;
         }
     }
-    Ok(false)
+    Ok(matched)
 }
 
 /// 収集中の `<a>`。
@@ -467,5 +470,24 @@ fn set_ncx_title(points: &mut [NcxNavPoint], index: usize, value: String) {
         && point.title.is_none()
     {
         point.title = Some(value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_nav;
+    use crate::CoreError;
+
+    #[test]
+    fn parse_nav_rejects_malformed_nav_attributes_fail_closed() {
+        let xml = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+            <body><nav epub:type="toc" epub:type="toc"><ol><li><a href="ch1.xhtml">Ch1</a></li></ol></nav></body>
+        </html>"#;
+        let err = parse_nav(xml, "", "nav.xhtml")
+            .expect_err("duplicate attribute on <nav> must fail closed");
+        assert!(
+            matches!(err, CoreError::Archive(_)),
+            "expected Archive error, got {err:?}"
+        );
     }
 }

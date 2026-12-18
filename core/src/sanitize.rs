@@ -213,16 +213,23 @@ fn exceeds_tag_depth(html: &str) -> bool {
         };
 
         if next == b'/' {
-            let name_start = skip_ascii_whitespace(bytes, i + 2);
-            let name = read_tag_name(bytes, name_start);
-            let Some(end) = (if name.is_empty() {
-                None
-            } else {
-                find_tag_end(bytes, name_start + name.len())
-            }) else {
-                // 不正または終端の無い終了タグはテキスト扱いにして続ける。
-                i += 1;
+            // HTML5 では `</` の直後が ASCII 英字の場合のみ終了タグとなり、
+            // それ以外（`</ div>` 等）は bogus comment として最初の `>` で閉じる。
+            let Some(&after_slash) = bytes.get(i + 2) else {
+                break;
+            };
+            if !after_slash.is_ascii_alphabetic() {
+                let Some(after) = advance_past(bytes, i + 2, b">") else {
+                    break;
+                };
+                i = after;
                 continue;
+            }
+            let name = read_tag_name(bytes, i + 2);
+            let Some(end) = find_tag_end(bytes, i + 2 + name.len()) else {
+                // 終端 `>` が存在しない（または未閉じ引用符が EOF まで続く）ため
+                // これ以降に新しいタグは閉じられない。O(N^2) 再走査を防ぐため打ち切る。
+                break;
             };
             if stack
                 .last()
@@ -261,9 +268,9 @@ fn exceeds_tag_depth(html: &str) -> bool {
         let name = read_tag_name(bytes, i + 1);
         let name_end = i + 1 + name.len();
         let Some(end) = find_tag_end(bytes, name_end) else {
-            // 終端が無い開始タグはテキスト扱いにして走査を続ける。
-            i += 1;
-            continue;
+            // 終端 `>` が存在しない（または未閉じ引用符が EOF まで続く）ため
+            // HTML5 でも EOF まで消費される。O(N^2) 再走査を防ぐため打ち切る。
+            break;
         };
 
         // '/>' のみを自己閉じとみなす。引用なし属性の末尾 '/' (href=x/) は
@@ -306,14 +313,6 @@ fn exceeds_tag_depth(html: &str) -> bool {
         i = end + 1;
     }
     false
-}
-
-/// ASCII 空白を飛ばす。
-fn skip_ascii_whitespace(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    i
 }
 
 /// タグ名を読み取る。ASCII 英字で始まり、英数字・'-'・':' が続く。
@@ -1326,5 +1325,29 @@ mod tests {
         svg.push_str("</svg>");
         assert!(exceeds_input_limits(&svg));
         assert_eq!(sanitize_svg_xml(&svg), None);
+    }
+
+    #[test]
+    fn tag_depth_scan_stays_linear_on_repeated_unclosed_tags() {
+        // 未閉じ開始/終了タグや未閉じ引用符が大量に並んでも O(N) で完了すること。
+        let unclosed_starts = "<a ".repeat(100_000);
+        assert!(!exceeds_tag_depth(&unclosed_starts));
+
+        let unclosed_ends = "</a ".repeat(100_000);
+        assert!(!exceeds_tag_depth(&unclosed_ends));
+
+        let unclosed_quotes = r#"<a title=""#.repeat(50_000);
+        assert!(!exceeds_tag_depth(&unclosed_quotes));
+
+        // bogus comment (`</ div " >`) の後に深い入れ子が続く場合は fail-closed で拒否する。
+        let mut bogus_then_deep = String::from(r#"</ div " >"#);
+        for _ in 0..=MAX_SANITIZE_TAG_DEPTH {
+            bogus_then_deep.push_str("<div>");
+        }
+        assert!(exceeds_tag_depth(&bogus_then_deep));
+        assert_eq!(
+            sanitize_epub_html(&bogus_then_deep),
+            SANITIZE_LIMIT_REJECTED
+        );
     }
 }
