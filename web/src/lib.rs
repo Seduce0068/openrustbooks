@@ -455,7 +455,7 @@ fn WebNovelConverter() -> impl IntoView {
             <div class="web-novel-form">
                 <label for="web-novel-title">
                     "書名（必須）"
-                    <input id="web-novel-title" type="text" placeholder="例: 吾輩は猫である" aria-label="書名" on:input=on_title_input />
+                    <input id="web-novel-title" type="text" placeholder="例: 吾輩は猫である" aria-label="書名" prop:value=move || title.get() on:input=on_title_input />
                 </label>
                 <label for="web-novel-author">
                     "著者"
@@ -471,7 +471,7 @@ fn WebNovelConverter() -> impl IntoView {
                 </label>
                 <label for="web-novel-body">
                     "本文（必須）"
-                    <textarea id="web-novel-body" rows="8" placeholder="本文を貼り付け（青空文庫ルビ記法に対応）" aria-label="本文" on:input=on_body_input></textarea>
+                    <textarea id="web-novel-body" rows="8" placeholder="本文を貼り付け（青空文庫ルビ記法に対応）" aria-label="本文" prop:value=move || body.get() on:input=on_body_input></textarea>
                 </label>
                 <label class="web-novel-checkbox" for="web-novel-auto-split">
                     <input id="web-novel-auto-split" type="checkbox" aria-label="自動章分割" on:change=on_auto_split_change />
