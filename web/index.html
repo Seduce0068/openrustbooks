@@ -890,6 +890,27 @@
             text-underline-offset: 0.2em;
         }
 
+        .reader-continuous-section {
+            margin: 0;
+            padding: 0;
+        }
+
+        .reader-continuous-heading {
+            margin: var(--spacing-xl) 0 var(--spacing-md);
+            padding-top: var(--spacing-md);
+            border-top: 1px solid var(--color-border);
+            color: var(--color-muted);
+            font-size: 1.125rem;
+        }
+
+        .reader-container.reader-vertical .reader-continuous-heading {
+            margin: 0 var(--spacing-md) 0 var(--spacing-xl);
+            padding-top: 0;
+            padding-right: var(--spacing-md);
+            border-top: none;
+            border-right: 1px solid var(--color-border);
+        }
+
         .document-content {
             max-width: 800px;
             margin: 0 auto;

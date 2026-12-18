@@ -862,6 +862,10 @@ pub(crate) fn import_positions(
                     .get("vertical")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
+                continuous_scroll: settings
+                    .get("continuousScroll")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             }
             .normalized();
             save_settings(&merged);
