@@ -3452,6 +3452,18 @@ fn parse_reader_width(value: &str) -> Option<usize> {
     READER_WIDTHS.iter().position(|width| *width == value)
 }
 
+/// 集中（没入）モードを切り替えた結果を返す。
+#[cfg(any(target_arch = "wasm32", test))]
+fn toggled_reader_focus_mode(current: bool) -> bool {
+    !current
+}
+
+/// 集中モードボタンの `aria-pressed` 属性値を返す。
+#[cfg(any(target_arch = "wasm32", test))]
+fn reader_focus_mode_aria_pressed(enabled: bool) -> &'static str {
+    if enabled { "true" } else { "false" }
+}
+
 /// 表示設定を読み込む。localStorage が使えない・壊れている場合は既定。
 #[cfg(target_arch = "wasm32")]
 fn load_settings() -> ReaderSettings {
@@ -3712,6 +3724,23 @@ mod reader_settings_mapping_tests {
         assert_eq!(settings.font_family, DEFAULT_READER_FONT_FAMILY);
         assert_eq!(settings.reader_width, DEFAULT_READER_WIDTH);
         assert!(!settings.sepia);
+    }
+}
+
+#[cfg(test)]
+mod reader_focus_mode_tests {
+    use super::{reader_focus_mode_aria_pressed, toggled_reader_focus_mode};
+
+    #[test]
+    fn focus_mode_toggle_flips_state() {
+        assert!(toggled_reader_focus_mode(false));
+        assert!(!toggled_reader_focus_mode(true));
+    }
+
+    #[test]
+    fn focus_mode_aria_pressed_reflects_state() {
+        assert_eq!(reader_focus_mode_aria_pressed(false), "false");
+        assert_eq!(reader_focus_mode_aria_pressed(true), "true");
     }
 }
 
@@ -4453,6 +4482,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let (font_family, set_font_family) = signal(initial_settings.font_family);
     let (reader_width, set_reader_width) = signal(initial_settings.reader_width);
     let (sepia, set_sepia) = signal(initial_settings.sepia);
+    let (focus_mode, set_focus_mode) = signal(false);
     let (progress, set_progress) = signal(0_u8);
     let (dragging, set_dragging) = signal(false);
     // OS の prefers-color-scheme の現在値。OS 側の変更で更新する。
@@ -5662,6 +5692,9 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             persist();
         })
     };
+    let focus_mode_action: Rc<dyn Fn()> = Rc::new(move || {
+        set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get()));
+    });
     let on_font_family_change = {
         let persist = Rc::clone(&persist_settings);
         move |event: web_sys::Event| {
@@ -5747,6 +5780,14 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     };
     let on_toggle_sepia = {
         let action = Rc::clone(&sepia_action);
+        move |_: web_sys::MouseEvent| action()
+    };
+    let on_toggle_focus_mode = {
+        let action = Rc::clone(&focus_mode_action);
+        move |_: web_sys::MouseEvent| action()
+    };
+    let on_focus_mode_exit = {
+        let action = Rc::clone(&focus_mode_action);
         move |_: web_sys::MouseEvent| action()
     };
     let on_jpeg_quality_change = {
@@ -5919,6 +5960,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let font_smaller_action = Rc::clone(&font_smaller_action);
         let font_larger_action = Rc::clone(&font_larger_action);
         let dark_action = Rc::clone(&dark_action);
+        let focus_mode_action = Rc::clone(&focus_mode_action);
         move |event: web_sys::KeyboardEvent| {
             // モーダル表示中は背景のショートカットを止める（Esc は dialog に任せる）。
             if let Some(window) = web_sys::window()
@@ -5970,6 +6012,14 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 }
                 "d" => {
                     dark_action();
+                    true
+                }
+                "f" => {
+                    focus_mode_action();
+                    true
+                }
+                "Escape" if focus_mode.get() => {
+                    focus_mode_action();
                     true
                 }
                 "ArrowLeft" if event.alt_key() => {
@@ -6062,6 +6112,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             class:reader-width-narrow=move || reader_width.get() == 0
             class:reader-width-standard=move || reader_width.get() == 1
             class:reader-width-wide=move || reader_width.get() == 2
+            class:reader-focus=move || focus_mode.get()
             class:reader-dragging=move || dragging.get()
             data-doc-id=move || doc_id.get()
             on:dragenter=on_drag_enter
@@ -6069,6 +6120,14 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             on:dragleave=on_drag_leave
             on:drop=on_drop
         >
+            <button
+                id="reader-focus-exit"
+                type="button"
+                class="btn reader-focus-exit"
+                title="集中モードを終了 (f)"
+                aria-label="集中モードを終了"
+                on:click=on_focus_mode_exit
+            >"集中モードを終了"</button>
             <div class="reader-toolbar">
                 <label class="btn btn-primary" for="epub-file">"EPUB を開く"</label>
                 <input id="epub-file" class="reader-file-input" type="file" accept=".epub,application/epub+zip" aria-label="EPUB ファイルを選択" aria-describedby="epub-file-help" on:change=on_file_change/>
@@ -6091,18 +6150,26 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 <button id="reader-theme" class="btn" title="ダーク表示を切り替える" aria-label="ダーク表示を切り替える" aria-pressed=move || if effective_dark.get() { "true" } else { "false" } aria-keyshortcuts="d" on:click=on_toggle_dark>{move || if effective_dark.get() { "ライト表示" } else { "ダーク表示" }}</button>
                 <button id="reader-theme-auto" class="btn" title="OS の配色設定に追従する" aria-label="OS の配色に追従する" aria-pressed=move || if follow_system.get() { "true" } else { "false" } on:click=on_dark_auto>{move || if follow_system.get() { "自動:on" } else { "自動:off" }}</button>
                 <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
-                <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
-                <input id="reader-jpeg-quality" class="reader-chapter-select" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change style="max-width: 6rem;" prop:value=move || jpeg_quality.get().to_string()/>
-                <button id="reader-clear-data" class="btn btn-danger" title="読書データを削除（元に戻せません）" aria-label="読書データを削除（元に戻せません）" on:click=on_clear_data>"読書データを削除"</button>
-                <button id="reader-reset-settings" class="btn" title="表示設定をリセットする" aria-label="表示設定をリセットする" on:click=on_reset_settings>"表示設定をリセット"</button>
+                <button id="reader-focus-mode" class="btn" title="集中（没入）モードを切り替える (f)" aria-label="集中（没入）モード" aria-pressed=move || reader_focus_mode_aria_pressed(focus_mode.get()) aria-keyshortcuts="f" on:click=on_toggle_focus_mode>"集中モード"</button>
                 <button id="reader-help" class="btn" title="キーボードショートカット (?)" aria-label="キーボードショートカット" aria-keyshortcuts="?" on:click=on_help_click>"?"</button>
-                <button id="reader-export" class="btn" title="保存済みの読書位置を書き出す" aria-label="保存済みの読書位置を書き出す" on:click=on_export>"書き出し"</button>
-                <button id="reader-import" class="btn" title="読書位置のバックアップを読み込む" aria-label="読書位置のバックアップを読み込む" on:click=on_import_click>"読み込み"</button>
-                <input id="reader-import-file" class="reader-file-input" type="file" accept=".json,application/json" aria-label="読書位置バックアップファイルを選択" aria-describedby="reader-import-file-help" on:change=on_import_change/>
-                <span id="reader-import-file-help" class="visually-hidden">"Tab キーでこの入力へ移動し、Enter キーでファイル選択ダイアログを開きます。既存の読書位置を上書きする場合があります。"</span>
-                // 設定 import の明示的な復元オプションは今回 UI を用意しないため未配線。
-                // 現在値保護の契約は変えず、settings-notice と同じ固定文言で告知する。
-                <p class="settings-notice">"設定の明示的な復元オプション: 未配線（現在の設定は保持され、バックアップの設定を明示的に復元する UI はありません）"</p>
+                <details id="reader-advanced-panel" class="reader-advanced-panel" open=true>
+                    <summary class="reader-advanced-summary">"詳細設定・管理"</summary>
+                    <div class="reader-advanced-content">
+                        <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
+                        <input id="reader-jpeg-quality" class="reader-chapter-select" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change style="max-width: 6rem;" prop:value=move || jpeg_quality.get().to_string()/>
+                        <input id="reader-swipe-threshold" class="reader-chapter-select" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change style="max-width: 6rem;" prop:value=move || swipe_threshold.get().to_string()/>
+                        <input id="reader-vertical-threshold" class="reader-chapter-select" type="number" min="10" max="80" aria-label="縦スクロールのしきい値" title="縦スクロールのしきい値 (px)" on:change=on_vertical_scroll_threshold_change style="max-width: 6rem;" prop:value=move || vertical_scroll_threshold.get().to_string()/>
+                        <button id="reader-export" class="btn" title="保存済みの読書位置を書き出す" aria-label="保存済みの読書位置を書き出す" on:click=on_export>"書き出し"</button>
+                        <button id="reader-import" class="btn" title="読書位置のバックアップを読み込む" aria-label="読書位置のバックアップを読み込む" on:click=on_import_click>"読み込み"</button>
+                        <input id="reader-import-file" class="reader-file-input" type="file" accept=".json,application/json" aria-label="読書位置バックアップファイルを選択" aria-describedby="reader-import-file-help" on:change=on_import_change/>
+                        <span id="reader-import-file-help" class="visually-hidden">"Tab キーでこの入力へ移動し、Enter キーでファイル選択ダイアログを開きます。既存の読書位置を上書きする場合があります。"</span>
+                        // 設定 import の明示的な復元オプションは今回 UI を用意しないため未配線。
+                        // 現在値保護の契約は変えず、settings-notice と同じ固定文言で告知する。
+                        <p class="settings-notice">"設定の明示的な復元オプション: 未配線（現在の設定は保持され、バックアップの設定を明示的に復元する UI はありません）"</p>
+                        <button id="reader-reset-settings" class="btn" title="表示設定をリセットする" aria-label="表示設定をリセットする" on:click=on_reset_settings>"表示設定をリセット"</button>
+                        <button id="reader-clear-data" class="btn btn-danger" title="読書データを削除（元に戻せません）" aria-label="読書データを削除（元に戻せません）" on:click=on_clear_data>"読書データを削除"</button>
+                    </div>
+                </details>
                 <button id="reader-back" class="btn" aria-label="前の履歴へ戻る" title="前の履歴へ戻る" aria-keyshortcuts="Alt+ArrowLeft" on:click=on_history_back disabled=move || !can_back.get()>"戻る"</button>
                 <button id="reader-forward" class="btn" aria-label="次の履歴へ進む" title="次の履歴へ進む" aria-keyshortcuts="Alt+ArrowRight" on:click=on_history_forward disabled=move || !can_forward.get()>"進む"</button>
                 <select id="reader-history" class="reader-chapter-select" aria-label="履歴" title="閲覧履歴" on:change=on_history_select prop:disabled=move || history_state.get().0 <= 1>
@@ -6167,8 +6234,6 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     <For each=move || page_list.get() key=|entry| entry.href.clone() children=move |entry| view! { <option value=entry.title.clone()/> }/>
                 </datalist>
                 <input id="reader-page-input" class="reader-chapter-select" type="text" list="reader-page-options" aria-label="ページ" placeholder="ページ" on:keydown=on_page_keydown prop:disabled=move || page_list.get().is_empty() style="max-width: 6rem;"/>
-                <input id="reader-swipe-threshold" class="reader-chapter-select" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change style="max-width: 6rem;" prop:value=move || swipe_threshold.get().to_string()/>
-                <input id="reader-vertical-threshold" class="reader-chapter-select" type="number" min="10" max="80" aria-label="縦スクロールのしきい値" title="縦スクロールのしきい値 (px)" on:change=on_vertical_scroll_threshold_change style="max-width: 6rem;" prop:value=move || vertical_scroll_threshold.get().to_string()/>
                 <button id="reader-page-go" class="btn" aria-label="ページへ移動" title="ページへ移動" on:click=move |event| on_page_go(event) prop:disabled=move || page_list.get().is_empty()>"移動"</button>
                 <button class="btn" aria-label="次の章へ" title="次の章へ" aria-keyshortcuts="]" on:click=on_next disabled=move || {
                     let index = current.get();
@@ -6207,6 +6272,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
                     <li><kbd>"["</kbd> " / " <kbd>"]"</kbd> " — Previous / next chapter（前の章 / 次の章へ移動）"</li>
                     <li><kbd>"+"</kbd> " / " <kbd>"-"</kbd> " — 文字を大きく / 小さくする"</li>
                     <li><kbd>"d"</kbd> " — Toggle dark mode（ダーク表示を切り替える）"</li>
+                    <li><kbd>"f"</kbd> " — 集中（没入）モードを切り替える（Esc で終了）"</li>
                     <li><kbd>"Alt+←"</kbd> " / " <kbd>"Alt+→"</kbd> " — 前の履歴 / 次の履歴へ移動"</li>
                     // E2E が 'chapter filter' という文字列で検証するため英語表記を残す。
                     <li><kbd>"/"</kbd> " — 章フィルター（chapter filter）にフォーカス"</li>

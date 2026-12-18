@@ -481,6 +481,63 @@
             flex-wrap: wrap;
         }
 
+        .reader-advanced-panel {
+            flex: 1 1 100%;
+            padding-top: var(--spacing-xs);
+            border-top: 1px solid var(--color-border);
+        }
+
+        .reader-advanced-summary {
+            padding: var(--spacing-xs) 0;
+            color: var(--color-muted);
+            font-size: 0.875rem;
+            cursor: pointer;
+        }
+
+        .reader-advanced-content {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-sm);
+            padding-top: var(--spacing-xs);
+        }
+
+        .reader-focus-exit {
+            display: none;
+        }
+
+        .reader-container.reader-focus {
+            height: 100dvh;
+        }
+
+        .app:has(.reader-container.reader-focus) .app-header {
+            display: none;
+        }
+
+        .app:has(.reader-container.reader-focus) .app-main {
+            max-width: none;
+            padding: 0;
+        }
+
+        .reader-container.reader-focus .reader-toolbar,
+        .reader-container.reader-focus .reader-status,
+        .reader-container.reader-focus .reader-progress-wrap,
+        .reader-container.reader-focus .reader-sidebar {
+            display: none;
+        }
+
+        .reader-container.reader-focus .reader-content {
+            padding: var(--spacing-lg);
+        }
+
+        .reader-container.reader-focus .reader-focus-exit {
+            position: fixed;
+            top: max(var(--spacing-sm), env(safe-area-inset-top, 0px));
+            right: max(var(--spacing-sm), env(safe-area-inset-right, 0px));
+            z-index: 200;
+            display: inline-flex;
+        }
+
         /* display:none にするとキーボード focus で到達できないため、視覚のみ隠す。 */
         .reader-file-input,
         .visually-hidden {
