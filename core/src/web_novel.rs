@@ -483,6 +483,10 @@ pub struct HostRateLimiter {
 }
 
 impl HostRateLimiter {
+    fn effective_min_interval_ms(&self) -> u64 {
+        self.policy.min_interval_ms.max(MIN_HOST_INTERVAL_MS)
+    }
+
     pub fn new(policy: PoliteFetchPolicy) -> Self {
         Self {
             policy,
@@ -523,9 +527,10 @@ impl HostRateLimiter {
         }
         if let Some(&last) = self.last_request_ms.get(&normalized) {
             let elapsed = now_ms.saturating_sub(last);
-            if elapsed < self.policy.min_interval_ms {
+            let min_interval_ms = self.effective_min_interval_ms();
+            if elapsed < min_interval_ms {
                 return FetchDecision::RateLimited {
-                    wait_ms: self.policy.min_interval_ms - elapsed,
+                    wait_ms: min_interval_ms - elapsed,
                 };
             }
         }
@@ -551,7 +556,7 @@ impl HostRateLimiter {
             let header_ms = retry_after_secs.map(|s| s.saturating_mul(1_000));
             let cooldown_ms = header_ms
                 .unwrap_or(self.policy.circuit_breaker_cooldown_ms)
-                .max(self.policy.min_interval_ms);
+                .max(self.effective_min_interval_ms());
             let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
             self.blocked_until_ms
                 .insert(normalized, now_ms.saturating_add(cooldown_ms));
@@ -687,6 +692,48 @@ mod tests {
         assert_eq!(
             limiter.check("example.org", 80_000),
             FetchDecision::SessionLimitReached
+        );
+    }
+
+    #[test]
+    fn polite_rate_limiter_clamps_interval_for_deserialized_and_literal_policies() {
+        let deserialized: PoliteFetchPolicy = serde_json::from_str(
+            r#"{"min_interval_ms":100,"max_episodes_per_session":5,"circuit_breaker_cooldown_ms":1000,"enabled":true}"#,
+        )
+        .unwrap();
+        assert_eq!(deserialized.min_interval_ms, 100);
+        let mut limiter = HostRateLimiter::new(deserialized);
+        limiter.record_request("example.org", 10_000);
+        assert_eq!(
+            limiter.check("example.org", 11_000),
+            FetchDecision::RateLimited { wait_ms: 2_000 }
+        );
+
+        let literal = PoliteFetchPolicy {
+            min_interval_ms: 0,
+            max_episodes_per_session: 5,
+            circuit_breaker_cooldown_ms: 1_000,
+            enabled: true,
+        };
+        let mut limiter = HostRateLimiter::new(literal);
+        limiter.record_request("example.org", 10_000);
+        assert_eq!(
+            limiter.check("example.org", 10_001),
+            FetchDecision::RateLimited { wait_ms: 2_999 }
+        );
+
+        let mut limiter = HostRateLimiter::new(PoliteFetchPolicy {
+            min_interval_ms: 0,
+            max_episodes_per_session: 5,
+            circuit_breaker_cooldown_ms: 1_000,
+            enabled: true,
+        });
+        limiter.record_response_status("example.org", 429, 10_000, None);
+        assert_eq!(
+            limiter.check("example.org", 10_000),
+            FetchDecision::CircuitOpen {
+                retry_after_ms: 3_000
+            }
         );
     }
 }
