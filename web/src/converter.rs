@@ -112,7 +112,7 @@ pub(crate) const LOCAL_NOVEL_FILE_READ_ERROR_MESSAGE: &str =
 /// `FileReader::read_as_text` の前に呼ぶ fail-closed なサイズ検査。
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn local_file_exceeds_limit(size: f64) -> bool {
-    !size.is_finite() || size < 0.0 || size > LOCAL_NOVEL_FILE_MAX_BYTES
+    !size.is_finite() || !(0.0..=LOCAL_NOVEL_FILE_MAX_BYTES).contains(&size)
 }
 
 #[cfg(target_arch = "wasm32")]
