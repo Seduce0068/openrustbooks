@@ -2135,6 +2135,56 @@ fn reading_progress_percent(
     progress.clamp(0.0, 100.0).floor() as u8
 }
 
+/// 縦書き本文の横スクロール量を 0.0〜1.0 の章内到達率へ正規化する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn vertical_scroll_fraction(scroll_left: f64, scroll_width: f64, client_width: f64) -> f64 {
+    if !scroll_left.is_finite() || !scroll_width.is_finite() || !client_width.is_finite() {
+        return 0.0;
+    }
+    let scrollable = scroll_width - client_width;
+    if scrollable <= 0.0 {
+        return 0.0;
+    }
+    (scroll_left.abs() / scrollable).clamp(0.0, 1.0)
+}
+
+/// 縦書き本文の横スクロール量から章内の到達率（0〜100%）を計算する。
+///
+/// `writing-mode: vertical-rl` では右から左への読み進みが `scrollLeft` に
+/// 現れ、環境によって負方向へ進むため絶対値で正規化する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn vertical_reading_progress_percent(scroll_left: f64, scroll_width: f64, client_width: f64) -> u8 {
+    let fraction = vertical_scroll_fraction(scroll_left, scroll_width, client_width);
+    if !fraction.is_finite() {
+        return 0;
+    }
+    (fraction * 100.0).floor() as u8
+}
+
+/// 章位置と横スクロール率から縦書きモードの読書進捗（0〜100%）を計算する。
+#[cfg(any(target_arch = "wasm32", test))]
+fn vertical_chapter_progress_percent(
+    chapter_index: usize,
+    chapter_count: usize,
+    scroll_left: f64,
+    scroll_width: f64,
+    client_width: f64,
+) -> u8 {
+    if chapter_count == 0 || chapter_index >= chapter_count {
+        return 0;
+    }
+    let chapter_fraction = f64::from(vertical_reading_progress_percent(
+        scroll_left,
+        scroll_width,
+        client_width,
+    )) / 100.0;
+    let progress = ((chapter_index as f64 + chapter_fraction) / chapter_count as f64) * 100.0;
+    if !progress.is_finite() {
+        return 0;
+    }
+    progress.clamp(0.0, 100.0).floor() as u8
+}
+
 /// 本文領域のスクロール位置・内容高・表示高を取得する。
 #[cfg(target_arch = "wasm32")]
 fn content_scroll_metrics() -> (i32, i32, i32) {
@@ -2154,9 +2204,38 @@ fn content_scroll_metrics() -> (i32, i32, i32) {
     )
 }
 
+/// 本文領域の横スクロール位置・内容幅・表示幅を取得する（縦書き用）。
+#[cfg(target_arch = "wasm32")]
+fn content_horizontal_scroll_metrics() -> (f64, f64, f64) {
+    let Some(window) = web_sys::window() else {
+        return (0.0, 0.0, 0.0);
+    };
+    let Some(document) = window.document() else {
+        return (0.0, 0.0, 0.0);
+    };
+    let Ok(Some(element)) = document.query_selector(".reader-content") else {
+        return (0.0, 0.0, 0.0);
+    };
+    (
+        f64::from(element.scroll_left()),
+        f64::from(element.scroll_width()),
+        f64::from(element.client_width()),
+    )
+}
+
 /// 現在の章位置とスクロール状態から進捗率を求める。
 #[cfg(target_arch = "wasm32")]
-fn current_reading_progress(chapter_index: usize, chapter_count: usize) -> u8 {
+fn current_reading_progress(chapter_index: usize, chapter_count: usize, vertical: bool) -> u8 {
+    if vertical {
+        let (scroll_left, scroll_width, client_width) = content_horizontal_scroll_metrics();
+        return vertical_chapter_progress_percent(
+            chapter_index,
+            chapter_count,
+            scroll_left,
+            scroll_width,
+            client_width,
+        );
+    }
     let (scroll_top, scroll_height, client_height) = content_scroll_metrics();
     reading_progress_percent(
         chapter_index,
@@ -4416,7 +4495,10 @@ mod reader_search_and_tap_tests {
 
 #[cfg(test)]
 mod reading_progress_tests {
-    use super::reading_progress_percent;
+    use super::{
+        reading_progress_percent, vertical_chapter_progress_percent,
+        vertical_reading_progress_percent,
+    };
 
     #[test]
     fn progress_spans_zero_to_one_hundred_across_chapters() {
@@ -4439,6 +4521,68 @@ mod reading_progress_tests {
         assert_eq!(reading_progress_percent(1, 4, 0, 400, 500), 25);
         assert_eq!(reading_progress_percent(1, 4, -100, 1000, 500), 25);
         assert_eq!(reading_progress_percent(3, 4, 9999, 1000, 500), 100);
+    }
+
+    #[test]
+    fn vertical_progress_uses_horizontal_scroll_from_start_to_end() {
+        assert_eq!(vertical_reading_progress_percent(0.0, 1000.0, 500.0), 0);
+        assert_eq!(vertical_reading_progress_percent(250.0, 1000.0, 500.0), 50);
+        assert_eq!(vertical_reading_progress_percent(500.0, 1000.0, 500.0), 100);
+        assert_eq!(
+            vertical_reading_progress_percent(9999.0, 1000.0, 500.0),
+            100
+        );
+    }
+
+    #[test]
+    fn vertical_progress_treats_negative_scroll_left_as_reading_forward() {
+        assert_eq!(vertical_reading_progress_percent(-250.0, 1000.0, 500.0), 50);
+        assert_eq!(
+            vertical_reading_progress_percent(-500.0, 1000.0, 500.0),
+            100
+        );
+    }
+
+    #[test]
+    fn vertical_progress_handles_unscrollable_and_invalid_inputs() {
+        assert_eq!(vertical_reading_progress_percent(0.0, 400.0, 500.0), 0);
+        assert_eq!(vertical_reading_progress_percent(100.0, 400.0, 500.0), 0);
+        assert_eq!(
+            vertical_reading_progress_percent(f64::NAN, 1000.0, 500.0),
+            0
+        );
+    }
+
+    #[test]
+    fn vertical_chapter_progress_combines_chapter_and_horizontal_fraction() {
+        assert_eq!(
+            vertical_chapter_progress_percent(0, 4, 0.0, 1000.0, 500.0),
+            0
+        );
+        assert_eq!(
+            vertical_chapter_progress_percent(1, 4, 0.0, 1000.0, 500.0),
+            25
+        );
+        assert_eq!(
+            vertical_chapter_progress_percent(1, 2, 250.0, 1000.0, 500.0),
+            75
+        );
+        assert_eq!(
+            vertical_chapter_progress_percent(1, 4, -250.0, 1000.0, 500.0),
+            37
+        );
+        assert_eq!(
+            vertical_chapter_progress_percent(3, 4, -500.0, 1000.0, 500.0),
+            100
+        );
+        assert_eq!(
+            vertical_chapter_progress_percent(0, 0, 0.0, 1000.0, 500.0),
+            0
+        );
+        assert_eq!(
+            vertical_chapter_progress_percent(5, 4, 0.0, 1000.0, 500.0),
+            0
+        );
     }
 }
 
@@ -6355,6 +6499,7 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             set_progress.set(current_reading_progress(
                 current.get(),
                 chapters.get().len(),
+                vertical.get(),
             ));
             if applying_position.get() {
                 return;
@@ -6473,8 +6618,14 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let vertical_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
-            set_vertical.set(!vertical.get());
+            let next = !vertical.get();
+            set_vertical.set(next);
             persist();
+            set_progress.set(current_reading_progress(
+                current.get(),
+                chapters.get().len(),
+                next,
+            ));
         })
     };
     let on_font_family_change = {
