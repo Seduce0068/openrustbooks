@@ -1125,6 +1125,75 @@
             }
         }
 
+        /* ローカル EPUB3 変換パネル（外部通信なし）。 */
+        .web-novel-converter {
+            margin-bottom: var(--spacing-md);
+            padding: var(--spacing-md);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-md);
+            background: var(--color-bg);
+        }
+
+        .web-novel-converter summary {
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        .web-novel-hint {
+            margin-top: var(--spacing-sm);
+            color: var(--color-muted);
+            font-size: 0.875rem;
+        }
+
+        .web-novel-form {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-sm);
+            margin-top: var(--spacing-md);
+        }
+
+        .web-novel-form label {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-xs);
+            font-size: 0.875rem;
+        }
+
+        .web-novel-form input[type="text"],
+        .web-novel-form textarea {
+            width: 100%;
+            padding: var(--spacing-sm);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-bg);
+            color: var(--color-fg);
+            font: inherit;
+        }
+
+        .web-novel-form textarea {
+            min-height: 10rem;
+            resize: vertical;
+            font-family: var(--font-mono);
+        }
+
+        .web-novel-form .web-novel-checkbox {
+            flex-direction: row;
+            align-items: center;
+            gap: var(--spacing-sm);
+        }
+
+        .web-novel-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-sm);
+        }
+
+        .web-novel-status {
+            min-block-size: 1.5em;
+            color: var(--color-muted);
+            font-size: 0.875rem;
+        }
+
         /* PWA インストール導線。非対応ブラウザでは hidden のまま DOM に残す。 */
         .pwa-install {
             display: flex;
