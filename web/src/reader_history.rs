@@ -138,7 +138,7 @@ pub(crate) fn build_history_actions(
                     let mut entries = history.borrow_mut();
                     // 移動前の位置を現在エントリへ記録する。
                     if let Some(entry) = entries.get_mut(current_index)
-                        && entry.chapter_index == current.get()
+                        && entry.chapter_index == current.get_untracked()
                     {
                         entry.fragment = None;
                         entry.scroll_top = content_scroll_top();
@@ -193,7 +193,7 @@ pub(crate) fn build_history_actions(
             let index = history_index.get();
             // 移動前の位置を現在エントリへ記録する。
             if let Some(previous) = history.borrow_mut().get_mut(index)
-                && previous.chapter_index == current.get()
+                && previous.chapter_index == current.get_untracked()
             {
                 previous.fragment = None;
                 previous.scroll_top = content_scroll_top();
@@ -248,7 +248,7 @@ pub(crate) fn build_history_actions(
         Rc::new(move || {
             // 現在位置だけを残して履歴を消す。
             let entry = HistoryEntry {
-                chapter_index: current.get(),
+                chapter_index: current.get_untracked(),
                 fragment: current_fragment.borrow().clone(),
                 scroll_top: content_scroll_top(),
                 scroll_left: saved_scroll_left(vertical.get_untracked(), content_scroll_left()),
@@ -374,7 +374,7 @@ pub(crate) fn build_history_view_handlers(
         let clear = Rc::clone(&actions.clear_history);
         let delete = Rc::clone(&actions.delete_entry);
         Rc::new(move |_: web_sys::MouseEvent| {
-            match delete_target.get().as_str() {
+            match delete_target.get_untracked().as_str() {
                 "clear" => clear(),
                 "entry" => delete(),
                 _ => {}

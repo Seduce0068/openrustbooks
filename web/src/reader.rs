@@ -76,7 +76,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             ..
         } = signals;
         Rc::new(move || {
-            set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get()));
+            set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get_untracked()));
         })
     };
 

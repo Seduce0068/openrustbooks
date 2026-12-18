@@ -155,9 +155,9 @@ pub(crate) fn build_render_chapter(
                         let set_status = set_status;
                         move |message: String| set_status.set(message)
                     }),
-                    downscale_images: downscale_images.get(),
+                    downscale_images: downscale_images.get_untracked(),
                     object_urls: Rc::clone(&object_urls),
-                    jpeg_quality: jpeg_quality.get(),
+                    jpeg_quality: jpeg_quality.get_untracked(),
                 });
             }
             // ここに来る文字列は上の map_err で固定文言化済み（生エラーは渡さない）。
@@ -489,7 +489,7 @@ pub(crate) fn build_file_handlers(
             );
             // 章描画で status がクリアされるため、その後に警告を出す。
             // 既存のリモートリソース警告を優先し、nav 失敗は先頭の 1 件だけ告知する。
-            if let Some(message) = remote_resources_warning.get() {
+            if let Some(message) = remote_resources_warning.get_untracked() {
                 set_status.set(message);
             } else if let Some(message) = nav_warnings.first() {
                 set_status.set((*message).to_string());

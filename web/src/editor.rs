@@ -71,7 +71,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
             }
             // AI の適用で下書きが消えないよう、適用時点で下書きを保存する。
             // 保存できた場合だけ世代を進め、保留中の古い自動保存を無効化する。
-            let id = doc_id.get();
+            let id = doc_id.get_untracked();
             if text.len() <= EDITOR_DRAFT_MAX_BYTES && save_editor_draft(&id, &text) {
                 *last_text.borrow_mut() = Some(text);
                 generation.set(generation.get() + 1);
@@ -84,12 +84,12 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
     let run_ai_generation = std::rc::Rc::clone(&autosave_generation);
     let run_ai: std::rc::Rc<dyn Fn(AiOperation)> =
         std::rc::Rc::new(move |operation: AiOperation| {
-            if !is_desktop || ai_busy.get() {
+            if !is_desktop || ai_busy.get_untracked() {
                 return;
             }
             // await 中に文書が切り替わった場合に別文書へ結果を書き込まないよう、
             // 開始時点の doc_id と自動保存世代を捕捉する。
-            let doc_at_start = doc_id.get();
+            let doc_at_start = doc_id.get_untracked();
             let generation_at_start = run_ai_generation.get();
             set_ai_busy.set(true);
             set_ai_result.set(None);
@@ -118,7 +118,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 // 文書切替・自動保存（AI 適用やディスク保存）が挟まった結果は、
                 // 現在の文書を上書きし得るため破棄する。
                 if !async_result_is_current(
-                    &doc_id.get(),
+                    &doc_id.get_untracked(),
                     &doc_at_start,
                     generation_for_run.get(),
                     generation_at_start,
@@ -176,7 +176,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 return;
             }
             run(AiOperation::Refine {
-                content: content.get(),
+                content: content.get_untracked(),
                 instruction,
             });
         }
@@ -184,7 +184,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
     let on_ai_keep = {
         let apply = std::rc::Rc::clone(&apply_ai_content);
         move |_: web_sys::MouseEvent| {
-            if let Some(view) = ai_result.get() {
+            if let Some(view) = ai_result.get_untracked() {
                 apply(view.content);
             }
             set_ai_result.set(None);
@@ -199,7 +199,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
     let on_ai_regenerate = {
         let run = std::rc::Rc::clone(&run_ai);
         move |_: web_sys::MouseEvent| {
-            let operation = ai_pending.get();
+            let operation = ai_pending.get_untracked();
             set_ai_result.set(None);
             if let Some(dialog) = ai_dialog_ref.get() {
                 dialog.close();
@@ -335,8 +335,8 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
             if !is_desktop_runtime() || saving.get() {
                 return;
             }
-            let id = doc_id.get();
-            let text = content.get();
+            let id = doc_id.get_untracked();
+            let text = content.get_untracked();
             let Some(request) = save_document_request(&id, &text) else {
                 set_status.set(SAVE_TO_DISK_ERROR_MESSAGE.to_string());
                 return;
@@ -363,8 +363,8 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 let result = invoke_update("save_document", &args).await;
                 // 保存中に別文書へ遷移／本文が変わった場合は後始末をしない。
                 if generation_cell.get() != saved_generation
-                    || doc_id.get() != id_for_save
-                    || content.get() != text_for_save
+                    || doc_id.get_untracked() != id_for_save
+                    || content.get_untracked() != text_for_save
                 {
                     saving_cell.set(false);
                     return;
@@ -442,8 +442,8 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 return;
             };
             if generation_cell.get() != generation
-                || doc_id.get() != id_for_fetch
-                || content.get() != text_at_request
+                || doc_id.get_untracked() != id_for_fetch
+                || content.get_untracked() != text_at_request
             {
                 return;
             }
@@ -477,8 +477,8 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                         {
                             window.clear_timeout_with_handle(handle);
                         }
-                        let id = doc_id.get();
-                        let text = content.get();
+                        let id = doc_id.get_untracked();
+                        let text = content.get_untracked();
                         if save_editor_draft(&id, &text) {
                             // 手動保存した本文を自動保存の比較基準へ同期する。
                             // 保存済みのため、同一本文の自動保存はスキップされる。
@@ -520,7 +520,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                     on:click=move |_| {
                         #[cfg(target_arch = "wasm32")]
                         let message = {
-                            let source = content.get();
+                            let source = content.get_untracked();
                             match openrustbooks_core::WasmMarkdownLinter::new(JsValue::NULL)
                                 .and_then(|linter| linter.lint(source))
                             {
@@ -593,7 +593,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                         // 保存が完了するまでは未保存状態を伝える。aria-live="polite" の
                         // 既存領域なので、同じ文言の再 set は読み上げの無駄を避け
                         // スキップする（modern-web-guidance: accessibility）。
-                        if status.get() != EDITOR_UNSAVED_MESSAGE {
+                        if status.get_untracked() != EDITOR_UNSAVED_MESSAGE {
                             set_status.set(EDITOR_UNSAVED_MESSAGE.to_string());
                         }
 
@@ -609,13 +609,15 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                             let last_text = std::rc::Rc::clone(&input_last_text);
                             let dirty = std::rc::Rc::clone(&input_dirty);
                             let lint_visible = std::rc::Rc::clone(&input_lint_visible);
-                            let id = doc_id.get();
+                            let id = doc_id.get_untracked();
                             let callback = Closure::wrap(Box::new(move || {
                                 // doc_id 変更 / cleanup で無効化された古い発火は捨てる。
-                                if generation_cell.get() != generation || doc_id.get() != id {
+                                if generation_cell.get() != generation
+                                    || doc_id.get_untracked() != id
+                                {
                                     return;
                                 }
-                                let text = content.get();
+                                let text = content.get_untracked();
                                 // 同一本文の再試行は保存も通知もしない（失敗時の
                                 // console.error 連発を防ぐ）。
                                 if last_text.borrow().as_deref() == Some(text.as_str()) {
@@ -625,7 +627,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                                 // 上限超は自動保存しない（setItem も共通通知も出さず、
                                 // 手動 Save と同じ固定文言だけを表示する）。
                                 if text.len() > EDITOR_DRAFT_MAX_BYTES {
-                                    if status.get() != EDITOR_DRAFT_TOO_LARGE_MESSAGE {
+                                    if status.get_untracked() != EDITOR_DRAFT_TOO_LARGE_MESSAGE {
                                         set_status.set(EDITOR_DRAFT_TOO_LARGE_MESSAGE.to_string());
                                     }
                                     return;
@@ -634,7 +636,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                                     dirty.set(false);
                                     // 静的検査の結果を表示中は、その文言を上書きしない。
                                     if !lint_visible.get()
-                                        && status.get() != EDITOR_AUTOSAVED_MESSAGE
+                                        && status.get_untracked() != EDITOR_AUTOSAVED_MESSAGE
                                     {
                                         set_status.set(EDITOR_AUTOSAVED_MESSAGE.to_string());
                                     }

@@ -184,7 +184,7 @@ pub(crate) fn reader_view(
     // view マクロ内の比較で `>` を使わないよう、条件を外で計算する。
     let font_larger_disabled = Memo::new(move |_| font_scale.get() + 1 >= FONT_SCALES.len());
     let on_toggle_toc = move |_: web_sys::MouseEvent| {
-        set_toc_open.set(!toc_open.get());
+        set_toc_open.set(!toc_open.get_untracked());
     };
 
     // 章タイトルの部分一致で絞り込む。現在の章は選択状態を保つため残す。
@@ -279,9 +279,9 @@ pub(crate) fn reader_view(
                         <button id="reader-writing-mode" class="btn" title="縦書き／横書きを切り替える" aria-label=move || if vertical.get() { "横書きにする" } else { "縦書きにする" } aria-pressed=move || if vertical.get() { "true" } else { "false" } on:click=on_toggle_vertical>{move || if vertical.get() { "横書き" } else { "縦書き" }}</button>
                         <button id="reader-continuous-scroll" class="btn" title="連続スクロール（次の章を自動連結）" aria-label="連続スクロール（次の章を自動連結）" aria-pressed=move || if continuous_scroll.get() { "true" } else { "false" } on:click=on_toggle_continuous_scroll>"連続スクロール（次の章を自動連結）"</button>
                         <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
-                        <input id="reader-jpeg-quality" class="reader-chapter-select" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change style="max-width: 6rem;" prop:value=move || jpeg_quality.get().to_string()/>
-                        <input id="reader-swipe-threshold" class="reader-chapter-select" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change style="max-width: 6rem;" prop:value=move || swipe_threshold.get().to_string()/>
-                        <input id="reader-vertical-threshold" class="reader-chapter-select" type="number" min="10" max="80" aria-label="縦スクロールのしきい値" title="縦スクロールのしきい値 (px)" on:change=on_vertical_scroll_threshold_change style="max-width: 6rem;" prop:value=move || vertical_scroll_threshold.get().to_string()/>
+                        <input id="reader-jpeg-quality" class="reader-chapter-select reader-input-short" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change prop:value=move || jpeg_quality.get().to_string()/>
+                        <input id="reader-swipe-threshold" class="reader-chapter-select reader-input-short" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change prop:value=move || swipe_threshold.get().to_string()/>
+                        <input id="reader-vertical-threshold" class="reader-chapter-select reader-input-short" type="number" min="10" max="80" aria-label="縦スクロールのしきい値" title="縦スクロールのしきい値 (px)" on:change=on_vertical_scroll_threshold_change prop:value=move || vertical_scroll_threshold.get().to_string()/>
                         <button id="reader-export" class="btn" title="保存済みの読書位置を書き出す" aria-label="保存済みの読書位置を書き出す" on:click=on_export>"書き出し"</button>
                         <button id="reader-import" class="btn" title="読書位置のバックアップを読み込む" aria-label="読書位置のバックアップを読み込む" on:click=on_import_click>"読み込み"</button>
                         <input id="reader-import-file" class="reader-file-input" type="file" accept=".json,application/json" aria-label="読書位置バックアップファイルを選択" aria-describedby="reader-import-file-help" on:change=on_import_change/>
@@ -325,11 +325,11 @@ pub(crate) fn reader_view(
                     />
                 </select>
                 <button class="btn" aria-label="前の章へ" title="前の章へ" aria-keyshortcuts="[" on:click=on_previous disabled=move || current.get() == 0>"◀"</button>
-                <input id="reader-chapter-filter" class="reader-chapter-select" type="search" aria-label="章を絞り込む" placeholder="章を絞り込む" on:input=move |event: web_sys::Event| {
+                <input id="reader-chapter-filter" class="reader-chapter-select reader-input-medium" type="search" aria-label="章を絞り込む" placeholder="章を絞り込む" on:input=move |event: web_sys::Event| {
                     if let Some(input) = event.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok()) {
                         set_chapter_filter.set(input.value());
                     }
-                } style="max-width: 10rem;"/>
+                }/>
                 <select id="reader-chapter-select" class="reader-chapter-select" aria-label="Chapter" title="章を選択" on:change=on_select prop:disabled=move || chapters.get().is_empty()>
                     <For
                         each=move || filtered_chapters.get()
@@ -356,7 +356,7 @@ pub(crate) fn reader_view(
                 <datalist id="reader-page-options">
                     <For each=move || page_list.get() key=|entry| entry.href.clone() children=move |entry| view! { <option value=entry.title.clone()/> }/>
                 </datalist>
-                <input id="reader-page-input" class="reader-chapter-select" type="text" list="reader-page-options" aria-label="ページ" placeholder="ページ" on:keydown=on_page_keydown prop:disabled=move || page_list.get().is_empty() style="max-width: 6rem;"/>
+                <input id="reader-page-input" class="reader-chapter-select reader-input-short" type="text" list="reader-page-options" aria-label="ページ" placeholder="ページ" on:keydown=on_page_keydown prop:disabled=move || page_list.get().is_empty()/>
                 <button id="reader-page-go" class="btn" aria-label="ページへ移動" title="ページへ移動" on:click=on_page_go prop:disabled=move || page_list.get().is_empty()>"移動"</button>
                 <button class="btn" aria-label="次の章へ" title="次の章へ" aria-keyshortcuts="]" on:click=on_next disabled=move || {
                     let index = current.get();

@@ -73,7 +73,7 @@ pub(crate) fn build_navigation_handlers(
                 && let Ok(index) = select.value().parse::<usize>()
             {
                 let fragment = chapters
-                    .get()
+                    .get_untracked()
                     .iter()
                     .find(|(chapter, _, _)| *chapter == index)
                     .and_then(|(_, _, fragment)| fragment.clone());
@@ -85,10 +85,10 @@ pub(crate) fn build_navigation_handlers(
     let prev_action: Rc<dyn Fn()> = {
         let navigate_to = Rc::clone(&navigate_to);
         Rc::new(move || {
-            let index = current.get();
+            let index = current.get_untracked();
             if index > 0 {
                 let fragment = chapters
-                    .get()
+                    .get_untracked()
                     .iter()
                     .find(|(chapter, _, _)| *chapter == index - 1)
                     .and_then(|(_, _, fragment)| fragment.clone());
@@ -99,14 +99,14 @@ pub(crate) fn build_navigation_handlers(
     let next_action: Rc<dyn Fn()> = {
         let navigate_to = Rc::clone(&navigate_to);
         Rc::new(move || {
-            let index = current.get();
+            let index = current.get_untracked();
             if chapters
-                .get()
+                .get_untracked()
                 .iter()
                 .any(|(chapter, _, _)| *chapter > index)
             {
                 let fragment = chapters
-                    .get()
+                    .get_untracked()
                     .iter()
                     .find(|(chapter, _, _)| *chapter == index + 1)
                     .and_then(|(_, _, fragment)| fragment.clone());
@@ -152,10 +152,10 @@ pub(crate) fn build_navigation_handlers(
             let dx = touch.client_x() as f64 - start_x;
             let dy = touch.client_y() as f64 - start_y;
             // 縦移動が大きい場合はスクロールとみなして無視する。
-            if (dy.abs() as usize) >= vertical_scroll_threshold.get() {
+            if (dy.abs() as usize) >= vertical_scroll_threshold.get_untracked() {
                 return;
             }
-            if (dx.abs() as usize) < swipe_threshold.get() {
+            if (dx.abs() as usize) < swipe_threshold.get_untracked() {
                 return;
             }
             if dx < 0.0 {
@@ -178,12 +178,12 @@ pub(crate) fn build_navigation_handlers(
             let Ok(index) = select.value().parse::<usize>() else {
                 return;
             };
-            let entry = landmarks.get().get(index).cloned();
+            let entry = landmarks.get_untracked().get(index).cloned();
             let Some(entry) = entry else {
                 return;
             };
             let path = entry.href.split('#').next().unwrap_or(&entry.href);
-            let target_index = chapter_hrefs.get().iter().position(|href| {
+            let target_index = chapter_hrefs.get_untracked().iter().position(|href| {
                 href.rsplit('/').next().unwrap_or(href) == path.rsplit('/').next().unwrap_or(path)
             });
             if let Some(target_index) = target_index {
@@ -210,7 +210,7 @@ pub(crate) fn build_navigation_handlers(
             let page = input.value();
             let normalized = page.trim().to_lowercase();
             let entry = page_list
-                .get()
+                .get_untracked()
                 .iter()
                 .find(|entry| entry.title.trim().to_lowercase() == normalized)
                 .cloned();
@@ -225,7 +225,7 @@ pub(crate) fn build_navigation_handlers(
                 return;
             };
             let path = entry.href.split('#').next().unwrap_or(&entry.href);
-            let target_index = chapter_hrefs.get().iter().position(|href| {
+            let target_index = chapter_hrefs.get_untracked().iter().position(|href| {
                 href.rsplit('/').next().unwrap_or(href) == path.rsplit('/').next().unwrap_or(path)
             });
             if let Some(target_index) = target_index {
@@ -361,7 +361,12 @@ pub(crate) fn build_interaction_handlers(
                     };
                     // 同じフラグメントへの再移動なら履歴を増やさない。
                     if current_fragment.borrow().as_deref() != Some(fragment.as_str()) {
-                        push_history_entry(current.get(), Some(fragment.clone()), 0, None);
+                        push_history_entry(
+                            current.get_untracked(),
+                            Some(fragment.clone()),
+                            0,
+                            None,
+                        );
                         *current_fragment.borrow_mut() = Some(fragment.clone());
                     }
                     scroll_to_fragment(&fragment);
@@ -376,7 +381,7 @@ pub(crate) fn build_interaction_handlers(
                         save_position(
                             key,
                             &SavedPosition {
-                                chapter_index: current.get(),
+                                chapter_index: current.get_untracked(),
                                 fragment: Some(fragment),
                                 scroll_top: content_scroll_top(),
                                 scroll_left: current_left,
@@ -412,7 +417,7 @@ pub(crate) fn build_interaction_handlers(
                     let Some(book) = book.as_ref() else {
                         return;
                     };
-                    book.resolve_chapter_link(current.get(), href)
+                    book.resolve_chapter_link(current.get_untracked(), href)
                 };
                 let link = match resolved {
                     Ok(value) if !value.is_null() => {
@@ -429,7 +434,7 @@ pub(crate) fn build_interaction_handlers(
                     set_status.set("このリンクは開けません。".to_string());
                     return;
                 };
-                if link.chapter_index == current.get() {
+                if link.chapter_index == current.get_untracked() {
                     let saved_fragment = link.fragment.clone();
                     match link.fragment {
                         Some(fragment) => scroll_to_fragment(&fragment),
@@ -579,10 +584,10 @@ pub(crate) fn build_interaction_handlers(
         let continuous_chain = Rc::clone(&continuous_chain);
         let current_fragment = Rc::clone(&current_fragment);
         Rc::new(move |_event: web_sys::Event| {
-            let vertical_mode = vertical.get();
+            let vertical_mode = vertical.get_untracked();
             let chapter_count = chapters.get_untracked().len();
             let chain_len = continuous_chain.borrow().len();
-            if continuous_scroll.get() && chain_len > 1 {
+            if continuous_scroll.get_untracked() && chain_len > 1 {
                 let base = continuous_chain
                     .borrow()
                     .loaded()
@@ -597,7 +602,7 @@ pub(crate) fn build_interaction_handlers(
                 set_progress.set(snapshot.progress_percent);
             } else {
                 set_progress.set(current_reading_progress(
-                    current.get(),
+                    current.get_untracked(),
                     chapter_count,
                     vertical_mode,
                 ));
@@ -634,10 +639,10 @@ pub(crate) fn build_interaction_handlers(
             let slot = Rc::clone(&scroll_save_slot);
             let current_fragment = Rc::clone(&current_fragment);
             let chain = Rc::clone(&continuous_chain);
-            let chapter_index = current.get();
+            let chapter_index = current.get_untracked();
             let callback = Closure::wrap(Box::new(move || {
                 // 章が切り替わった後の遅延保存は書き込まない。
-                if current.get() != chapter_index {
+                if current.get_untracked() != chapter_index {
                     return;
                 }
                 let vertical_mode = vertical.get_untracked();
