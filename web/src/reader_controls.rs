@@ -110,19 +110,19 @@ pub(crate) fn build_controls_handlers(
 
     let persist_settings: Rc<dyn Fn()> = Rc::new(move || {
         save_settings(&ReaderSettings {
-            font_scale: font_scale.get(),
-            line_height: line_height.get(),
-            dark: dark.get(),
-            follow_system: follow_system.get(),
-            swipe_threshold: swipe_threshold.get(),
-            vertical_scroll_threshold: vertical_scroll_threshold.get(),
-            downscale_images: downscale_images.get(),
-            jpeg_quality: jpeg_quality.get(),
-            font_family: font_family.get(),
-            reader_width: reader_width.get(),
-            sepia: sepia.get(),
-            vertical: vertical.get(),
-            continuous_scroll: continuous_scroll.get(),
+            font_scale: font_scale.get_untracked(),
+            line_height: line_height.get_untracked(),
+            dark: dark.get_untracked(),
+            follow_system: follow_system.get_untracked(),
+            swipe_threshold: swipe_threshold.get_untracked(),
+            vertical_scroll_threshold: vertical_scroll_threshold.get_untracked(),
+            downscale_images: downscale_images.get_untracked(),
+            jpeg_quality: jpeg_quality.get_untracked(),
+            font_family: font_family.get_untracked(),
+            reader_width: reader_width.get_untracked(),
+            sepia: sepia.get_untracked(),
+            vertical: vertical.get_untracked(),
+            continuous_scroll: continuous_scroll.get_untracked(),
         });
     });
 
@@ -131,7 +131,7 @@ pub(crate) fn build_controls_handlers(
         let disable = Rc::clone(&disable_continuous_mode);
         let continuous_chain = Rc::clone(&continuous_chain);
         Rc::new(move || {
-            let next = !continuous_scroll.get();
+            let next = !continuous_scroll.get_untracked();
             set_continuous_scroll.set(next);
             persist();
             if next {
@@ -144,14 +144,14 @@ pub(crate) fn build_controls_handlers(
     let font_smaller_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
-            set_font_scale.set(font_scale.get().saturating_sub(1));
+            set_font_scale.set(font_scale.get_untracked().saturating_sub(1));
             persist();
         })
     };
     let font_larger_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
-            set_font_scale.set((font_scale.get() + 1).min(FONT_SCALES.len() - 1));
+            set_font_scale.set((font_scale.get_untracked() + 1).min(FONT_SCALES.len() - 1));
             persist();
         })
     };
@@ -159,18 +159,18 @@ pub(crate) fn build_controls_handlers(
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
             // 手動で切り替えたら OS 追従は解除する。
-            if follow_system.get() {
+            if follow_system.get_untracked() {
                 set_follow_system.set(false);
             }
             set_sepia.set(false);
-            set_dark.set(!dark.get());
+            set_dark.set(!dark.get_untracked());
             persist();
         })
     };
     let dark_auto_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
-            let next = !follow_system.get();
+            let next = !follow_system.get_untracked();
             set_follow_system.set(next);
             if next {
                 set_sepia.set(false);
@@ -183,7 +183,7 @@ pub(crate) fn build_controls_handlers(
     let sepia_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
-            let next = !sepia.get();
+            let next = !sepia.get_untracked();
             set_sepia.set(next);
             if next {
                 // セピアはダーク／OS 追従より優先し、排他にする。
@@ -198,7 +198,7 @@ pub(crate) fn build_controls_handlers(
         let continuous_chain = Rc::clone(&continuous_chain);
         let render_chapter = Rc::clone(&render_chapter);
         Rc::new(move || {
-            let next = !vertical.get();
+            let next = !vertical.get_untracked();
             // 連結表示中に書字方向を変えると軸が変わり位置が飛ぶため、
             // 表示中の章を単一章として描画し直して安全に切り替える。
             if continuous_scroll.get_untracked() && continuous_chain.borrow().len() > 1 {
@@ -221,8 +221,8 @@ pub(crate) fn build_controls_handlers(
             set_vertical.set(next);
             persist();
             set_progress.set(current_reading_progress(
-                current.get(),
-                chapters.get().len(),
+                current.get_untracked(),
+                chapters.get_untracked().len(),
                 next,
             ));
         })
@@ -299,7 +299,7 @@ pub(crate) fn build_controls_handlers(
     let on_line_spacing: Rc<dyn Fn(web_sys::MouseEvent)> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move |_: web_sys::MouseEvent| {
-            set_line_height.set((line_height.get() + 1) % LINE_HEIGHTS.len());
+            set_line_height.set((line_height.get_untracked() + 1) % LINE_HEIGHTS.len());
             persist();
         })
     };
@@ -383,7 +383,7 @@ pub(crate) fn build_controls_handlers(
     let on_downscale_toggle: Rc<dyn Fn(web_sys::MouseEvent)> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move |_: web_sys::MouseEvent| {
-            set_downscale_images.set(!downscale_images.get());
+            set_downscale_images.set(!downscale_images.get_untracked());
             persist();
         })
     };
@@ -602,7 +602,7 @@ pub(crate) fn build_controls_handlers(
                     focus_mode_action();
                     true
                 }
-                "Escape" if focus_mode.get() => {
+                "Escape" if focus_mode.get_untracked() => {
                     focus_mode_action();
                     true
                 }

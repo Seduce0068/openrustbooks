@@ -269,15 +269,15 @@ pub(crate) fn WebNovelConverter() -> impl IntoView {
         });
     };
     let on_convert = move |_: web_sys::MouseEvent| match build_local_epub(
-        &title.get(),
-        &author.get(),
-        &chapter_title.get(),
-        &body.get(),
-        vertical.get(),
-        auto_split.get(),
+        &title.get_untracked(),
+        &author.get_untracked(),
+        &chapter_title.get_untracked(),
+        &body.get_untracked(),
+        vertical.get_untracked(),
+        auto_split.get_untracked(),
     ) {
         Ok(bytes) => {
-            set_generated_name.set(web_novel_filename(&title.get()));
+            set_generated_name.set(web_novel_filename(&title.get_untracked()));
             set_generated.set(Some(bytes));
             set_status.set(WEB_NOVEL_READY_MESSAGE.to_string());
         }
@@ -288,10 +288,10 @@ pub(crate) fn WebNovelConverter() -> impl IntoView {
         }
     };
     let on_download = move |_: web_sys::MouseEvent| {
-        let Some(bytes) = generated.get() else {
+        let Some(bytes) = generated.get_untracked() else {
             return;
         };
-        let name = generated_name.get();
+        let name = generated_name.get_untracked();
         if download_local_epub(&name, &bytes) {
             set_status.set(WEB_NOVEL_DOWNLOADED_MESSAGE.to_string());
         } else {
@@ -299,10 +299,10 @@ pub(crate) fn WebNovelConverter() -> impl IntoView {
         }
     };
     let on_open = move |_: web_sys::MouseEvent| {
-        let Some(bytes) = generated.get() else {
+        let Some(bytes) = generated.get_untracked() else {
             return;
         };
-        let name = generated_name.get();
+        let name = generated_name.get_untracked();
         set_pending_local_epub(name, bytes);
         navigate("/reader/local", leptos_router::NavigateOptions::default());
     };

@@ -358,7 +358,7 @@ pub(crate) fn start_api_key_save(
     config: RwSignal<Option<SettingsView>>,
     status: RwSignal<String>,
 ) {
-    if !editable.get() || saving.get() {
+    if !editable.get_untracked() || saving.get_untracked() {
         return;
     }
     let Some(input) = api_key_input_element() else {
@@ -372,7 +372,7 @@ pub(crate) fn start_api_key_save(
         status.set(message.to_string());
         return;
     }
-    let expected = revision.get();
+    let expected = revision.get_untracked();
     saving.set(true);
     wasm_bindgen_futures::spawn_local(async move {
         let result = set_api_key(expected, api_key).await;
@@ -401,7 +401,7 @@ pub(crate) fn start_api_key_clear(
     config: RwSignal<Option<SettingsView>>,
     status: RwSignal<String>,
 ) {
-    if !editable.get() || saving.get() {
+    if !editable.get_untracked() || saving.get_untracked() {
         return;
     }
     saving.set(true);

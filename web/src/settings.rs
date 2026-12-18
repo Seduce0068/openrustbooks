@@ -53,7 +53,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
     // CONFIG_CONFLICT 後の復帰導線。現在の get_config を再実行し、
     // UI の view / revision / editable を最新化する（生 message は status へ出さない）。
     let on_reload = move |_event: web_sys::MouseEvent| {
-        if saving.get() {
+        if saving.get_untracked() {
             return;
         }
         saving.set(true);
@@ -90,13 +90,13 @@ pub(crate) fn SettingsForm() -> impl IntoView {
 
     let on_save = move |_event: web_sys::MouseEvent| {
         // prop:disabled が反映される前の連続クリックもここで弾く。
-        if saving.get() {
+        if saving.get_untracked() {
             return;
         }
         saving.set(true);
-        let Some(view) = config.get() else {
+        let Some(view) = config.get_untracked() else {
             let code = fetch_error_code
-                .get()
+                .get_untracked()
                 .unwrap_or_else(|| "desktop only".to_string());
             status.set(config_fetch_status_message(&code).to_string());
             saving.set(false);
@@ -175,7 +175,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-ai-enabled" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.ai.enabled).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -188,7 +188,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <select id="settings-provider" prop:disabled=move || !editable.get() || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.default_provider).unwrap_or_default()
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = select_value(&event) {
@@ -204,7 +204,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-openai-base-url" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.openai.base_url).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -217,7 +217,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-openai-model" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.openai.model).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -246,7 +246,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-organization" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().and_then(|v| v.ai.openai.organization).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -261,7 +261,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-ollama-base-url" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.ollama.base_url).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -274,7 +274,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-ollama-model" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.ollama.model).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -291,7 +291,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                     aria-describedby="settings-max-tokens-error"
                     prop:value=move || config.get().map(|v| v.ai.max_tokens_per_request.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -316,7 +316,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                     aria-describedby="settings-timeout-error"
                     prop:value=move || config.get().map(|v| v.ai.timeout_secs.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -339,7 +339,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-streaming" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.ai.streaming).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -355,7 +355,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-lint-enabled" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.lint.enabled).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -368,7 +368,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-lint-enable-rules" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.lint.enable_rules.join(", ")).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -382,7 +382,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-lint-disable-rules" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.lint.disable_rules.join(", ")).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -396,7 +396,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-auto-fix" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.lint.auto_fix).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -409,7 +409,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-warnings-as-errors" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.lint.warnings_as_errors).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -430,7 +430,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-font-family" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.editor.font_family).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -443,7 +443,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-font-size" type="number" min="10" max="24" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.editor.font_size.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(parsed) = input_value(&event).and_then(|value| value.parse::<f32>().ok()) {
@@ -460,7 +460,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-line-height" type="number" step="0.1" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.editor.line_height.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(parsed) = input_value(&event).and_then(|value| value.parse::<f32>().ok()) {
@@ -477,7 +477,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-tab-size" type="number" min="1" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.editor.tab_size.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(parsed) = input_value(&event).and_then(|value| value.parse::<usize>().ok()) {
@@ -497,7 +497,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-line-numbers" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.line_numbers).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -510,7 +510,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-word-wrap" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.word_wrap).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -523,7 +523,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-minimap" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.minimap).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -536,7 +536,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-insert-spaces" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.insert_spaces).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -549,7 +549,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-vim-mode" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.vim_mode).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -562,7 +562,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-match-brackets" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.match_brackets).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -575,7 +575,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-auto-close-brackets" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.auto_close_brackets).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -588,7 +588,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-editor-indent-with-tabs" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.editor.indent_with_tabs).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -610,7 +610,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-font-family" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.font_family).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -623,7 +623,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-font-size" type="number" min="10" max="48" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.font_size.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(parsed) = input_value(&event).and_then(|value| value.parse::<f32>().ok()) {
@@ -640,7 +640,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-line-height" type="number" step="0.1" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.line_height.to_string()).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(parsed) = input_value(&event).and_then(|value| value.parse::<f32>().ok()) {
@@ -657,7 +657,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-theme" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.theme).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -670,7 +670,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-column-width" type="number" min="1" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().and_then(|v| v.reader.column_width.map(|n| n.to_string())).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -684,7 +684,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-scroll-mode" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.scroll_mode).unwrap_or_default()
                     on:input=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(value) = input_value(&event) {
@@ -697,7 +697,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-hyphenation" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.reader.hyphenation).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -710,7 +710,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-vertical-writing" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.reader.vertical_writing).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -723,7 +723,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-page-numbers" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.reader.show_page_numbers).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
@@ -736,7 +736,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <input id="settings-reader-remember-position" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.reader.remember_position).unwrap_or(false)
                     on:change=move |event| {
-                        if saving.get() {
+                        if saving.get_untracked() {
                             return;
                         }
                         if let Some(checked) = input_checked(&event) {
