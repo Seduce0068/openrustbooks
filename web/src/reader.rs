@@ -13,9 +13,16 @@ use crate::errors::{
     take_position_prune_notice,
 };
 #[cfg(target_arch = "wasm32")]
+use crate::reader_continuous::{
+    AUTO_CONNECT_THRESHOLD_PX, ContinuousChapterChain, ContinuousLoadAction,
+    MAX_CONNECTED_CHAPTERS, append_continuous_chapter, continuous_scroll_snapshot, near_scroll_end,
+    remove_continuous_sections,
+};
+#[cfg(target_arch = "wasm32")]
 use crate::reader_images::{
     IMAGE_ERROR_ATTRIBUTE, PositionApplyCtx, apply_position_after_render, count_images_with_src,
-    find_large_image, is_current_render_image, object_url_for, resolve_images,
+    downscale_large_images, find_large_image, is_current_render_image, object_url_for,
+    resolve_images,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::reader_navigation::{
@@ -23,7 +30,8 @@ use crate::reader_navigation::{
 };
 #[cfg(target_arch = "wasm32")]
 use crate::reader_progress::{
-    content_scroll_top, current_reading_progress, reading_progress_percent,
+    content_horizontal_scroll_metrics, content_scroll_metrics, content_scroll_top,
+    current_reading_progress, reading_progress_percent,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::reader_search::{
@@ -215,6 +223,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let (sepia, set_sepia) = signal(initial_settings.sepia);
     let (focus_mode, set_focus_mode) = signal(false);
     let (vertical, set_vertical) = signal(initial_settings.vertical);
+    let (continuous_scroll, set_continuous_scroll) = signal(initial_settings.continuous_scroll);
     let (toc_open, set_toc_open) = signal(true);
     let focus_mode_action: Rc<dyn Fn()> = Rc::new(move || {
         set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get()));
@@ -284,6 +293,10 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
     let current_generation = Rc::new(Cell::new(0_u32));
     // 現在描画中の章。古い画像の error を無視するため世代と併せて保持する。
     let current_chapter = Rc::new(Cell::new(0_usize));
+    // 連続スクロールの連結済み章・取得中章を管理する（重複取得と上限を防ぐ）。
+    let continuous_chain = Rc::new(RefCell::new(ContinuousChapterChain::new(
+        MAX_CONNECTED_CHAPTERS,
+    )));
     // 壊れた画像は complete() が true のまま自然幅 0 になり、位置復元が
     // 上限（2 秒）まで待たされる。error はバブルしないため document で
     // キャプチャし、現在の描画の画像にだけ失敗の印を付ける（ADR-0225）。
@@ -330,6 +343,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let last_apply_time = Rc::clone(&last_apply_time);
         let current_generation = Rc::clone(&current_generation);
         let current_chapter = Rc::clone(&current_chapter);
+        let continuous_chain = Rc::clone(&continuous_chain);
         Rc::new(move |index, fragment, scroll_top| {
             // 章の切り替えで古いスクロールのデバウンス保存をキャンセルする。
             if let Some(window) = web_sys::window()
@@ -365,6 +379,9 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                         let _ = web_sys::Url::revoke_object_url(&url);
                     }
                     *object_urls.borrow_mut() = urls;
+                    // 明示的な章描画では連結表示を解除し、単一章の状態へ戻す。
+                    remove_continuous_sections();
+                    continuous_chain.borrow_mut().reset(index);
                     // `set_content` は html を move するため、先に読み込む画像数を数える。
                     // src を削除された画像は待たないため、src を持つ img だけを数える。
                     let expected_images = count_images_with_src(&html);
@@ -724,6 +741,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let history = Rc::clone(&history);
         let history_index = Rc::clone(&history_index);
         let sync_history = Rc::clone(&sync_history);
+        let continuous_chain = Rc::clone(&continuous_chain);
         Rc::new(move |file: web_sys::File| {
             if file.size() > MAX_EPUB_FILE_BYTES {
                 set_status.set(format!(
@@ -756,6 +774,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             set_landmark_options.set(Vec::new());
             set_page_list.set(Vec::new());
             *book.borrow_mut() = None;
+            continuous_chain.borrow_mut().clear();
             for url in object_urls.borrow_mut().drain(..) {
                 let _ = web_sys::Url::revoke_object_url(&url);
             }
@@ -1402,24 +1421,136 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             }
         }
     };
+    // 末尾付近で次の章を取得・サニタイズ・画像解決して連結する。
+    // 取得は同期だが、in-flight と loaded の管理で重複取得と DOM 肥大化を防ぐ。
+    let auto_connect_next_chapter: Rc<dyn Fn()> = {
+        let book = Rc::clone(&book);
+        let continuous_chain = Rc::clone(&continuous_chain);
+        let object_urls = Rc::clone(&object_urls);
+        let current_generation = Rc::clone(&current_generation);
+        Rc::new(move || {
+            if !continuous_scroll.get_untracked() {
+                return;
+            }
+            let chapter_count = chapters.get_untracked().len();
+            if chapter_count == 0 {
+                return;
+            }
+            let next = match continuous_chain.borrow_mut().request_next(chapter_count) {
+                ContinuousLoadAction::Load(index) => index,
+                ContinuousLoadAction::Busy
+                | ContinuousLoadAction::LimitReached
+                | ContinuousLoadAction::NoNextChapter
+                | ContinuousLoadAction::StoppedAfterFailure => return,
+            };
+            let generation = current_generation.get();
+            let result = book
+                .borrow()
+                .as_ref()
+                .ok_or_else(|| String::from("開いている EPUB がありません。"))
+                .and_then(|book| {
+                    let html = book.chapter_html(next).map_err(|_| {
+                        report_reader_error("Continuous chapter rendering failed");
+                        String::from(CHAPTER_RENDER_FAILED_MESSAGE)
+                    })?;
+                    let safe = sanitize_epub_html(&html);
+                    resolve_images(book, next, generation, &safe).map_err(|_| {
+                        report_reader_error("Continuous image resolution failed");
+                        String::from(CHAPTER_RENDER_FAILED_MESSAGE)
+                    })
+                });
+            match result {
+                Ok((html, urls)) => {
+                    let title = chapters
+                        .get_untracked()
+                        .iter()
+                        .find(|(index, _, _)| *index == next)
+                        .map(|(_, title, _)| title.clone())
+                        .unwrap_or_default();
+                    match append_continuous_chapter(next, &title, &html) {
+                        Ok(()) => {
+                            object_urls.borrow_mut().extend(urls);
+                            continuous_chain.borrow_mut().finish_load(next, true);
+                            if downscale_images.get_untracked() {
+                                let urls = Rc::clone(&object_urls);
+                                let current = Rc::clone(&current_generation);
+                                let quality = jpeg_quality.get_untracked();
+                                wasm_bindgen_futures::spawn_local(async move {
+                                    downscale_large_images(urls, quality, 0, generation, current)
+                                        .await;
+                                });
+                            }
+                        }
+                        Err(_) => {
+                            for url in urls {
+                                let _ = web_sys::Url::revoke_object_url(&url);
+                            }
+                            continuous_chain.borrow_mut().finish_load(next, false);
+                            report_reader_error("Continuous chapter append failed");
+                            set_status.set(CHAPTER_RENDER_FAILED_MESSAGE.to_string());
+                        }
+                    }
+                }
+                Err(message) => {
+                    continuous_chain.borrow_mut().finish_load(next, false);
+                    set_status.set(message);
+                }
+            }
+        })
+    };
     // スクロール位置は 200ms のデバウンスで保存する。
     let on_scroll = {
         let position_key = Rc::clone(&position_key_state);
         let scroll_save_slot = Rc::clone(&scroll_save_slot);
         let applying_position = Rc::clone(&applying_position);
         let last_apply_time = Rc::clone(&last_apply_time);
+        let auto_connect = Rc::clone(&auto_connect_next_chapter);
+        let continuous_chain = Rc::clone(&continuous_chain);
         move |_event: web_sys::Event| {
-            set_progress.set(current_reading_progress(
-                current.get(),
-                chapters.get().len(),
-                vertical.get(),
-            ));
+            let vertical_mode = vertical.get();
+            let chapter_count = chapters.get_untracked().len();
+            let chain_len = continuous_chain.borrow().len();
+            if continuous_scroll.get() && chain_len > 1 {
+                let base = continuous_chain
+                    .borrow()
+                    .loaded()
+                    .first()
+                    .copied()
+                    .unwrap_or_else(|| current.get_untracked());
+                let snapshot = continuous_scroll_snapshot(base, chapter_count, vertical_mode);
+                if snapshot.active_chapter != current.get_untracked() {
+                    set_current.set(snapshot.active_chapter);
+                    *current_fragment.borrow_mut() = None;
+                }
+                set_progress.set(snapshot.progress_percent);
+            } else {
+                set_progress.set(current_reading_progress(
+                    current.get(),
+                    chapter_count,
+                    vertical_mode,
+                ));
+            }
             if applying_position.get() {
                 return;
             }
             // 位置適用直後は保存しない（スクロールが落ち着くのを待つ）。
             if now_millis() - last_apply_time.get() < 250.0 {
                 return;
+            }
+            let near_end = if vertical_mode {
+                let (left, width, client) = content_horizontal_scroll_metrics();
+                near_scroll_end(left, width, client, AUTO_CONNECT_THRESHOLD_PX)
+            } else {
+                let (top, height, client) = content_scroll_metrics();
+                near_scroll_end(
+                    f64::from(top),
+                    f64::from(height),
+                    f64::from(client),
+                    AUTO_CONNECT_THRESHOLD_PX,
+                )
+            };
+            if continuous_scroll.get_untracked() && near_end {
+                auto_connect();
             }
             let Some(window) = web_sys::window() else {
                 return;
@@ -1430,15 +1561,40 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             let position_key = Rc::clone(&position_key);
             let slot = Rc::clone(&scroll_save_slot);
             let current_fragment = Rc::clone(&current_fragment);
+            let chain = Rc::clone(&continuous_chain);
             let chapter_index = current.get();
             let callback = Closure::wrap(Box::new(move || {
                 // 章が切り替わった後の遅延保存は書き込まない。
                 if current.get() != chapter_index {
                     return;
                 }
-                let scroll_top = content_scroll_top();
-                // 適用中のフラグメントを消さずに位置だけ更新する。
-                let fragment = current_fragment.borrow().clone();
+                let vertical_mode = vertical.get_untracked();
+                let (scroll_top, fragment) =
+                    if continuous_scroll.get_untracked() && chain.borrow().len() > 1 {
+                        let base = chain
+                            .borrow()
+                            .loaded()
+                            .first()
+                            .copied()
+                            .unwrap_or(chapter_index);
+                        let snapshot = continuous_scroll_snapshot(
+                            base,
+                            chapters.get_untracked().len(),
+                            vertical_mode,
+                        );
+                        if snapshot.active_chapter != chapter_index {
+                            return;
+                        }
+                        let fragment = if chapter_index == base {
+                            current_fragment.borrow().clone()
+                        } else {
+                            None
+                        };
+                        (snapshot.scroll_top, fragment)
+                    } else {
+                        // 適用中のフラグメントを消さずに位置だけ更新する。
+                        (content_scroll_top(), current_fragment.borrow().clone())
+                    };
                 if let Some(key) = position_key.borrow().as_ref() {
                     save_position(
                         key,
@@ -1474,8 +1630,55 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             reader_width: reader_width.get(),
             sepia: sepia.get(),
             vertical: vertical.get(),
+            continuous_scroll: continuous_scroll.get(),
         });
     });
+    // 連続スクロールを無効にしたとき、連結表示を解除して単一章へ戻す。
+    // 起点の章を表示中なら DOM を保ったまま追記セクションだけを取り除く。
+    let disable_continuous_mode: Rc<dyn Fn()> = {
+        let continuous_chain = Rc::clone(&continuous_chain);
+        let render_chapter = Rc::clone(&render_chapter);
+        Rc::new(move || {
+            let chain_len = continuous_chain.borrow().len();
+            if chain_len <= 1 {
+                continuous_chain.borrow_mut().reset(current.get_untracked());
+                return;
+            }
+            let base = continuous_chain
+                .borrow()
+                .loaded()
+                .first()
+                .copied()
+                .unwrap_or_else(|| current.get_untracked());
+            let snapshot = continuous_scroll_snapshot(
+                base,
+                chapters.get_untracked().len(),
+                vertical.get_untracked(),
+            );
+            if snapshot.active_chapter == base {
+                remove_continuous_sections();
+                continuous_chain.borrow_mut().reset(base);
+                set_current.set(base);
+            } else {
+                render_chapter(snapshot.active_chapter, None, Some(snapshot.scroll_top));
+            }
+        })
+    };
+    let continuous_scroll_action: Rc<dyn Fn()> = {
+        let persist = Rc::clone(&persist_settings);
+        let disable = Rc::clone(&disable_continuous_mode);
+        let continuous_chain = Rc::clone(&continuous_chain);
+        Rc::new(move || {
+            let next = !continuous_scroll.get();
+            set_continuous_scroll.set(next);
+            persist();
+            if next {
+                continuous_chain.borrow_mut().reset(current.get_untracked());
+            } else {
+                disable();
+            }
+        })
+    };
     let font_smaller_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
@@ -1530,8 +1733,29 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
     };
     let vertical_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
+        let continuous_chain = Rc::clone(&continuous_chain);
+        let render_chapter = Rc::clone(&render_chapter);
         Rc::new(move || {
             let next = !vertical.get();
+            // 連結表示中に書字方向を変えると軸が変わり位置が飛ぶため、
+            // 表示中の章を単一章として描画し直して安全に切り替える。
+            if continuous_scroll.get_untracked() && continuous_chain.borrow().len() > 1 {
+                let base = continuous_chain
+                    .borrow()
+                    .loaded()
+                    .first()
+                    .copied()
+                    .unwrap_or_else(|| current.get_untracked());
+                let snapshot = continuous_scroll_snapshot(
+                    base,
+                    chapters.get_untracked().len(),
+                    vertical.get_untracked(),
+                );
+                set_vertical.set(next);
+                persist();
+                render_chapter(snapshot.active_chapter, None, None);
+                return;
+            }
             set_vertical.set(next);
             persist();
             set_progress.set(current_reading_progress(
@@ -1640,6 +1864,10 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         let action = Rc::clone(&vertical_action);
         move |_: web_sys::MouseEvent| action()
     };
+    let on_toggle_continuous_scroll = {
+        let action = Rc::clone(&continuous_scroll_action);
+        move |_: web_sys::MouseEvent| action()
+    };
     let on_toggle_toc = move |_: web_sys::MouseEvent| {
         set_toc_open.set(!toc_open.get());
     };
@@ -1723,23 +1951,31 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             persist();
         }
     };
-    let on_reset_settings = move |_: web_sys::MouseEvent| {
-        set_font_scale.set(DEFAULT_FONT_SCALE);
-        set_line_height.set(DEFAULT_LINE_HEIGHT);
-        set_dark.set(false);
-        set_follow_system.set(false);
-        set_swipe_threshold.set(50);
-        set_vertical_scroll_threshold.set(30);
-        set_downscale_images.set(false);
-        set_jpeg_quality.set(85);
-        set_font_family.set(DEFAULT_READER_FONT_FAMILY);
-        set_reader_width.set(DEFAULT_READER_WIDTH);
-        set_sepia.set(false);
-        set_vertical.set(false);
-        // 失敗時は report_save_failure のリスナーが status を更新済みなので
-        // 成功文言で上書きしない（ADR-0165）。
-        if save_settings(&ReaderSettings::default()) {
-            set_status.set("表示設定をリセットしました。".to_string());
+    let on_reset_settings = {
+        let disable_continuous = Rc::clone(&disable_continuous_mode);
+        move |_: web_sys::MouseEvent| {
+            let was_continuous = continuous_scroll.get_untracked();
+            set_continuous_scroll.set(false);
+            if was_continuous {
+                disable_continuous();
+            }
+            set_font_scale.set(DEFAULT_FONT_SCALE);
+            set_line_height.set(DEFAULT_LINE_HEIGHT);
+            set_dark.set(false);
+            set_follow_system.set(false);
+            set_swipe_threshold.set(50);
+            set_vertical_scroll_threshold.set(30);
+            set_downscale_images.set(false);
+            set_jpeg_quality.set(85);
+            set_font_family.set(DEFAULT_READER_FONT_FAMILY);
+            set_reader_width.set(DEFAULT_READER_WIDTH);
+            set_sepia.set(false);
+            set_vertical.set(false);
+            // 失敗時は report_save_failure のリスナーが status を更新済みなので
+            // 成功文言で上書きしない（ADR-0165）。
+            if save_settings(&ReaderSettings::default()) {
+                set_status.set("表示設定をリセットしました。".to_string());
+            }
         }
     };
     let on_clear_data = move |_| {
@@ -2076,6 +2312,7 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                         </div>
                         <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
                         <button id="reader-writing-mode" class="btn" title="縦書き／横書きを切り替える" aria-label=move || if vertical.get() { "横書きにする" } else { "縦書きにする" } aria-pressed=move || if vertical.get() { "true" } else { "false" } on:click=on_toggle_vertical>{move || if vertical.get() { "横書き" } else { "縦書き" }}</button>
+                        <button id="reader-continuous-scroll" class="btn" title="連続スクロール（次の章を自動連結）" aria-label="連続スクロール（次の章を自動連結）" aria-pressed=move || if continuous_scroll.get() { "true" } else { "false" } on:click=on_toggle_continuous_scroll>"連続スクロール（次の章を自動連結）"</button>
                         <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
                         <input id="reader-jpeg-quality" class="reader-chapter-select" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change style="max-width: 6rem;" prop:value=move || jpeg_quality.get().to_string()/>
                         <input id="reader-swipe-threshold" class="reader-chapter-select" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change style="max-width: 6rem;" prop:value=move || swipe_threshold.get().to_string()/>

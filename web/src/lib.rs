@@ -17,6 +17,7 @@ mod errors;
 mod file_tree;
 mod pages;
 mod reader;
+mod reader_continuous;
 mod reader_images;
 mod reader_navigation;
 mod reader_progress;

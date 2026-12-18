@@ -83,6 +83,9 @@ pub(crate) struct ReaderSettings {
     /// 縦書き表示（日本語小説向け）。
     #[serde(default)]
     pub(crate) vertical: bool,
+    /// 連続スクロール（次の章を自動連結）。既定オフ。
+    #[serde(rename = "continuousScroll", default)]
+    pub(crate) continuous_scroll: bool,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -136,6 +139,7 @@ impl Default for ReaderSettings {
             reader_width: DEFAULT_READER_WIDTH,
             sepia: false,
             vertical: false,
+            continuous_scroll: false,
         }
     }
 }
@@ -174,6 +178,7 @@ impl ReaderSettings {
             },
             sepia: self.sepia,
             vertical: self.vertical,
+            continuous_scroll: self.continuous_scroll,
         }
     }
 }
@@ -467,6 +472,7 @@ mod reader_settings_mapping_tests {
             reader_width: 2,
             sepia: true,
             vertical: true,
+            continuous_scroll: false,
         };
         assert!(reader_settings_for_first_run(true, &reader_view(), base).is_none());
     }
@@ -518,6 +524,24 @@ mod reader_settings_mapping_tests {
         let restored: ReaderSettings = serde_json::from_str(&raw).unwrap();
         assert!(restored.vertical);
         assert_eq!(restored.font_scale, settings.font_scale);
+        assert!(!restored.continuous_scroll);
+    }
+
+    #[test]
+    fn reader_settings_continuous_scroll_defaults_off_and_roundtrips() {
+        let legacy: ReaderSettings =
+            serde_json::from_str(r#"{"fontScale":2,"lineHeight":0,"dark":true}"#).unwrap();
+        assert!(!legacy.continuous_scroll);
+
+        let settings = ReaderSettings {
+            continuous_scroll: true,
+            ..ReaderSettings::default()
+        };
+        let raw = serde_json::to_string(&settings).unwrap();
+        assert!(raw.contains("\"continuousScroll\":true"));
+        let restored: ReaderSettings = serde_json::from_str(&raw).unwrap();
+        assert!(restored.continuous_scroll);
+        assert!(!ReaderSettings::default().continuous_scroll);
     }
 }
 
