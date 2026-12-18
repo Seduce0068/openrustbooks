@@ -14,6 +14,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 const FONT_SIZE_STEP: f32 = 2.0;
+const MAX_TOC_INDENT_DEPTH: usize = 8;
 
 impl Theme {
     fn palette(self) -> ThemePalette {
@@ -73,20 +74,25 @@ fn chapter_progress_ratio(index: usize, total: usize) -> f32 {
     if total == 0 {
         return 0.0;
     }
-    let completed = index.min(total - 1) + 1;
+    let completed = index.min(total - 1).saturating_add(1);
     completed as f32 / total as f32
 }
 
 /// EPUB バイト列を上限付きで読む。core は入力長の制限を呼び出し側へ委譲する
 /// （core/src/archive.rs:32-34）ため、ここで事前検査と読み取り量の制限を行う。
 fn read_epub_bytes(path: &str) -> Result<Vec<u8>, &'static str> {
+    // FIFO での open ブロックを防ぐため、open 前に通常ファイルであることを確認する。
+    let pre_meta = std::fs::metadata(path).map_err(|_| OPEN_ERROR)?;
+    if !pre_meta.is_file() || pre_meta.len() > MAX_INPUT_BYTES {
+        return Err(OPEN_ERROR);
+    }
     let file = std::fs::File::open(path).map_err(|_| OPEN_ERROR)?;
     let metadata = file.metadata().map_err(|_| OPEN_ERROR)?;
     if !metadata.is_file() || metadata.len() > MAX_INPUT_BYTES {
         return Err(OPEN_ERROR);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_INPUT_BYTES + 1)
+    file.take(MAX_INPUT_BYTES.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| OPEN_ERROR)?;
     if bytes.len() as u64 > MAX_INPUT_BYTES {
@@ -284,7 +290,7 @@ fn toc_item_row(
         .role(Role::Button)
         .aria_label(title.clone())
         .aria_selected(selected)
-        .pl(px(8.0 + item.depth as f32 * 12.0))
+        .pl(px(8.0 + item.depth.min(MAX_TOC_INDENT_DEPTH) as f32 * 12.0))
         .pr_2()
         .py_1()
         .rounded_md()
@@ -660,6 +666,14 @@ mod tests {
         assert_eq!(chapter_progress_ratio(1, 4), 0.5);
         assert_eq!(chapter_progress_ratio(3, 4), 1.0);
         assert_eq!(chapter_progress_ratio(9, 4), 1.0);
+        assert_eq!(chapter_progress_ratio(usize::MAX, usize::MAX), 1.0);
+    }
+
+    #[test]
+    fn read_epub_bytes_rejects_directories() {
+        let dir = std::env::temp_dir();
+        let err = read_epub_bytes(dir.to_str().unwrap()).unwrap_err();
+        assert_eq!(err, OPEN_ERROR);
     }
 
     #[test]
