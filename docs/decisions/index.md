@@ -742,3 +742,7 @@ openrustbooks の ADR 一覧（全 369 件）。
   - status: accepted — セッション前の config 退避・注入・復元で root 設定の制約を吸収する。
 - [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](0369-android-signed-release-workflow.md)
   - status: accepted — v* タグで署名済み APK と SHA256SUMS を公開し、モバイル入口点と wasm-opt も修復する。
+- [ADR-0370: GPUI の Android アプリ化評価と Tauri 2 Android 継続方針](0370-gpui-android-evaluation.md)
+  - status: accepted — 2026年12月時点の GPUI Android 対応を評価し、本番は Tauri 2 Android 継続・GPUI Android は PoC 枠に留める。
+- [ADR-0371: Web 小説のローカル保存・EPUB3 化とサーバ負荷配慮フェッチャー設計](0371-web-novel-local-save-and-polite-fetch.md)
+  - status: accepted — ローカル HTML/テキスト→EPUB3 変換を第 1 優先とし、外部フェッチはレート制限・差分取得・fail-closed 規約境界を必須化。
