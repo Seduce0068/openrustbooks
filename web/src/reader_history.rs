@@ -146,7 +146,7 @@ pub(crate) fn build_history_actions(
                             saved_scroll_left(vertical.get_untracked(), content_scroll_left());
                     }
                     // 戻った後に新しい移動をしたら、進む方向は捨てる。
-                    entries.truncate(current_index + 1);
+                    entries.truncate(current_index.saturating_add(1));
                     entries.push(HistoryEntry {
                         chapter_index: index,
                         fragment,
@@ -232,7 +232,7 @@ pub(crate) fn build_history_actions(
         let jump_to_history = Rc::clone(&jump_to_history);
         Rc::new(move || {
             let index = history_index.get();
-            if index + 1 >= history.borrow().len() {
+            if index.saturating_add(1) >= history.borrow().len() {
                 return;
             }
             jump_to_history(index + 1);

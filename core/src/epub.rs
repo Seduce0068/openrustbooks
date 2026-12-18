@@ -332,8 +332,12 @@ impl EpubBook {
         let href = self.chapter(index)?.href.clone();
         match self.archive.read_entry(&href) {
             Ok(data) => Ok(data),
-            // `%XX` の復号そのものが失敗した場合は Validation を伝播する。
-            Err(first) => self.read_decoded_entry(&href)?.ok_or(first),
+            // 未検出のときだけ `%XX` 復号名へフォールバックする。
+            // Validation / Archive エラーは別エントリへ逃げず fail-closed で返す。
+            Err(first @ CoreError::DocumentNotFound(_)) => {
+                self.read_decoded_entry(&href)?.ok_or(first)
+            }
+            Err(err) => Err(err),
         }
     }
 
@@ -376,7 +380,10 @@ impl EpubBook {
         let path = resolve_reference(path_dir(&chapter_href), href, "章リソースの href")?;
         match self.archive.read_entry(&path) {
             Ok(data) => Ok(data),
-            Err(first) => self.read_decoded_entry(&path)?.ok_or(first),
+            Err(first @ CoreError::DocumentNotFound(_)) => {
+                self.read_decoded_entry(&path)?.ok_or(first)
+            }
+            Err(err) => Err(err),
         }
     }
 
@@ -597,3 +604,103 @@ fn is_image_media_type(media_type: &str) -> bool {
 #[rustfmt::skip]
 #[path = "epub/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    fn build_epub_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for (name, data) in files {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    const CONTAINER_XML: &[u8] = br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#;
+
+    #[test]
+    fn chapter_bytes_propagates_budget_error_instead_of_falling_back_to_decoded_entry() {
+        let opf = br#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Test</dc:title>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch%201.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#;
+        let large = vec![b'a'; 200];
+        let small = b"<html/>".to_vec();
+        let bytes = build_epub_zip(&[
+            ("mimetype", b"application/epub+zip"),
+            ("META-INF/container.xml", CONTAINER_XML),
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/ch%201.xhtml", &large),
+            ("OEBPS/ch 1.xhtml", &small),
+        ]);
+        let open_overhead = b"application/epub+zip".len() + CONTAINER_XML.len() + opf.len();
+        let limits = ArchiveLimits {
+            max_entries: 64,
+            max_entry_size: 4096,
+            max_total_size: (open_overhead + 300) as u64,
+        };
+        let book = EpubBook::with_limits(&bytes, limits).expect("open epub");
+        assert_eq!(book.chapter_bytes(0).unwrap().len(), 200);
+        // Second read hits max_total_size Validation; must NOT fall back to "ch 1.xhtml".
+        assert!(
+            matches!(book.chapter_bytes(0), Err(CoreError::Validation(_))),
+            "Validation error on raw chapter entry must not fall back to decoded entry"
+        );
+    }
+
+    #[test]
+    fn chapter_resource_propagates_budget_error_instead_of_falling_back_to_decoded_entry() {
+        let opf = br#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Test</dc:title>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#;
+        let large = vec![b'x'; 200];
+        let small = b"ok".to_vec();
+        let bytes = build_epub_zip(&[
+            ("mimetype", b"application/epub+zip"),
+            ("META-INF/container.xml", CONTAINER_XML),
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/ch1.xhtml", b"<html/>"),
+            ("OEBPS/pic%201.png", &large),
+            ("OEBPS/pic 1.png", &small),
+        ]);
+        let open_overhead = b"application/epub+zip".len() + CONTAINER_XML.len() + opf.len();
+        let limits = ArchiveLimits {
+            max_entries: 64,
+            max_entry_size: 4096,
+            max_total_size: (open_overhead + 300) as u64,
+        };
+        let book = EpubBook::with_limits(&bytes, limits).expect("open epub");
+        assert_eq!(book.chapter_resource(0, "pic%201.png").unwrap().len(), 200);
+        assert!(
+            matches!(
+                book.chapter_resource(0, "pic%201.png"),
+                Err(CoreError::Validation(_))
+            ),
+            "Validation error on raw resource entry must not fall back to decoded entry"
+        );
+    }
+}
