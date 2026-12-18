@@ -19,22 +19,71 @@ use tokio::sync::oneshot;
 /// ダイアログに出す要約の先頭／末尾プレビュー文字数。
 const PREVIEW_CHARS: usize = 80;
 
+/// AI / Lint コマンドで受け付ける 1 フィールドあたりの最大バイト数（2 MiB）。
+const MAX_AI_INPUT_BYTES: usize = 2 * 1024 * 1024;
+
+/// テーブル変換の headers / alignment で受け付ける最大列数。
+const MAX_TABLE_COLUMNS: usize = 256;
+
+fn validate_text_len(value: &str) -> Result<(), String> {
+    if value.len() > MAX_AI_INPUT_BYTES {
+        return Err(ipc_error(CoreError::validation(
+            "Input exceeds maximum allowed size",
+        )));
+    }
+    Ok(())
+}
+
+fn validate_optional_text_len(value: Option<&str>) -> Result<(), String> {
+    if let Some(text) = value {
+        validate_text_len(text)?;
+    }
+    Ok(())
+}
+
+fn validate_table_columns(columns: Option<&[String]>) -> Result<(), String> {
+    let Some(cols) = columns else {
+        return Ok(());
+    };
+    if cols.len() > MAX_TABLE_COLUMNS {
+        return Err(ipc_error(CoreError::validation("Too many table columns")));
+    }
+    let mut total_bytes: usize = 0;
+    for col in cols {
+        total_bytes = total_bytes.saturating_add(col.len());
+        if total_bytes > MAX_AI_INPUT_BYTES {
+            return Err(ipc_error(CoreError::validation(
+                "Input exceeds maximum allowed size",
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// 操作名と各フィールドの文字数・先頭と末尾の抜粋を並べた要約を作る。
 /// 長い内容は省略されるため、利用者へ全文確認を促す固定文言を必ず添える。
-fn build_summary(operation: &str, fields: &[(&str, String)]) -> String {
+fn build_summary<S: AsRef<str>>(operation: &str, fields: &[(&str, S)]) -> String {
     let mut summary = format!("「{operation}」で以下の内容を AI に送信します。\n");
     summary.push_str("表示は抜粋です。送信前に全文を確認してください。\n");
-    for (name, value) in fields {
-        let chars: Vec<char> = value.chars().collect();
-        let count = chars.len();
-        let head: String = chars.iter().take(PREVIEW_CHARS).collect();
-        let tail: String = if count > PREVIEW_CHARS {
-            let start = count.saturating_sub(PREVIEW_CHARS);
-            format!("…[末尾]\n{}", chars.iter().skip(start).collect::<String>())
+    for (name, raw_value) in fields {
+        let value = raw_value.as_ref();
+        let count = value.chars().count();
+        let head_end = value
+            .char_indices()
+            .nth(PREVIEW_CHARS)
+            .map_or(value.len(), |(idx, _)| idx);
+        let head = &value[..head_end];
+        let tail = if count > PREVIEW_CHARS {
+            let tail_start = value
+                .char_indices()
+                .rev()
+                .nth(PREVIEW_CHARS.saturating_sub(1))
+                .map_or(0, |(idx, _)| idx);
+            format!("…[末尾]\n{}", &value[tail_start..])
         } else {
             String::new()
         };
-        let omitted = count.saturating_sub(PREVIEW_CHARS * 2);
+        let omitted = count.saturating_sub(PREVIEW_CHARS.saturating_mul(2));
         let omitted_note = if omitted > 0 {
             format!("\n… 省略: {omitted} chars …\n")
         } else {
@@ -64,7 +113,7 @@ fn interpret_confirmation(
 async fn confirm_send<R: tauri::Runtime>(
     app: &AppHandle<R>,
     operation: &str,
-    fields: &[(&str, String)],
+    fields: &[(&str, &str)],
 ) -> Result<(), String> {
     let (tx, rx) = oneshot::channel::<bool>();
     app.dialog()
@@ -95,7 +144,7 @@ static TEST_CONFIRM_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
 async fn confirm_send<R: tauri::Runtime>(
     _app: &AppHandle<R>,
     operation: &str,
-    fields: &[(&str, String)],
+    fields: &[(&str, &str)],
 ) -> Result<(), String> {
     // 本番と同じ要約を組み立てる（引数を実際に使う確認ダイアログの契約を保つ）。
     let _ = build_summary(operation, fields);
@@ -113,14 +162,18 @@ async fn generate_markdown_impl<R: tauri::Runtime>(
     context: Option<String>,
     template: Option<String>,
 ) -> Result<GenerateResult, String> {
+    validate_text_len(&prompt)?;
+    validate_optional_text_len(context.as_deref())?;
+    validate_optional_text_len(template.as_deref())?;
+
     // confirm 待ち中に設定が変わり得るため、service は confirmation の後に取得する。
     confirm_send(
         app,
         "Markdown 生成",
         &[
-            ("prompt", prompt.clone()),
-            ("context", context.clone().unwrap_or_default()),
-            ("template", template.clone().unwrap_or_default()),
+            ("prompt", prompt.as_str()),
+            ("context", context.as_deref().unwrap_or("")),
+            ("template", template.as_deref().unwrap_or("")),
         ],
     )
     .await?;
@@ -160,13 +213,17 @@ async fn refine_markdown_impl<R: tauri::Runtime>(
     instruction: String,
     context: Option<String>,
 ) -> Result<RefineResult, String> {
+    validate_text_len(&content)?;
+    validate_text_len(&instruction)?;
+    validate_optional_text_len(context.as_deref())?;
+
     confirm_send(
         app,
         "Markdown 改善",
         &[
-            ("content", content.clone()),
-            ("instruction", instruction.clone()),
-            ("context", context.clone().unwrap_or_default()),
+            ("content", content.as_str()),
+            ("instruction", instruction.as_str()),
+            ("context", context.as_deref().unwrap_or("")),
         ],
     )
     .await?;
@@ -242,24 +299,23 @@ async fn convert_to_table_impl<R: tauri::Runtime>(
     headers: Option<Vec<String>>,
     alignment: Option<Vec<String>>,
 ) -> Result<TableResult, String> {
-    // parse_table_format / parse_table_alignment は confirm 前に置き、不正入力ならダイアログを出さない。
+    // 入力検証は confirm 前に置き、不正入力ならダイアログを出さない。
+    validate_text_len(&data)?;
+    validate_table_columns(headers.as_deref())?;
+    validate_table_columns(alignment.as_deref())?;
     let table_format = parse_table_format(&format)?;
     let table_alignment = parse_table_alignment(alignment.clone())?;
+    let headers_preview = headers.as_ref().map(|v| v.join(", ")).unwrap_or_default();
+    let alignment_preview = alignment.as_ref().map(|v| v.join(", ")).unwrap_or_default();
 
     confirm_send(
         app,
         "テーブル変換",
         &[
-            ("data", data.clone()),
-            ("format", format.clone()),
-            (
-                "headers",
-                headers.as_ref().map(|v| v.join(", ")).unwrap_or_default(),
-            ),
-            (
-                "alignment",
-                alignment.as_ref().map(|v| v.join(", ")).unwrap_or_default(),
-            ),
+            ("data", data.as_str()),
+            ("format", format.as_str()),
+            ("headers", headers_preview.as_str()),
+            ("alignment", alignment_preview.as_str()),
         ],
     )
     .await?;
@@ -308,15 +364,16 @@ async fn generate_front_matter_impl<R: tauri::Runtime>(
     content: String,
     schema: Option<serde_json::Value>,
 ) -> Result<FrontMatterResult, String> {
+    validate_text_len(&content)?;
+    let schema_preview = schema.as_ref().map(|v| v.to_string()).unwrap_or_default();
+    validate_text_len(&schema_preview)?;
+
     confirm_send(
         app,
         "フロントマター生成",
         &[
-            ("content", content.clone()),
-            (
-                "schema",
-                schema.as_ref().map(|v| v.to_string()).unwrap_or_default(),
-            ),
+            ("content", content.as_str()),
+            ("schema", schema_preview.as_str()),
         ],
     )
     .await?;
@@ -351,6 +408,7 @@ fn lint_markdown_impl<R: tauri::Runtime>(
     _app: &AppHandle<R>,
     content: String,
 ) -> Result<Vec<LintIssue>, String> {
+    validate_text_len(&content)?;
     let linter = MarkdownLinter::new(&state.lint_config()).map_err(ipc_error)?;
     linter.lint(&content).map_err(ipc_error)
 }
@@ -371,6 +429,7 @@ async fn lint_and_fix_markdown_impl<R: tauri::Runtime>(
     _app: &AppHandle<R>,
     content: String,
 ) -> Result<LintResultWrapper, String> {
+    validate_text_len(&content)?;
     let linter = MarkdownLinter::new(&state.lint_config()).map_err(ipc_error)?;
     linter.lint_and_fix(&content).await.map_err(ipc_error)
 }
@@ -816,5 +875,52 @@ mod tests {
             result.issues
         );
         assert!(!result.passed, "true では Warning を不合格にすること");
+    }
+
+    #[test]
+    fn summary_handles_boundary_lengths_without_vec_char_allocation() {
+        let exact = "あ".repeat(PREVIEW_CHARS);
+        let summary_exact = build_summary("境界", &[("content", exact.as_str())]);
+        assert!(summary_exact.contains(&format!("{PREVIEW_CHARS} chars")));
+        assert!(summary_exact.contains(&exact));
+        assert!(!summary_exact.contains("…[末尾]"));
+        assert!(!summary_exact.contains("省略:"));
+
+        let plus_one = format!("先{}末", "あ".repeat(PREVIEW_CHARS - 1));
+        let summary_plus_one = build_summary("境界", &[("content", plus_one.as_str())]);
+        assert!(summary_plus_one.contains(&format!("{} chars", PREVIEW_CHARS + 1)));
+        assert!(summary_plus_one.contains("…[末尾]\n"));
+        assert!(summary_plus_one.contains('末'));
+        assert!(!summary_plus_one.contains("省略:"));
+    }
+
+    #[test]
+    fn input_bounds_reject_oversized_text_and_columns() {
+        let oversized = "a".repeat(MAX_AI_INPUT_BYTES + 1);
+        assert_eq!(
+            validate_text_len(&oversized).unwrap_err(),
+            ipc_error(CoreError::validation("Input exceeds maximum allowed size"))
+        );
+
+        let too_many_cols = vec!["c".to_string(); MAX_TABLE_COLUMNS + 1];
+        assert_eq!(
+            validate_table_columns(Some(&too_many_cols)).unwrap_err(),
+            ipc_error(CoreError::validation("Too many table columns"))
+        );
+    }
+
+    #[test]
+    fn lint_rejects_oversized_content() {
+        use openrustbooks_core::AppConfig;
+        use tauri::test::mock_app;
+
+        let app = mock_app();
+        let handle = app.handle().clone();
+        let state = AppState::new(AppConfig::default());
+        let oversized = "a".repeat(MAX_AI_INPUT_BYTES + 1);
+        assert_eq!(
+            lint_markdown_impl(&state, &handle, oversized).unwrap_err(),
+            ipc_error(CoreError::validation("Input exceeds maximum allowed size"))
+        );
     }
 }
