@@ -248,6 +248,58 @@ teardown で `Process crashed` となるため、テストは `@Ignore` で一�
 を設定してからランナーを実行する。フロントエンドが配信されないと assertion 自体が
 失敗し、teardown クラッシュとは別事象になる。
 
+### WebViewSmokeTest.kt 再有効化の判断条件
+
+`android-test/androidTest/WebViewSmokeTest.kt` は ADR-0356 の方針により現時点でも
+`@Ignore` を継続する。次の条件をすべて満たした場合に限り、別 PR で `@Ignore` を外して
+再有効化を判断する。
+
+- 破棄済み mutex ロック（`FORTIFY: pthread_mutex_lock called on a destroyed mutex`）の
+  原因が特定され、上流または追跡対象コードの修正として取り込まれている
+  （`desktop/gen/android` の未追跡生成物への場当たり修正や `unsafe` 追加では判断しない）。
+- AVD API 36 / x86_64 で `./scripts/run-android-instrumented-tests.sh` を `@Ignore` を外して
+  連続 3 回以上実行し、assertion が成功し、`Process crashed` と
+  `adb logcat -d -b crash` の FORTIFY ログが再現しない。
+- tear down の安定性がテスト順序・Activity 再起動の有無に依存しないことを確認し、
+  `forceJavascriptEnabled()` の重複呼び出しなどテスト側要因も切り分け済みである。
+- エミュレータだけでなく、可能であれば実機 1 台以上でも同じ smoke テストまたは
+  同等の手動確認を行い、クラッシュ・ハングがない。
+- 再有効化時の変更内容と検証結果を ADR-0356 または後継 ADR / Runbook に記録する。
+
+## 新リーダー UI の手動スモーク確認（Android 実機 / エミュレータ）
+
+共通のリーダー UI とローカル変換パネルは Web / Desktop / Android 共通の Web コードで
+提供される。Android では Tauri WebView 上で次の項目を手動確認する。
+実機または AVD へ debug APK をインストールし、サンプル EPUB をリーダーで開いた状態で
+実施する。各項目は実行日・端末 / AVD・Android 版・結果（pass / fail / 制約）を
+記録し、fail 時は `adb logcat` と再現手順を併記する。
+
+- [ ] **起動とホーム**: ホームの `h1`（`openrustbooks`）とナビゲーションリンクが表示され、
+      タップでリーダー / 設定へ遷移できる。
+- [ ] **セピアテーマ**: リーダーの `reader-sepia` で背景・文字色がセピアへ切り替わり、
+      `aria-pressed="true"` になる。解除・表示設定リセットで元に戻る。
+- [ ] **縦書きと進捗バー**: `reader-writing-mode` で縦書きへ切り替え、本文が右から左へ
+      読める。スクロールで `reader-progress-bar` の `aria-valuenow` が 0〜100% の範囲で
+      追従し、章移動時も矛盾しない（縦書きは横スクロール量から算出される）。
+- [ ] **目次サイドバー**: `reader-toc-toggle` で目次サイドバー（`reader-toc-list`）を開閉でき、
+      `aria-expanded` が状態と一致する。項目タップで該当章へジャンプし、選択状態が追従する。
+- [ ] **集中（没入）モード**: `reader-focus-mode` または本文中央タップで集中モードへ入り、
+      ツールバー類が隠れて `reader-focus-exit` から戻れる。章位置・スクロール位置が
+      退出後も保持される。
+- [ ] **章内検索**: `reader-search-input` に語句を入力すると `reader-search-count` が
+      `現在/件数` を表示し、`前へ` / `次へ` でヒット間を移動できる。0 件時は件数 0 で
+      ボタンが無効になり、章をまたいだ検索は現在章内に限定される。
+- [ ] **モバイルタップゾーン**: 画面幅 768px 以下またはタッチ入力で、本文左端 20% タップは
+      前の章へ、右端 20% タップは次の章へ移動し、中央タップは集中モードを切り替える。
+      1 章のみの EPUB では章移動せず、ボタン・入力欄・リンク上の操作と競合しない。
+- [ ] **ローカル変換パネル**: `<details id="web-novel-converter">` を展開し、テキスト貼り付け
+      から EPUB3 を生成できる。縦書き出力を切り替えられ、外部通信なしで
+      「ダウンロード」と「すぐに開く」が動作する（機内モードでも変換できることを確認）。
+      生成物がリーダーで開き、章立て・ルビ・書字方向が期待どおりである。
+- [ ] **既存 UI の非回帰**: 戻る / 進む、章選択、文字サイズ、行間、設定リセット、
+      読書位置の保存・復元に退行がない。端末回転または pausing / resuming 後に
+      リーダー状態が破綻しない。
+
 ## 検証
 
 - `bash -n` / `shellcheck` / `shfmt -d` が `scripts/build-android.sh` に対して成功する。

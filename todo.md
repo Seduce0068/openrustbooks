@@ -31,8 +31,6 @@ status: "current"
 - [ ] 【依存 feature 最適化】`web/Cargo.toml`・`core/Cargo.toml` の未使用 `web-sys` feature を
       `cargo check --target wasm32-unknown-unknown` で検証しつつ削減し、
       ルート `Cargo.toml` の `tokio = { features = ["full"] }` 継承を見直す。
-- [ ] 【GPUI CI 配線】`scripts/verify-gpui.sh`（`rustc >= 1.100`）を別ワークフローまたは
-      `paths: ['gpui/**', 'core/**']` 条件で CI へ配線する。
 - [ ] 【Android 実 WebView 確認】`android-test/androidTest/WebViewSmokeTest.kt` は現状維持
       （ホームの `h1` とナビゲーションリンク検証、ADR-0356 により `@Ignore` 継続）。
       Wave 1〜3 のリーダー UI とローカル変換パネルは Web / Desktop / Android 共通コードで提供されるため、
@@ -46,6 +44,10 @@ status: "current"
 
 ## 完了
 
+- 2026-12-18: 【GPUI CI 配線】`.github/workflows/gpui.yml` が `gpui/**`・`core/**`・
+  `scripts/verify-gpui.sh` 等を paths 条件に `scripts/verify-gpui.sh` を実行することを確認し、
+  CI 配線済みとして完了。Android 手動スモーク確認チェックリストと
+  `WebViewSmokeTest.kt` 再有効化判断条件は `docs/runbook-mobile.md` に追記した。
 - 2026-12-18: PR #34・#35 を反映。
   - GPUI: 折りたたみ目次パネル（クリックで章移動、`g` キーで開閉）。
   - Web: オフライン小説のローカル EPUB3 変換パネル（`core/src/wasm/web_novel.rs`、ダウンロード／すぐに開く）。
