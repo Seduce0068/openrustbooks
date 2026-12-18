@@ -3,13 +3,103 @@
 
 use gpui::{
     App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, ParentElement,
-    Render, Role, SharedString, Styled, Window, div, prelude::*, rgb,
+    Render, Role, SharedString, Styled, Window, div, prelude::*, px, relative, rgb,
 };
 
 use crate::book::{
     MAX_INPUT_BYTES, OPEN_ERROR, OpenedBook, chapter_label, next_index, previous_index,
 };
 use std::io::Read;
+
+const DEFAULT_FONT_SIZE: f32 = 16.0;
+const FONT_SIZE_STEP: f32 = 2.0;
+const MIN_FONT_SIZE: f32 = 12.0;
+const MAX_FONT_SIZE: f32 = 32.0;
+
+/// 読書テーマ。既定はダーク。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Theme {
+    Dark,
+    Light,
+    Sepia,
+}
+
+impl Theme {
+    fn next(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Sepia,
+            Self::Sepia => Self::Dark,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "ダーク",
+            Self::Light => "ライト",
+            Self::Sepia => "セピア",
+        }
+    }
+
+    fn palette(self) -> ThemePalette {
+        match self {
+            Self::Dark => ThemePalette {
+                bg: 0x1e1e1e,
+                fg: 0xe0e0e0,
+                muted: 0xa0a0a0,
+                control_bg: 0x3a3a3a,
+                control_fg: 0xffffff,
+                next_bg: 0x2e7d32,
+                next_fg: 0xffffff,
+                progress_bg: 0x3a3a3a,
+                progress_fill: 0x2e7d32,
+            },
+            Self::Light => ThemePalette {
+                bg: 0xffffff,
+                fg: 0x1a1a2e,
+                muted: 0x6b7280,
+                control_bg: 0xe5e7eb,
+                control_fg: 0x1a1a2e,
+                next_bg: 0x2563eb,
+                next_fg: 0xffffff,
+                progress_bg: 0xe5e7eb,
+                progress_fill: 0x2563eb,
+            },
+            Self::Sepia => ThemePalette {
+                bg: 0xf4ecd8,
+                fg: 0x5b4636,
+                muted: 0x7a6450,
+                control_bg: 0xe8ddc4,
+                control_fg: 0x5b4636,
+                next_bg: 0x8a5a2b,
+                next_fg: 0xffffff,
+                progress_bg: 0xd8cbb0,
+                progress_fill: 0x8a5a2b,
+            },
+        }
+    }
+}
+
+struct ThemePalette {
+    bg: u32,
+    fg: u32,
+    muted: u32,
+    control_bg: u32,
+    control_fg: u32,
+    next_bg: u32,
+    next_fg: u32,
+    progress_bg: u32,
+    progress_fill: u32,
+}
+
+/// 章位置から 0.0〜1.0 の進捗率を返す。章数 0 のときは 0。
+fn chapter_progress_ratio(index: usize, total: usize) -> f32 {
+    if total == 0 {
+        return 0.0;
+    }
+    let completed = index.min(total - 1) + 1;
+    completed as f32 / total as f32
+}
 
 /// EPUB バイト列を上限付きで読む。core は入力長の制限を呼び出し側へ委譲する
 /// （core/src/archive.rs:32-34）ため、ここで事前検査と読み取り量の制限を行う。
@@ -45,6 +135,8 @@ pub struct ReaderView {
     path: SharedString,
     status: SharedString,
     state: ReaderState,
+    theme: Theme,
+    font_size: f32,
     pub(crate) focus_handle: FocusHandle,
 }
 
@@ -75,6 +167,8 @@ impl ReaderView {
                 )
                 .into(),
                 state: ReaderState::Missing,
+                theme: Theme::Dark,
+                font_size: DEFAULT_FONT_SIZE,
                 focus_handle: cx.focus_handle(),
             },
             Some(path) => Self::open(path, cx),
@@ -94,6 +188,8 @@ impl ReaderView {
                     path: path.into(),
                     status: status.into(),
                     state: ReaderState::Loaded(Box::new(book)),
+                    theme: Theme::Dark,
+                    font_size: DEFAULT_FONT_SIZE,
                     focus_handle,
                 }
             }
@@ -101,6 +197,8 @@ impl ReaderView {
                 path: path.into(),
                 status: error.into(),
                 state: ReaderState::Failed(error),
+                theme: Theme::Dark,
+                font_size: DEFAULT_FONT_SIZE,
                 focus_handle,
             },
         }
@@ -127,6 +225,16 @@ impl ReaderView {
         }
         cx.notify();
     }
+
+    fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.font_size = (self.font_size + delta).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        cx.notify();
+    }
+
+    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+        self.theme = self.theme.next();
+        cx.notify();
+    }
 }
 
 impl ReaderView {
@@ -145,12 +253,17 @@ impl Focusable for ReaderView {
 
 impl Render for ReaderView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.theme.palette();
+        let font_size = self.font_size;
+        let theme_label = format!("テーマ: {}", self.theme.label());
+
         let mut body = div()
             .id(SharedString::from("reader-body"))
             .flex()
             .flex_1()
             .flex_col()
-            .gap_2()
+            .gap_3()
+            .p_2()
             .overflow_y_scroll();
 
         match &self.state {
@@ -166,6 +279,7 @@ impl Render for ReaderView {
                     .child(
                         div()
                             .text_sm()
+                            .text_color(rgb(palette.muted))
                             .child(SharedString::from(book.authors().clone())),
                     )
                     .child(
@@ -176,6 +290,8 @@ impl Render for ReaderView {
                     .child(
                         div()
                             .whitespace_normal()
+                            .line_height(relative(1.7))
+                            .text_size(px(font_size))
                             .child(SharedString::from(book.text().clone())),
                     );
             }
@@ -189,6 +305,7 @@ impl Render for ReaderView {
 
         let current = self.state.book().map_or(0, OpenedBook::index);
         let total = self.state.book().map_or(0, OpenedBook::total);
+        let progress_ratio = chapter_progress_ratio(current, total);
 
         let previous = div()
             .id(SharedString::from("previous-chapter"))
@@ -197,8 +314,9 @@ impl Render for ReaderView {
             .aria_label(SharedString::from("前の章"))
             .px_3()
             .py_1()
-            .bg(rgb(0x3a3a3a))
-            .text_color(rgb(0xffffff))
+            .rounded_md()
+            .bg(rgb(palette.control_bg))
+            .text_color(rgb(palette.control_fg))
             .cursor_pointer()
             .child("前の章")
             .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
@@ -217,8 +335,9 @@ impl Render for ReaderView {
             .aria_label(SharedString::from("次の章"))
             .px_3()
             .py_1()
-            .bg(rgb(0x2e7d32))
-            .text_color(rgb(0xffffff))
+            .rounded_md()
+            .bg(rgb(palette.next_bg))
+            .text_color(rgb(palette.next_fg))
             .cursor_pointer()
             .child("次の章")
             .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
@@ -230,43 +349,135 @@ impl Render for ReaderView {
                 }
             }));
 
+        let font_smaller = div()
+            .id(SharedString::from("font-smaller"))
+            .focusable()
+            .role(Role::Button)
+            .aria_label(SharedString::from("文字を小さく"))
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(palette.control_bg))
+            .text_color(rgb(palette.control_fg))
+            .cursor_pointer()
+            .child("A-")
+            .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
+                view.adjust_font_size(-FONT_SIZE_STEP, cx);
+            }));
+
+        let font_larger = div()
+            .id(SharedString::from("font-larger"))
+            .focusable()
+            .role(Role::Button)
+            .aria_label(SharedString::from("文字を大きく"))
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(palette.control_bg))
+            .text_color(rgb(palette.control_fg))
+            .cursor_pointer()
+            .child("A+")
+            .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
+                view.adjust_font_size(FONT_SIZE_STEP, cx);
+            }));
+
+        let theme_toggle = div()
+            .id(SharedString::from("theme-toggle"))
+            .focusable()
+            .role(Role::Button)
+            .aria_label(SharedString::from("テーマを切り替える"))
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(palette.control_bg))
+            .text_color(rgb(palette.control_fg))
+            .cursor_pointer()
+            .child(theme_label)
+            .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
+                view.cycle_theme(cx);
+            }));
+
+        let progress_bar = div()
+            .id(SharedString::from("chapter-progress"))
+            .role(Role::ProgressIndicator)
+            .aria_label(SharedString::from("章の進捗"))
+            .w_full()
+            .h(px(8.))
+            .rounded_full()
+            .bg(rgb(palette.progress_bg))
+            .overflow_hidden()
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(progress_ratio))
+                    .rounded_full()
+                    .bg(rgb(palette.progress_fill)),
+            );
+
         div()
             .id(SharedString::from("reader-root"))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _window, cx| {
-                if event.keystroke.modifiers != gpui::Modifiers::none() {
-                    return;
-                }
-                let Some(book) = view.state.book() else {
-                    return;
-                };
-                if book.total() <= 1 {
+                let modifiers = event.keystroke.modifiers;
+                if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
                     return;
                 }
                 match event.keystroke.key.as_str() {
-                    "right" => view.move_to(next_index(book.index(), book.total()), cx),
-                    "left" => view.move_to(previous_index(book.index()), cx),
+                    "right" if !modifiers.shift => {
+                        let Some(book) = view.state.book() else {
+                            return;
+                        };
+                        if book.total() <= 1 {
+                            return;
+                        }
+                        let index = next_index(book.index(), book.total());
+                        view.move_to(index, cx);
+                    }
+                    "left" if !modifiers.shift => {
+                        let Some(book) = view.state.book() else {
+                            return;
+                        };
+                        if book.total() <= 1 {
+                            return;
+                        }
+                        let index = previous_index(book.index());
+                        view.move_to(index, cx);
+                    }
+                    "+" | "=" => view.adjust_font_size(FONT_SIZE_STEP, cx),
+                    "-" | "_" => view.adjust_font_size(-FONT_SIZE_STEP, cx),
+                    "t" if !modifiers.shift => view.cycle_theme(cx),
                     _ => {}
                 }
             }))
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(rgb(0x1e1e1e))
-            .text_color(rgb(0xe0e0e0))
+            .gap_4()
+            .p_6()
+            .bg(rgb(palette.bg))
+            .text_color(rgb(palette.fg))
             .child(div().text_sm().child(self.status.clone()))
-            .child(div().text_xs().child(self.path.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette.muted))
+                    .child(self.path.clone()),
+            )
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
+                    .flex_wrap()
                     .gap_2()
                     .child(previous)
                     .child(format!("章 {}", chapter_label(current, total)))
-                    .child(next),
+                    .child(next)
+                    .child(font_smaller)
+                    .child(font_larger)
+                    .child(theme_toggle),
             )
+            .child(progress_bar)
             .child(body)
     }
 }
@@ -315,6 +526,57 @@ mod tests {
             );
             assert!(view.book().is_none(), "パス未指定時に本が開かれています");
         });
+    }
+
+    #[test]
+    fn chapter_progress_ratio_spans_full_range() {
+        assert_eq!(chapter_progress_ratio(0, 0), 0.0);
+        assert_eq!(chapter_progress_ratio(0, 4), 0.25);
+        assert_eq!(chapter_progress_ratio(1, 4), 0.5);
+        assert_eq!(chapter_progress_ratio(3, 4), 1.0);
+        assert_eq!(chapter_progress_ratio(9, 4), 1.0);
+    }
+
+    #[test]
+    fn themes_have_distinct_palettes_and_labels() {
+        let dark = Theme::Dark.palette();
+        let light = Theme::Light.palette();
+        let sepia = Theme::Sepia.palette();
+        assert_ne!(dark.bg, light.bg);
+        assert_ne!(light.bg, sepia.bg);
+        assert_ne!(dark.bg, sepia.bg);
+        assert_eq!(Theme::Dark.label(), "ダーク");
+        assert_eq!(Theme::Light.label(), "ライト");
+        assert_eq!(Theme::Sepia.label(), "セピア");
+    }
+
+    #[gpui::test]
+    fn font_size_and_theme_keys_update_view(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| ReaderView::new(None, cx));
+        let focus_handle = cx.update(|_, app| view.read(app).focus_handle.clone());
+        cx.update(|window, app| window.focus(&focus_handle, app));
+
+        let font_size =
+            |cx: &mut gpui::VisualTestContext| cx.update(|_, app| view.read(app).font_size);
+        let theme = |cx: &mut gpui::VisualTestContext| cx.update(|_, app| view.read(app).theme);
+
+        assert_eq!(font_size(cx), DEFAULT_FONT_SIZE);
+        cx.simulate_keystrokes("+");
+        assert_eq!(font_size(cx), DEFAULT_FONT_SIZE + FONT_SIZE_STEP);
+        cx.simulate_keystrokes("-");
+        assert_eq!(font_size(cx), DEFAULT_FONT_SIZE);
+        cx.simulate_keystrokes("+ + + + + + + + + +");
+        assert_eq!(font_size(cx), MAX_FONT_SIZE);
+        cx.simulate_keystrokes("-");
+        assert_eq!(font_size(cx), MAX_FONT_SIZE - FONT_SIZE_STEP);
+
+        assert_eq!(theme(cx), Theme::Dark);
+        cx.simulate_keystrokes("t");
+        assert_eq!(theme(cx), Theme::Light);
+        cx.simulate_keystrokes("t");
+        assert_eq!(theme(cx), Theme::Sepia);
+        cx.simulate_keystrokes("t");
+        assert_eq!(theme(cx), Theme::Dark);
     }
 
     const CONTAINER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -388,6 +650,8 @@ mod tests {
                 path: "test.epub".into(),
                 status: status.into(),
                 state: ReaderState::Loaded(Box::new(book)),
+                theme: Theme::Dark,
+                font_size: DEFAULT_FONT_SIZE,
                 focus_handle: cx.focus_handle(),
             }
         }
