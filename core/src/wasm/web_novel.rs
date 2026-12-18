@@ -5,6 +5,7 @@
 
 use crate::web_novel::{
     NovelChapter, NovelMetadata, WritingDirection, build_epub3_bytes, convert_aozora_ruby_to_html,
+    split_novel_chapters,
 };
 use wasm_bindgen::prelude::*;
 
@@ -44,4 +45,48 @@ pub fn build_web_novel_epub3_wasm(
         body_text: body_text.to_string(),
     };
     build_epub3_bytes(&metadata, &[chapter]).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// ローカルのタイトル・著者・本文から EPUB3 バイト列を生成する。
+///
+/// `auto_split` が `true` の場合は本文を見出しで複数章へ自動分割する。
+/// `auto_split` が `false` の場合は従来どおり 1 章として出力する。
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn build_web_novel_epub3_auto_chapters_wasm(
+    title: &str,
+    author: &str,
+    chapter_title: &str,
+    body_text: &str,
+    vertical: bool,
+    auto_split: bool,
+) -> Result<Vec<u8>, JsValue> {
+    let metadata = NovelMetadata {
+        title: title.to_string(),
+        author: author.to_string(),
+        language: "ja".to_string(),
+        identifier: String::new(),
+        source_url: None,
+        direction: if vertical {
+            WritingDirection::VerticalRtl
+        } else {
+            WritingDirection::HorizontalLtr
+        },
+    };
+    let chapters = if auto_split {
+        let mut chapters = split_novel_chapters(body_text, chapter_title);
+        if chapters.is_empty() {
+            chapters.push(NovelChapter {
+                title: chapter_title.to_string(),
+                body_text: body_text.to_string(),
+            });
+        }
+        chapters
+    } else {
+        vec![NovelChapter {
+            title: chapter_title.to_string(),
+            body_text: body_text.to_string(),
+        }]
+    };
+    build_epub3_bytes(&metadata, &chapters).map_err(|error| JsValue::from_str(&error.to_string()))
 }

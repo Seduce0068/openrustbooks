@@ -110,7 +110,9 @@ pub use epub::WasmEpubBook;
 #[cfg(target_arch = "wasm32")]
 pub use lint::{WasmLintFixResult, WasmLintIssue, WasmMarkdownLinter};
 #[cfg(target_arch = "wasm32")]
-pub use web_novel::{build_web_novel_epub3_wasm, convert_aozora_ruby_wasm};
+pub use web_novel::{
+    build_web_novel_epub3_auto_chapters_wasm, build_web_novel_epub3_wasm, convert_aozora_ruby_wasm,
+};
 
 // `wasm/tests.rs` が参照する DTO と ADR-0223 の 4 固定文言は、元の実効可視性を
 // 保つためテストビルド時だけ親へ取り込む（公開 API には含めない）。
