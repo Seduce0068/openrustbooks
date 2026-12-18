@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "Android ビルド手順: ローカルツールチェーンと APK/AAB 生成"
-description: "Tauri 2 の Android target をユーザー管理下のローカルツールチェーンでビルドする手順と既知制約。"
+description: "Tauri 2 の Android target をローカルツールチェーンでビルドする手順と、GitHub Actions による署名付き APK 公開・既知制約。"
 tags:
   - runbook
   - android
@@ -15,7 +15,10 @@ generated:
 ## 概要
 
 本 Runbook は `desktop` crate を Tauri 2 の Android target としてビルドする手順を定義する。
-判断の経緯は [ADR-0352](decisions/0352-android-app.md) を参照。
+判断の経緯は [ADR-0352](decisions/0352-android-app.md) と
+[ADR-0369](decisions/0369-android-signed-release-workflow.md) を参照。
+ローカルの `scripts/build-android.sh` は開発用の未署名 APK を生成し、
+公開用の署名済み APK は `.github/workflows/release-android.yml` が生成する。
 
 ### 対応範囲
 
@@ -153,6 +156,47 @@ bundle/universalRelease/app-universal-release.aab         22,707,533 bytes
 全 ABI（armv7 / i686 / x86_64）のビルドと検証は未実施。
 `aapt2 dump badging` で package / minSdk / targetSdk / permission を確認できる。
 
+### GitHub Actions による署名付きリリース
+
+`.github/workflows/release-android.yml` が、`v*` タグの push または
+`workflow_dispatch`（入力: `tag` / `dry_run`）を起点に署名済み APK を公開する。
+詳細な運用手順とロールバックは [runbook-release.md](runbook-release.md) を参照する。
+
+- トリガ: `v*` タグ push。形式は `vX.Y.Z` のみを許可し、Cargo workspace の
+  `version` と一致しなければ停止する。`desktop/tauri.conf.json` は version を
+  持たず、Android の `versionName` / `versionCode` はビルド時だけ `-c` で注入する
+  （`scripts/check-version-consistency.sh` の契約は維持）。
+- 事前検証: ブランチ上で `workflow_dispatch` を `tag` 空・`dry_run=true` で実行すると、
+  Cargo の版を対象にビルドと署名検証だけを行い Release は公開しない。
+- ビルド環境: `ubuntu-latest`、Rust 1.95.0（`aarch64-linux-android` /
+  `wasm32-unknown-unknown`）、Temurin JDK 21、Android SDK
+  `platforms;android-37.0` / `build-tools;37.0.0` / `ndk;29.0.14206865`。
+  trunk 0.22.2 と tauri-cli 2.12.6 は公式リリースを SHA-256 で照合して導入する。
+- Web は `trunk build --release --locked` で生成する。`web/index.html` の
+  `data-wasm-opt-params` が wasm-opt の target features を明示する。
+- APK は `cargo tauri android build --ci --target aarch64 --apk` で生成し、
+  `$RUNNER_TEMP/android-release` へ展開した keystore で `zipalign` →
+  `apksigner sign` する。`apksigner verify --print-certs` の証明書 SHA-256 と
+  `aapt2 dump badging` の package / versionCode / versionName を照合し、
+  `if: always()` で一時署名材料を削除する。
+- 署名済み `app-universal-release.apk` と `SHA256SUMS.txt` を非ドラフトの
+  GitHub Release に添付する。既存 Release（ドラフトを含む）は asset を
+  上書きして公開状態にする。
+
+登録済みの GitHub Repository Secrets（値はリポジトリへ書かない）:
+
+| Secret 名 | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | PKCS12 keystore の base64（1 行） |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore のパスワード |
+| `ANDROID_KEY_ALIAS` | 署名鍵の alias（`upload`） |
+| `ANDROID_KEY_PASSWORD` | 秘密鍵のパスワード（keystore と同一） |
+
+署名鍵のローカル控えは `$HOME/.local/share/openrustbooks-signing/`
+（ディレクトリ 700、ファイル 600）のみに置く。証明書 SHA-256 は
+`2c65719bf0a9a0231753b503b9c022889d9b5a92e319cc0d05d3a424bd9873e5`。
+鍵のローテーションとバックアップは [runbook-release.md](runbook-release.md) に従う。
+
 ## Android instrumented test（Espresso Web）
 
 実 WebView の DOM を Espresso Web で検証する。Tauri の WebDriver はデスクトップ向けのため
@@ -218,15 +262,22 @@ teardown で `Process crashed` となるため、テストは `@Ignore` で一�
 
 `trunk build --release` の `wasm-opt` が `memory.copy operations require bulk memory
 operations [--enable-bulk-memory-opt]` を報告する場合、Web 前方の最適化段階の問題であり、
-Android ツールチェーンの問題ではない。検証目的では既存の検証済み `web/dist` を使い、
-設定マージで `beforeBuildCommand` を一時的に置き換える。
+Android ツールチェーンの問題ではない。`web/index.html` の rust リンクに次の属性を
+設定して恒久対応済みであり、通常は再現しない。再発時はこの属性と trunk が使う
+wasm-opt の版を確認する。
+
+```html
+<link data-trunk rel="rust" data-wasm-opt="z"
+      data-wasm-opt-params="--enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int"/>
+```
+
+CI と同じく、既存の `web/dist` を使う場合は build 時の `beforeBuildCommand` を
+設定マージで置き換える。
 
 ```bash
 cargo tauri android build --ci \
   -c '{"build":{"beforeBuildCommand":"true"}}'
 ```
-
-恒久対策は Web 側の wasm-opt 設定見直しであり、本 Runbook の範囲外とする。
 
 ### `platforms;android-37` が見つからない
 
@@ -241,8 +292,8 @@ Tauri CLI 2.12.6 は `platforms;android-37` を要求するが、現行 sdkmanag
 
 ## 既知制約
 
-- 署名鍵は未導入。生成される APK は開発用であり、公開配布には署名と
-  Google Play 登録が別途必要。
+- ローカルビルドの APK は未署名（開発用）。公開配布用の署名済み APK は
+  GitHub Actions（前述）が生成する。Google Play 登録は未実施。
 - 全 ABI（armv7 / i686 / x86_64）は未検証。`universal` という成果物名でも
   arm64-v8a のみをビルドしている。
 - 実機（汎用の Android 端末）へのインストールと動作確認は未実施。
@@ -255,3 +306,6 @@ Tauri CLI 2.12.6 は `platforms;android-37` を要求するが、現行 sdkmanag
 - Tauri prerequisites: `https://v2.tauri.app/start/prerequisites/`
 - Android Studio command line tools: `https://developer.android.com/studio#command-tools`
 - Adoptium API: `https://api.adoptium.net/v3/info/available_releases`
+- [ADR-0352: Android アプリ版を Tauri 2 の Android target として追加](decisions/0352-android-app.md)
+- [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](decisions/0369-android-signed-release-workflow.md)
+- [Runbook: リリース運用](runbook-release.md)

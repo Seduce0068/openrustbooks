@@ -7,10 +7,10 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
 - [architecture.md](architecture.md) — 初期提案の構成案。現状は ADR と README を参照。
 - [runbook-verified-build.md](runbook-verified-build.md) — 検証済み dist の保持・SHA256 検証・serve・復旧手順。
 - [runbook-webdriver.md](runbook-webdriver.md) — WebdriverIO による実 Tauri WebView E2E の手順と制約。
-- [runbook-mobile.md](runbook-mobile.md) — Android ビルドと instrumented test（Espresso Web）の手順と既知制約。
-- [runbook-release.md](runbook-release.md) — 導入・更新・ロールバック・既知問題と公開作業の未決定。
+- [runbook-mobile.md](runbook-mobile.md) — Android ビルドと instrumented test（Espresso Web）の手順、GitHub Actions による署名付き APK 公開。
+- [runbook-release.md](runbook-release.md) — 導入・更新・ロールバック・既知問題と Android APK の署名付き公開。
 - [documentation-operations.md](documentation-operations.md) — OKF・索引・log・ADR・lint の運用規約。
-- [decisions/](decisions/index.md) — 決定記録（ADR）。全 368 件の索引。
+- [decisions/](decisions/index.md) — 決定記録（ADR）。全 369 件の索引。
 - [ADR-0357: ブラウザ版の静的検査ボタンを Wasm lint へ接続](decisions/0357-browser-lint-ui.md)
   — WasmMarkdownLinter を UI へ配線し、問題件数を固定文言で表示。
 - [gpui/](../gpui/README.md) — GPUI 版ビューアのプロトタイプ（独立 workspace）。
@@ -88,5 +88,7 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
   — 固定 JDK パスを廃止し、build と test で同一の一意検出に統一。
 - [ADR-0368: Stage 2 の FileTree→編集→保存ラウンドトリップを WDIO E2E で検証する](decisions/0368-wdio-stage2-roundtrip-e2e.md)
   — セッション前の config 退避・注入・復元で root 設定の制約を吸収し、実 WebView で往復を検証。
+- [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](decisions/0369-android-signed-release-workflow.md)
+  — v* タグ push で署名済み APK と SHA256SUMS を GitHub Releases へ公開し、モバイル入口点と wasm-opt も修復。
 - [todo-archive.md](todo-archive.md) — `todo.md` から退避した完了済み 201 件のタスク記録。
 - [調査レポート一覧](reports/index.md)

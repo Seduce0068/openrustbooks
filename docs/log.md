@@ -1,5 +1,9 @@
 # log
 
+## 2026-12-18
+
+- Android の署名付き APK を GitHub Actions（`release-android.yml`）で公開する仕組みと手順を追加（ADR-0369）。
+
 ## 2026-12-13
 
 - PWA の Service Worker キャッシュをビルドハッシュ連動にし、CSP を強化（ADR-0364）。

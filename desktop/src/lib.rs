@@ -95,8 +95,19 @@ fn load_config_on_startup() -> (AppConfig, bool) {
     }
 }
 
-/// Application entry point
-pub fn run() -> tauri::Result<()> {
+/// モバイル向けエントリポイント。
+///
+/// Android / iOS は `main.rs` ではなくライブラリを直接リンクするため、
+/// `mobile_entry_point` はここ（cdylib / staticlib に入る lib.rs）へ付ける。
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    if let Err(error) = try_run() {
+        log::error!("error while running tauri application: {error}");
+    }
+}
+
+/// 起動本体。デスクトップの `main.rs` は戻り値で終了コードを決める。
+pub fn try_run() -> tauri::Result<()> {
     // `openrustbooks_core::init()` is intentionally not called here: on native
     // targets it installs a global `tracing_subscriber`, which conflicts with
     // the logger installed by `tauri_plugin_log` and causes
