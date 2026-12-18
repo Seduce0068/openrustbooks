@@ -150,6 +150,252 @@ fn InstallAppButton() -> impl IntoView {
     }
 }
 
+/// ローカル変換パネルが生成する EPUB のダウンロード名を安全化する。
+fn web_novel_filename(title: &str) -> String {
+    let mut name = String::new();
+    for (index, ch) in title.trim().chars().enumerate() {
+        if index >= 80 {
+            break;
+        }
+        let safe = if ch.is_control()
+            || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        {
+            '_'
+        } else {
+            ch
+        };
+        name.push(safe);
+    }
+    let trimmed = name.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "local-novel.epub".to_string()
+    } else {
+        format!("{trimmed}.epub")
+    }
+}
+
+/// JS イベント対象（input / textarea）の現在値を取り出す。
+fn event_input_value(event: &web_sys::Event) -> String {
+    event
+        .target()
+        .and_then(|target| {
+            js_sys::Reflect::get(&target, &JsValue::from_str("value"))
+                .ok()
+                .and_then(|value| value.as_string())
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn build_local_epub(
+    title: &str,
+    author: &str,
+    chapter_title: &str,
+    body_text: &str,
+    vertical: bool,
+) -> Result<Vec<u8>, String> {
+    openrustbooks_core::wasm::build_web_novel_epub3_wasm(
+        title,
+        author,
+        chapter_title,
+        body_text,
+        vertical,
+    )
+    .map_err(|error| {
+        error
+            .as_string()
+            .unwrap_or_else(|| "EPUB3 の生成に失敗しました".to_string())
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_local_epub(
+    title: &str,
+    author: &str,
+    chapter_title: &str,
+    body_text: &str,
+    vertical: bool,
+) -> Result<Vec<u8>, String> {
+    let _ = (title, author, chapter_title, body_text, vertical);
+    Err("この環境では EPUB3 を生成できません".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn download_local_epub(filename: &str, bytes: &[u8]) -> bool {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let parts = js_sys::Array::new();
+    parts.push(&js_sys::Uint8Array::from(bytes));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type("application/epub+zip");
+    let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(parts.as_ref(), &options)
+    else {
+        return false;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return false;
+    };
+    let Some(document) = window.document() else {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return false;
+    };
+    let Ok(anchor) = document.create_element("a") else {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return false;
+    };
+    let _ = anchor.set_attribute("href", &url);
+    let _ = anchor.set_attribute("download", filename);
+    if let Some(element) = anchor.dyn_ref::<web_sys::HtmlElement>() {
+        element.click();
+    }
+    let url_for_cleanup = url.clone();
+    let callback = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url_for_cleanup);
+    });
+    let _ = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 1000);
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn download_local_epub(filename: &str, bytes: &[u8]) -> bool {
+    let _ = (filename, bytes);
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static PENDING_LOCAL_EPUB: std::cell::RefCell<Option<(String, Vec<u8>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_pending_local_epub(name: String, bytes: Vec<u8>) {
+    PENDING_LOCAL_EPUB.with(|slot| {
+        *slot.borrow_mut() = Some((name, bytes));
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn take_pending_local_epub() -> Option<(String, Vec<u8>)> {
+    PENDING_LOCAL_EPUB.with(|slot| slot.borrow_mut().take())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn set_pending_local_epub(_name: String, _bytes: Vec<u8>) {}
+
+const WEB_NOVEL_READY_MESSAGE: &str =
+    "EPUB3 を生成しました（ダウンロードまたは「すぐに開く」を選べます）。";
+const WEB_NOVEL_ERROR_PREFIX: &str = "EPUB3 を生成できませんでした: ";
+const WEB_NOVEL_DOWNLOADED_MESSAGE: &str = "EPUB3 のダウンロードを開始しました。";
+const WEB_NOVEL_DOWNLOAD_ERROR: &str = "EPUB3 をダウンロードできませんでした。";
+
+/// テキスト貼り付けからローカル EPUB3 を生成し、ダウンロード／即開くを行うパネル。
+///
+/// 外部通信・外部フォント参照は一切行わない（ADR-0371）。
+#[component]
+fn WebNovelConverter() -> impl IntoView {
+    let navigate = use_navigate();
+    let (title, set_title) = signal(String::new());
+    let (author, set_author) = signal(String::new());
+    let (chapter_title, set_chapter_title) = signal(String::new());
+    let (body, set_body) = signal(String::new());
+    let (vertical, set_vertical) = signal(false);
+    let (generated, set_generated) = signal(None::<Vec<u8>>);
+    let (generated_name, set_generated_name) = signal(String::new());
+    let (status, set_status) = signal(String::new());
+
+    let on_title_input = move |event: web_sys::Event| set_title.set(event_input_value(&event));
+    let on_author_input = move |event: web_sys::Event| set_author.set(event_input_value(&event));
+    let on_chapter_title_input =
+        move |event: web_sys::Event| set_chapter_title.set(event_input_value(&event));
+    let on_body_input = move |event: web_sys::Event| set_body.set(event_input_value(&event));
+    let on_vertical_change = move |event: web_sys::Event| {
+        let checked = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+            .is_some_and(|input| input.checked());
+        set_vertical.set(checked);
+    };
+    let on_convert = move |_: web_sys::MouseEvent| match build_local_epub(
+        &title.get(),
+        &author.get(),
+        &chapter_title.get(),
+        &body.get(),
+        vertical.get(),
+    ) {
+        Ok(bytes) => {
+            set_generated_name.set(web_novel_filename(&title.get()));
+            set_generated.set(Some(bytes));
+            set_status.set(WEB_NOVEL_READY_MESSAGE.to_string());
+        }
+        Err(message) => {
+            set_generated.set(None);
+            set_generated_name.set(String::new());
+            set_status.set(format!("{WEB_NOVEL_ERROR_PREFIX}{message}"));
+        }
+    };
+    let on_download = move |_: web_sys::MouseEvent| {
+        let Some(bytes) = generated.get() else {
+            return;
+        };
+        let name = generated_name.get();
+        if download_local_epub(&name, &bytes) {
+            set_status.set(WEB_NOVEL_DOWNLOADED_MESSAGE.to_string());
+        } else {
+            set_status.set(WEB_NOVEL_DOWNLOAD_ERROR.to_string());
+        }
+    };
+    let on_open = move |_: web_sys::MouseEvent| {
+        let Some(bytes) = generated.get() else {
+            return;
+        };
+        let name = generated_name.get();
+        set_pending_local_epub(name, bytes);
+        navigate("/reader/local", leptos_router::NavigateOptions::default());
+    };
+
+    view! {
+        <details id="web-novel-converter" class="web-novel-converter">
+            <summary>"ローカル変換（テキスト → EPUB3）"</summary>
+            <p class="web-novel-hint">
+                "入力したテキストはブラウザ内だけで変換されます（外部通信なし）。青空文庫ルビ記法（例: ｜漢字《かんじ》）は自動変換されます。"
+            </p>
+            <div class="web-novel-form">
+                <label for="web-novel-title">
+                    "書名（必須）"
+                    <input id="web-novel-title" type="text" placeholder="例: 吾輩は猫である" aria-label="書名" on:input=on_title_input />
+                </label>
+                <label for="web-novel-author">
+                    "著者"
+                    <input id="web-novel-author" type="text" placeholder="例: 夏目漱石" aria-label="著者" on:input=on_author_input />
+                </label>
+                <label for="web-novel-chapter-title">
+                    "章タイトル（任意）"
+                    <input id="web-novel-chapter-title" type="text" placeholder="例: 第一章" aria-label="章タイトル" on:input=on_chapter_title_input />
+                </label>
+                <label for="web-novel-body">
+                    "本文（必須）"
+                    <textarea id="web-novel-body" rows="8" placeholder="本文を貼り付け（青空文庫ルビ記法に対応）" aria-label="本文" on:input=on_body_input></textarea>
+                </label>
+                <label class="web-novel-checkbox" for="web-novel-vertical">
+                    <input id="web-novel-vertical" type="checkbox" aria-label="縦書きで出力" on:change=on_vertical_change />
+                    "縦書きで出力"
+                </label>
+                <div class="web-novel-actions">
+                    <button id="web-novel-convert" type="button" class="btn btn-primary" title="入力内容から EPUB3 を生成" aria-label="EPUB3 を生成" on:click=on_convert>"EPUB3 を生成"</button>
+                    <button id="web-novel-download" type="button" class="btn btn-secondary" title="生成した EPUB3 をダウンロード" aria-label="EPUB3 をダウンロード" disabled=move || generated.get().is_none() on:click=on_download>"ダウンロード"</button>
+                    <button id="web-novel-open" type="button" class="btn btn-secondary" title="生成した EPUB3 をリーダーですぐに開く" aria-label="生成した EPUB3 をすぐに開く" disabled=move || generated.get().is_none() on:click=on_open>"すぐに開く"</button>
+                </div>
+                <p id="web-novel-status" class="web-novel-status" role="status" aria-live="polite">{move || status.get()}</p>
+            </div>
+        </details>
+    }
+}
+
 /// Home page - document browser
 #[component]
 fn HomePage() -> impl IntoView {
@@ -166,6 +412,7 @@ fn HomePage() -> impl IntoView {
             </header>
             <main class="app-main">
                 <InstallAppButton/>
+                <WebNovelConverter/>
                 <section class="document-browser">
                     <h2>"文書"</h2>
                     <div class="toolbar">
@@ -5708,6 +5955,18 @@ fn Reader(doc_id: Signal<String>) -> impl IntoView {
             load_epub_file(file);
         }
     };
+
+    // ローカル変換パネルの「すぐに開く」から渡された EPUB を一度だけ読み込む。
+    #[cfg(target_arch = "wasm32")]
+    if let Some((name, bytes)) = take_pending_local_epub() {
+        let parts = js_sys::Array::new();
+        parts.push(&Uint8Array::from(bytes.as_slice()));
+        match web_sys::File::new_with_u8_array_sequence(parts.as_ref(), &name) {
+            Ok(file) => load_epub_file(file),
+            Err(_) => set_status.set("EPUB を開けませんでした。".to_string()),
+        }
+    }
+
     let on_drag_enter = move |event: web_sys::DragEvent| {
         if event.data_transfer().is_some() {
             event.prevent_default();
@@ -8681,4 +8940,23 @@ fn split_rules(value: &str) -> Vec<String> {
         .map(|rule| rule.trim().to_string())
         .filter(|rule| !rule.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod web_novel_converter_tests {
+    use super::web_novel_filename;
+
+    #[test]
+    fn web_novel_filename_sanitizes_and_keeps_epub_extension() {
+        assert_eq!(web_novel_filename("吾輩は猫である"), "吾輩は猫である.epub");
+        assert_eq!(web_novel_filename("  "), "local-novel.epub");
+        assert_eq!(
+            web_novel_filename("../evil\\name:test?.*"),
+            "_evil_name_test_._.epub"
+        );
+        assert_eq!(
+            web_novel_filename(&"あ".repeat(100)).chars().count(),
+            80 + 5
+        );
+    }
 }
