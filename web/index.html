@@ -891,7 +891,12 @@
 <body>
     <!-- Trunk builds the Rust/Wasm app and injects the wasm-bindgen loader.
          `#[wasm_bindgen(start)] fn main()` in `src/lib.rs` runs on init. -->
-    <link data-trunk rel="rust" data-wasm-opt="z"/>
+    <!-- wasm-opt は入力の target features を自動では有効化しないため、Rust の
+         wasm32 既定機能（bulk-memory / mutable-globals / sign-ext /
+         nontrapping-fptoint）を明示する。未指定だと memory.copy / memory.fill の
+         検証で失敗する（docs/runbook-mobile.md の「wasm-opt が bulk memory で失敗する」）。 -->
+    <link data-trunk rel="rust" data-wasm-opt="z"
+          data-wasm-opt-params="--enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int"/>
 
     <!-- Service Worker: 同一起点のみ・fail-closed。登録失敗時は通常の Web アプリとして動作する。
          登録処理は外部ファイルへ置き、インライン script を増やさない（ADR-0364）。 -->
