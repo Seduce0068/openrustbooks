@@ -25,7 +25,7 @@ openrustbooks/
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
 │       ├── 0011-web-epub-reader.md
-│       └── ...                   # 全 369 件。一覧は docs/decisions/index.md
+│       └── ...                   # 全 371 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -36,6 +36,7 @@ openrustbooks/
 │   │   ├── archive.rs            # ZIPアーカイブ閲覧 (native + wasm)
 │   │   ├── epub.rs               # EPUB本文・目次・表紙・ナビゲーションの読み出し (native + wasm)
 │   │   ├── sanitize.rs           # EPUB XHTML の許可リストサニタイズ (native + wasm)
+│   │   ├── web_novel.rs          # Web 小説のローカル EPUB3 生成・礼儀フェッチャー方針 (ADR-0371)
 │   │   ├── ai_markdown/          # AI Markdownパイプライン
 │   │   │   ├── mod.rs
 │   │   │   ├── client.rs         # AIプロバイダ抽象化 (ネイティブ専用)
@@ -56,13 +57,15 @@ openrustbooks/
 │   ├── tauri.conf.json           # tauri-build がクレート直下を参照する
 │   ├── icons/
 │   └── Cargo.toml
-└── web/                          # Wasmウェブアプリ (Leptos)
-    ├── src/
-    │   └── lib.rs
-    ├── index.html                # Trunk エントリポイント
-    ├── Trunk.toml
-    ├── favicon.svg
-    └── Cargo.toml
+├── web/                          # Wasmウェブアプリ (Leptos)
+│   ├── src/
+│   │   └── lib.rs
+│   ├── index.html                # Trunk エントリポイント
+│   ├── Trunk.toml
+│   ├── favicon.svg
+│   └── Cargo.toml
+└── samples/                      # パブリックドメイン EPUB 5 冊のカタログ（本体は .gitignore）
+    └── README.md
 ```
 
 上記は主要部分の抜粋で、`gpui/`（GPUI プロトタイプ）、`e2e/`（WebdriverIO）、
@@ -95,7 +98,12 @@ openrustbooks/
   landmarks の移動 UI、page-list によるページ移動、履歴一覧からのジャンプと日時表示、履歴のクリアと個別削除（確認ダイアログ付き）、
   OS のカラースキーム追従、本文言語の反映（スクリーンリーダー対応）、
   移動履歴の永続化、タッチ操作（スワイプ、横・縦の閾値設定可能）、
-  章タイトルの検索フィルター、巨大画像の警告とオプトインの縮小（JPEG 品質設定付き）
+  章タイトルの検索フィルター、巨大画像の警告とオプトインの縮小（JPEG 品質設定付き）、
+  セピアテーマ、縦書き表示、折りたたみ目次サイドバー（章ジャンプ）、集中（没入）モード、
+  章内検索、モバイルの左右タップゾーン、読書進捗バー、EPUB のドラッグ＆ドロップ読込
+- **ローカル小説変換 (core, 実装済み)**: `core/src/web_novel.rs` でローカルテキストから
+  青空文庫ルビ記法を `<ruby>` へ変換した EPUB3 を生成する（外部通信なし）。
+  礼儀正しい外部フェッチの rate limit / circuit breaker / 差分取得方針も同モジュールに置く（ADR-0371）。
 - **ドキュメント閲覧 (実装済み)**: EPUB, Markdown（ZIP は WASM API 公開のみで UI 未接続）
 - **ドキュメント閲覧 (設計段階)**: PDF, TXT
 - **テキスト編集 (ブラウザは Markdown のみ)**: textarea + Preview（CodeMirror 6 は未採用）。
@@ -108,7 +116,11 @@ openrustbooks/
 - **AI支援（desktopのみ実装済み）**: Markdown生成・修正・リファクタリング（ADR-0361で generate/refine を desktop UI へ接続済み。ブラウザでは無効。実プロバイダへの送信検証は未実施）+ `rumdl` 品質保証
 - **クロスプラットフォーム**: デスクトップ (Tauri) + ブラウザ (Wasm)
 - **GPUI 版（プロトタイプ）**: 独立 workspace の `gpui/` に EPUB のプレーンテキスト表示を実装（ADR-0354）。
-  章移動は左右矢印キー、ボタンはマウス操作。Tab キーバインドは未実装。
+  章移動は左右矢印キー、テーマ（ダーク / ライト / セピア）、文字サイズ、章進捗バーを表示する。
+  Tab キーバインドは未実装。
+- **サンプル書籍**: 検証用のパブリックドメイン EPUB 5 冊（日本語 1 冊を含む）を
+  [samples/README.md](samples/README.md) にカタログ化し、`rust-script scripts/fetch-samples.rs` で
+  SHA-256 検証付きで取得できる。
 - **フォルダ操作 (設計段階)**: 既存フォルダ直接参照, インポート不要
 - **クラウド連携 (設計段階)**: Google Drive (手動保存から開始)
 - **初版スコープ**: 実装・検証済みの提供範囲と未決定の境界は
@@ -123,6 +135,7 @@ openrustbooks/
 | `[` / `]` | 前の章 / 次の章 |
 | `+` / `-` | 文字サイズを大きく / 小さく |
 | `d` | ダーク表示の切り替え |
+| `f` | 集中（没入）モードの切り替え（`Esc` で終了） |
 | `Alt+←` / `Alt+→` | 履歴を戻る / 進む |
 | `/` | 章フィルターにフォーカス |
 | `?` | ショートカットヘルプを表示 |
@@ -174,6 +187,14 @@ cargo tauri dev
 ### 対応ターゲット
 
 共通コアはネイティブと `wasm32-unknown-unknown` の両方でビルドできる。ネイティブ専用の依存と機能は ADR-0003 に従ってターゲット別に分離されている。
+
+### Android 向け確認事項
+
+Android 版は Tauri 2 WebView で `web/` の UI を共有する（ADR-0352 / ADR-0370）。
+`android-test/androidTest/WebViewSmokeTest.kt` はホームの `h1` とナビゲーションリンクを検証する
+現状のまま維持し、ADR-0356 の teardown クラッシュ対策として `@Ignore` を継続している。
+Wave 1〜3 のリーダー UI（セピア・縦書き・目次・集中モード・章内検索・タップゾーン）は
+Web / Desktop / Android の共通コードで提供される。instrumented test の拡充・再有効化は別タスクとする。
 
 ### CI
 
@@ -266,6 +287,7 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [WebdriverIO 実 WebView E2E](docs/runbook-webdriver.md) - 実 Tauri WebView の settings 検証手順と制約
 - [リリース運用](docs/runbook-release.md) - 導入・更新・ロールバックと署名付き Android APK
 - [モバイル開発](docs/runbook-mobile.md) - Android ビルド、署名付き APK 公開、iOS PWA 手順
+- [サンプル EPUB カタログ](samples/README.md) - パブリックドメイン 5 冊の取得（SHA-256 検証）と検証観点
 - [ドキュメント運用規約](docs/documentation-operations.md) - OKF・索引・log・ADR・lint の運用
 - [0001-use-system-webview](docs/decisions/0001-use-system-webview.md)
   - Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -991,6 +1013,10 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
   - serde_yaml / tikv-jemalloc-sys の依存経路を cargo tree で実測し、ID・理由・期限付き例外として管理する決定。
 - [0369-android-signed-release-workflow](docs/decisions/0369-android-signed-release-workflow.md)
   — Android 署名 APK を GitHub Actions で公開。
+- [0370-gpui-android-evaluation](docs/decisions/0370-gpui-android-evaluation.md)
+  — 2026年12月時点の GPUI Android 対応を評価し、本番は Tauri 2 Android 継続・GPUI Android は PoC 枠に留める決定。
+- [0371-web-novel-local-save-and-polite-fetch](docs/decisions/0371-web-novel-local-save-and-polite-fetch.md)
+  — Web 小説のローカル HTML/テキスト→EPUB3 変換を第 1 優先とし、外部取得は rate limit・差分取得・fail-closed 規約境界を必須化。
 
 ## ライセンス
 

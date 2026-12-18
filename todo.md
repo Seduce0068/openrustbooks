@@ -8,7 +8,7 @@ tags:
   - tasks
 generated:
   by: "gemini"
-  at: "2026-12-06T18:13:00+09:00"
+  at: "2026-12-18T18:30:00+09:00"
 status: "current"
 ---
 
@@ -33,6 +33,10 @@ status: "current"
       ルート `Cargo.toml` の `tokio = { features = ["full"] }` 継承を見直す。
 - [ ] 【GPUI CI 配線】`scripts/verify-gpui.sh`（`rustc >= 1.100`）を別ワークフローまたは
       `paths: ['gpui/**', 'core/**']` 条件で CI へ配線する。
+- [ ] 【Android 実 WebView 確認】`android-test/androidTest/WebViewSmokeTest.kt` は現状維持
+      （ホームの `h1` とナビゲーションリンク検証、ADR-0356 により `@Ignore` 継続）。
+      Wave 1〜3 のリーダー UI とローカル変換パネルは Web / Desktop / Android 共通コードで提供されるため、
+      実機 WebView の手動確認観点を整理し、instrumented test の拡充・再有効化は別途判断する。
 
 ### 優先度: 低
 
@@ -42,4 +46,9 @@ status: "current"
 
 ## 完了
 
+- 2026-12-18: Wave 1〜3（PR #25〜#33）を反映。
+  - パブリックドメイン EPUB サンプル 5 冊のカタログと SHA-256 検証付き取得スクリプト（`samples/README.md` / `scripts/fetch-samples.rs`）。
+  - Web リーダー: セピアテーマ、縦書き、折りたたみ目次、集中モード、章内検索、モバイルタップゾーン、進捗バー、EPUB ドラッグ＆ドロップ。
+  - GPUI: テーマ（ダーク / ライト / セピア）、フォントサイズ、章進捗バー。
+  - ADR-0370（GPUI Android 評価）・ADR-0371（Web 小説ローカル保存・礼儀フェッチャー）と `core/src/web_novel.rs`。
 - 2026-12-06 以前の完了タスク 201 件は [docs/todo-archive.md](docs/todo-archive.md) へ退避済み。
