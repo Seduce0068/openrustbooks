@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::book::{
-    MAX_INPUT_BYTES, OPEN_ERROR, OpenedBook, chapter_label, next_index, previous_index,
+    MAX_INPUT_BYTES, OPEN_ERROR, OpenedBook, TocItem, chapter_label, next_index, previous_index,
 };
 use std::io::Read;
 
@@ -80,6 +80,7 @@ impl Theme {
     }
 }
 
+#[derive(Clone, Copy)]
 struct ThemePalette {
     bg: u32,
     fg: u32,
@@ -137,6 +138,7 @@ pub struct ReaderView {
     state: ReaderState,
     theme: Theme,
     font_size: f32,
+    toc_open: bool,
     pub(crate) focus_handle: FocusHandle,
 }
 
@@ -169,6 +171,7 @@ impl ReaderView {
                 state: ReaderState::Missing,
                 theme: Theme::Dark,
                 font_size: DEFAULT_FONT_SIZE,
+                toc_open: true,
                 focus_handle: cx.focus_handle(),
             },
             Some(path) => Self::open(path, cx),
@@ -190,6 +193,7 @@ impl ReaderView {
                     state: ReaderState::Loaded(Box::new(book)),
                     theme: Theme::Dark,
                     font_size: DEFAULT_FONT_SIZE,
+                    toc_open: true,
                     focus_handle,
                 }
             }
@@ -199,6 +203,7 @@ impl ReaderView {
                 state: ReaderState::Failed(error),
                 theme: Theme::Dark,
                 font_size: DEFAULT_FONT_SIZE,
+                toc_open: true,
                 focus_handle,
             },
         }
@@ -235,6 +240,11 @@ impl ReaderView {
         self.theme = self.theme.next();
         cx.notify();
     }
+
+    fn toggle_toc(&mut self, cx: &mut Context<Self>) {
+        self.toc_open = !self.toc_open;
+        cx.notify();
+    }
 }
 
 impl ReaderView {
@@ -243,6 +253,43 @@ impl ReaderView {
     fn book(&self) -> Option<&OpenedBook> {
         self.state.book()
     }
+}
+
+fn toc_item_row(
+    position: usize,
+    item: &TocItem,
+    current: usize,
+    palette: ThemePalette,
+    cx: &mut Context<ReaderView>,
+) -> impl IntoElement {
+    let index = item.index;
+    let title = item.title.clone();
+    let selected = index == current;
+    div()
+        .id(SharedString::from(format!("toc-item-{position}")))
+        .focusable()
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .aria_selected(selected)
+        .pl(px(8.0 + item.depth as f32 * 12.0))
+        .pr_2()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(if selected {
+            palette.control_bg
+        } else {
+            palette.bg
+        }))
+        .text_color(rgb(if selected {
+            palette.control_fg
+        } else {
+            palette.fg
+        }))
+        .cursor_pointer()
+        .child(SharedString::from(title))
+        .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
+            view.move_to(index, cx);
+        }))
 }
 
 impl Focusable for ReaderView {
@@ -397,6 +444,57 @@ impl Render for ReaderView {
                 view.cycle_theme(cx);
             }));
 
+        let toc_toggle = div()
+            .id(SharedString::from("toc-toggle"))
+            .focusable()
+            .role(Role::Button)
+            .aria_label(SharedString::from("目次を開閉する"))
+            .aria_selected(self.toc_open)
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(palette.control_bg))
+            .text_color(rgb(palette.control_fg))
+            .cursor_pointer()
+            .child(if self.toc_open {
+                "目次を閉じる"
+            } else {
+                "目次"
+            })
+            .on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
+                view.toggle_toc(cx);
+            }));
+
+        let toc_panel = if self.toc_open {
+            self.state.book().and_then(|book| {
+                if book.toc().is_empty() {
+                    return None;
+                }
+                let current = book.index();
+                let mut list = div()
+                    .id(SharedString::from("toc-list"))
+                    .flex()
+                    .flex_col()
+                    .gap_1();
+                for (position, item) in book.toc().iter().enumerate() {
+                    list = list.child(toc_item_row(position, item, current, palette, cx));
+                }
+                Some(
+                    div()
+                        .id(SharedString::from("toc-panel"))
+                        .w(px(220.))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .overflow_y_scroll()
+                        .child(div().text_sm().text_color(rgb(palette.muted)).child("目次"))
+                        .child(list),
+                )
+            })
+        } else {
+            None
+        };
+
         let progress_bar = div()
             .id(SharedString::from("chapter-progress"))
             .role(Role::ProgressIndicator)
@@ -446,6 +544,7 @@ impl Render for ReaderView {
                     "+" | "=" => view.adjust_font_size(FONT_SIZE_STEP, cx),
                     "-" | "_" => view.adjust_font_size(-FONT_SIZE_STEP, cx),
                     "t" if !modifiers.shift => view.cycle_theme(cx),
+                    "g" if !modifiers.shift => view.toggle_toc(cx),
                     _ => {}
                 }
             }))
@@ -475,10 +574,20 @@ impl Render for ReaderView {
                     .child(next)
                     .child(font_smaller)
                     .child(font_larger)
-                    .child(theme_toggle),
+                    .child(theme_toggle)
+                    .child(toc_toggle),
             )
             .child(progress_bar)
-            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_row()
+                    .gap_4()
+                    .overflow_hidden()
+                    .when_some(toc_panel, |row, panel| row.child(panel))
+                    .child(body),
+            )
     }
 }
 
@@ -652,6 +761,7 @@ mod tests {
                 state: ReaderState::Loaded(Box::new(book)),
                 theme: Theme::Dark,
                 font_size: DEFAULT_FONT_SIZE,
+                toc_open: true,
                 focus_handle: cx.focus_handle(),
             }
         }
@@ -680,6 +790,41 @@ mod tests {
         assert_eq!(current_index(cx), 1);
         cx.simulate_keystrokes("left");
         assert_eq!(current_index(cx), 0);
+    }
+
+    #[gpui::test]
+    fn g_key_toggles_toc_and_toc_lists_chapters(cx: &mut TestAppContext) {
+        let bytes = two_chapter_epub();
+        let (view, cx) = cx.add_window_view(|_, cx| ReaderView::from_bytes(cx, bytes));
+        let focus_handle = cx.update(|_, app| view.read(app).focus_handle.clone());
+        cx.update(|window, app| window.focus(&focus_handle, app));
+
+        let toc_open =
+            |cx: &mut gpui::VisualTestContext| cx.update(|_, app| view.read(app).toc_open);
+        let toc_len = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                view.read(app)
+                    .book()
+                    .expect("テスト用の本が開かれていません")
+                    .toc()
+                    .len()
+            })
+        };
+        assert!(toc_open(cx));
+        assert_eq!(toc_len(cx), 2);
+        cx.simulate_keystrokes("g");
+        assert!(!toc_open(cx));
+        cx.simulate_keystrokes("g");
+        assert!(toc_open(cx));
+
+        view.update(cx, |view, cx| {
+            view.move_to(1, cx);
+            assert_eq!(
+                view.book().expect("本が開かれていません").index(),
+                1,
+                "目次クリック相当の章移動ができませんでした"
+            );
+        });
     }
 
     #[test]

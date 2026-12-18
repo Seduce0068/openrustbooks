@@ -25,7 +25,8 @@ cargo run --locked -- /path/to/book.epub
 ```
 
 画面には書誌情報・章タイトル・本文（プレーンテキスト）、章進捗バー、前の章 / 次の章ボタン、
-文字サイズ（`A-` / `A+`）とテーマ（ダーク / ライト / セピア）の切り替えボタンを表示します。
+文字サイズ（`A-` / `A+`）とテーマ（ダーク / ライト / セピア）の切り替えボタン、
+折りたたみ可能な目次パネル（クリックで章移動）を表示します。
 
 ## キーボード操作
 
@@ -38,6 +39,7 @@ cargo run --locked -- /path/to/book.epub
 | `+` / `=` | 文字サイズを大きくする（12〜32px、2px 刻み） |
 | `-` / `_` | 文字サイズを小さくする（12〜32px、2px 刻み） |
 | `t` | テーマを切り替える（ダーク → ライト → セピア → ダーク） |
+| `g` | 目次パネルの表示を切り替える |
 
 章が 1 章のみの場合はキー操作では移動しません（既存ボタンと同じ can_navigate ガード）。
 ボタンの onclick 挙動は変更していません。
@@ -48,7 +50,8 @@ cargo run --locked -- /path/to/book.epub
 `#[gpui::test]` と `TestAppContext` でウィンドウを生成し、
 `Window::painted_quads()` からラスタライズ前の描画クワッドを検証できます。
 `reader.rs` には描画色・パス未指定時のステータス・2 章 EPUB での左右キー移動
-（0 → 1 → 1 でクランプ → 0）を検証するテストを追加しています。
+（0 → 1 → 1 でクランプ → 0）・`g` キーでの目次開閉を検証するテストを追加しています。
+`book.rs` には目次エントリから章 index を引く純粋ロジックとフォールバックのテストがあります。
 `book.rs` の既存テストは変更していません。
 
 リポジトリ直下から `bash scripts/verify-gpui.sh` でも fmt / check / test / clippy と
@@ -86,7 +89,7 @@ ydotool key -d 50 105:1 105:0
 
 - `cargo fmt --all` / `cargo check --all-targets` /
   `cargo clippy --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`: rc=0
-- `cargo test`: rc=0、**6 passed / 0 failed**（`arrow_keys_move_chapter` を含む）
+- `cargo test`: rc=0、**12 passed / 0 failed**（`arrow_keys_move_chapter` / `g_key_toggles_toc_and_toc_lists_chapters` を含む）
 - OS レベル: 活性化した Window へ `ydotool key -d 50 106:1 106:0` で 1 / 2 → 2 / 2、
   `105:1 105:0` で 2 / 2 → 1 / 2 を `spectacle` + `tesseract` の OCR で確認。
 

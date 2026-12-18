@@ -2,7 +2,7 @@
 //! display strings. Kept free of GPUI types so the behaviour is unit-testable
 //! without a graphics window.
 
-use openrustbooks_core::{EpubBook, EpubMetadata};
+use openrustbooks_core::{EpubBook, EpubChapter, EpubMetadata, EpubTocEntry};
 use std::sync::Arc;
 
 /// Same upper bound as the core reader input gate.
@@ -60,10 +60,65 @@ pub fn previous_index(index: usize) -> usize {
     index.saturating_sub(1)
 }
 
+/// 1 項目分の目次（spine の章 index 付き）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TocItem {
+    pub index: usize,
+    pub title: Arc<str>,
+    pub depth: usize,
+}
+
+/// 目次エントリを spine の chapter index へ対応付ける。
+///
+/// `href` が一致する章だけを残し、目次が空または一致しない場合は全章を
+/// `第 N 章` で補完する（章一覧を常に開けるようにする）。
+pub fn toc_items(
+    entries: &[EpubTocEntry],
+    chapters: &[EpubChapter],
+    titles: &[String],
+) -> Vec<TocItem> {
+    let mut items = Vec::new();
+    for entry in entries {
+        let Some(index) = chapters.iter().position(|ch| ch.href == entry.href) else {
+            continue;
+        };
+        let title = if entry.title.trim().is_empty() {
+            titles
+                .get(index)
+                .filter(|title| !title.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| format!("第 {} 章", index + 1))
+        } else {
+            entry.title.trim().to_string()
+        };
+        items.push(TocItem {
+            index,
+            title: title.into(),
+            depth: entry.depth,
+        });
+    }
+    if items.is_empty() {
+        for (index, title) in titles.iter().enumerate().take(chapters.len()) {
+            let title = if title.trim().is_empty() {
+                format!("第 {} 章", index + 1)
+            } else {
+                title.trim().to_string()
+            };
+            items.push(TocItem {
+                index,
+                title: title.into(),
+                depth: 0,
+            });
+        }
+    }
+    items
+}
+
 /// An opened EPUB plus the currently displayed chapter.
 pub struct OpenedBook {
     book: EpubBook,
     index: usize,
+    toc: Vec<TocItem>,
     // 表示用の文字列は `Arc<str>` で保持する。GPUI の `SharedString` は
     // `From<Arc<str>>` を持つため、描画のたびに `String` を複製せずに
     // 参照カウントの複製だけで子要素へ渡せる（ADR-0366）。
@@ -71,6 +126,28 @@ pub struct OpenedBook {
     authors: Arc<str>,
     chapter_title: Arc<str>,
     text: Arc<str>,
+}
+
+fn build_toc(book: &EpubBook) -> Vec<TocItem> {
+    let chapters = book.chapters();
+    if chapters.is_empty() {
+        return Vec::new();
+    }
+    let entries = book.toc().unwrap_or_default();
+    let titles: Vec<String> =
+        if entries.is_empty() || entries.iter().any(|entry| entry.title.trim().is_empty()) {
+            (0..chapters.len())
+                .map(|index| {
+                    book.chapter_title(index)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| format!("第 {} 章", index + 1))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+    toc_items(&entries, chapters, &titles)
 }
 
 impl OpenedBook {
@@ -82,9 +159,11 @@ impl OpenedBook {
         let book = EpubBook::open_owned(bytes).map_err(|_| OPEN_ERROR)?;
         let title = display_title(book.metadata());
         let authors = display_authors(book.metadata());
+        let toc = build_toc(&book);
         let mut opened = Self {
             book,
             index: 0,
+            toc,
             title: title.into(),
             authors: authors.into(),
             chapter_title: NO_CHAPTERS.into(),
@@ -130,6 +209,9 @@ impl OpenedBook {
     pub fn total(&self) -> usize {
         self.book.chapters().len()
     }
+    pub fn toc(&self) -> &[TocItem] {
+        &self.toc
+    }
     pub fn chapter_title(&self) -> &Arc<str> {
         &self.chapter_title
     }
@@ -173,6 +255,55 @@ mod tests {
         assert_eq!(next_index(2, 3), 2);
         assert_eq!(previous_index(0), 0);
         assert_eq!(previous_index(2), 1);
+    }
+
+    #[test]
+    fn toc_items_map_to_spine_and_fallback_to_chapters() {
+        let chapters = vec![
+            EpubChapter {
+                id: "ch1".into(),
+                href: "OEBPS/ch1.xhtml".into(),
+                media_type: "application/xhtml+xml".into(),
+                linear: true,
+            },
+            EpubChapter {
+                id: "ch2".into(),
+                href: "OEBPS/ch2.xhtml".into(),
+                media_type: "application/xhtml+xml".into(),
+                linear: true,
+            },
+        ];
+        let titles = vec!["第一章".to_string(), "第二章".to_string()];
+        let entries = vec![
+            EpubTocEntry {
+                title: " 第一章 ".into(),
+                href: "OEBPS/ch1.xhtml".into(),
+                fragment: None,
+                depth: 0,
+            },
+            EpubTocEntry {
+                title: "外の章".into(),
+                href: "OEBPS/other.xhtml".into(),
+                fragment: None,
+                depth: 1,
+            },
+            EpubTocEntry {
+                title: "第二章".into(),
+                href: "OEBPS/ch2.xhtml".into(),
+                fragment: None,
+                depth: 0,
+            },
+        ];
+        let items = toc_items(&entries, &chapters, &titles);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].index, 0);
+        assert_eq!(&*items[0].title, "第一章");
+        assert_eq!(items[1].index, 1);
+
+        let fallback = toc_items(&[], &chapters, &titles);
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(&*fallback[0].title, "第一章");
+        assert_eq!(&*fallback[1].title, "第二章");
     }
 
     #[test]
