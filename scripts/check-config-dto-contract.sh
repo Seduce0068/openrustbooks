@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Config DTO の desktop / web 契約を静的に検証する（fail-closed）。
 #
-# desktop/src/commands/config.rs と web/src/lib.rs から struct のフィールド名集合
+# desktop/src/commands/config.rs と web/src/*.rs から struct のフィールド名集合
 # （pub / private の別を問わず）を抽出し、PEER 対応する struct 同士で完全一致を
 # 検査する。未知フィールド・欠落フィールド・struct 名の消失・重複定義は失敗。
 #
@@ -38,7 +38,8 @@ root = Path(sys.argv[1])
 errors: list[str] = []
 
 DESKTOP = "desktop/src/commands/config.rs"
-WEB = "web/src/lib.rs"
+WEB = "web/src/*.rs"
+WEB_DIR = "web/src"
 CORE = "core/src/config.rs"
 
 STRUCT_RE = re.compile(
@@ -55,6 +56,23 @@ def read(rel: str) -> str | None:
     except (OSError, UnicodeDecodeError) as exc:
         errors.append(f"{rel} を読み込めません: {exc}")
         return None
+
+
+def read_web() -> str | None:
+    web_dir = root / WEB_DIR
+    if not web_dir.is_dir():
+        errors.append(f"{WEB_DIR} はディレクトリではありません")
+        return None
+    paths = sorted(web_dir.rglob("*.rs"), key=lambda path: path.as_posix())
+    if not paths:
+        errors.append(f"{WEB_DIR} 配下に .rs ファイルがありません")
+        return None
+    chunks: list[str] = []
+    for path in paths:
+        text = read(path.relative_to(root).as_posix())
+        if text is not None:
+            chunks.append(text)
+    return "\n".join(chunks)
 
 
 def parse_structs(text: str, rel: str, expected: set[str]) -> dict[str, set[str]]:
@@ -149,7 +167,7 @@ for desktop_name, web_name, desktop_rel, _ in PEERS:
 
 sources: dict[str, dict[str, set[str]]] = {}
 for rel, expected in expected_by_rel.items():
-    text = read(rel)
+    text = read_web() if rel == WEB else read(rel)
     sources[rel] = {} if text is None else parse_structs(text, rel, expected)
 
 for desktop_name, web_name, desktop_rel, one_sided in PEERS:

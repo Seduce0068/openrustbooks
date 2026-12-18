@@ -33,6 +33,52 @@ fn script_dir() -> PathBuf {
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn read_web_sources(root: &std::path::Path, errors: &mut Vec<String>) -> Option<String> {
+    let web_dir = root.join("web/src");
+    if !web_dir.is_dir() {
+        errors.push("web/src はディレクトリではありません".to_string());
+        return None;
+    }
+    let mut paths = Vec::new();
+    if let Err(err) = collect_rs_files(&web_dir, &mut paths) {
+        errors.push(format!("web/src を読み込めません: {}", err));
+        return None;
+    }
+    paths.sort();
+    if paths.is_empty() {
+        errors.push("web/src 配下に .rs ファイルがありません".to_string());
+        return None;
+    }
+    let mut chunks = Vec::new();
+    for path in paths {
+        match fs::read_to_string(&path) {
+            Ok(text) => chunks.push(text),
+            Err(err) => {
+                let rel = path
+                    .strip_prefix(root)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| path.display().to_string());
+                errors.push(format!("{} を読み込めません: {}", rel, err));
+            }
+        }
+    }
+    Some(chunks.join("\n"))
+}
+
 const ALLOWED_COMMANDS: [&str; 8] = [
     "get_config",
     "update_config_patch",
@@ -252,17 +298,18 @@ fn main() -> ExitCode {
     }
 
     let mut errors: Vec<String> = Vec::new();
-    let web_rel = "web/src/lib.rs";
+    let web_label = "web/src/*.rs";
     let main_rel = "desktop/src/main.rs";
 
-    // --- web/src/lib.rs: 設定画面の IPC 呼び出し ---
-    match fs::read_to_string(root.join(web_rel)) {
-        Err(err) => errors.push(format!("{} を読み込めません: {}", web_rel, err)),
-        Ok(web_rs) => {
+    // --- web/src/*.rs: 設定画面の IPC 呼び出し ---
+    match read_web_sources(&root, &mut errors) {
+        None => {}
+        Some(web_rs) => {
             let found: BTreeSet<String> = find_invoke_commands(&web_rs).into_iter().collect();
             if found.is_empty() {
                 errors.push(format!(
-                    "web/src/lib.rs に設定画面用の invoke 呼び出しが見つかりません (期待: {})",
+                    "{} に設定画面用の invoke 呼び出しが見つかりません (期待: {})",
+                    web_label,
                     join_sorted(ALLOWED_COMMANDS.iter().copied())
                 ));
             }
@@ -274,7 +321,8 @@ fn main() -> ExitCode {
                 .collect();
             if !missing.is_empty() {
                 errors.push(format!(
-                    "web/src/lib.rs に許可 command の呼び出しがありません: {}",
+                    "{} に許可 command の呼び出しがありません: {}",
+                    web_label,
                     join_sorted(missing.iter().copied())
                 ));
             }
@@ -285,15 +333,17 @@ fn main() -> ExitCode {
                 .collect();
             if !extra.is_empty() {
                 errors.push(format!(
-                    "web/src/lib.rs に許可されていない command 呼び出しがあります: {}",
+                    "{} に許可されていない command 呼び出しがあります: {}",
+                    web_label,
                     join_sorted(extra.iter().copied())
                 ));
             }
 
             if web_rs.contains("plugin:") {
-                errors.push(
-                    "web/src/lib.rs に plugin: 参照（Tauri plugin invoke）が存在します".to_string(),
-                );
+                errors.push(format!(
+                    "{} に plugin: 参照（Tauri plugin invoke）が存在します",
+                    web_label
+                ));
             }
 
             let updater_patterns: [(&str, &str, fn(&str) -> bool); 5] = [
@@ -312,7 +362,8 @@ fn main() -> ExitCode {
             for (label, pattern, matcher) in updater_patterns {
                 if matcher(&web_rs) {
                     errors.push(format!(
-                        "web/src/lib.rs に更新チェック呼び出しがあります ({}, pattern={})",
+                        "{} に更新チェック呼び出しがあります ({}, pattern={})",
+                        web_label,
                         label,
                         py_repr_str(pattern)
                     ));

@@ -3,7 +3,7 @@
 
 // Config DTO の desktop / web 契約を静的に検証する（fail-closed）。
 //
-// desktop/src/commands/config.rs と web/src/lib.rs から struct のフィールド名集合
+// desktop/src/commands/config.rs と web/src/*.rs から struct のフィールド名集合
 // （pub / private の別を問わず）を抽出し、PEER 対応する struct 同士で完全一致を検査する。
 // 未知フィールド・欠落フィールド・struct 名の消失・重複定義は失敗。
 // 第 1 引数で repo root を差し替えられる（負向 test 用）。
@@ -32,6 +32,52 @@ fn script_dir() -> PathBuf {
         }
     }
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn read_web_sources(root: &std::path::Path, errors: &mut Vec<String>) -> Option<String> {
+    let web_dir = root.join("web/src");
+    if !web_dir.is_dir() {
+        errors.push("web/src はディレクトリではありません".to_string());
+        return None;
+    }
+    let mut paths = Vec::new();
+    if let Err(err) = collect_rs_files(&web_dir, &mut paths) {
+        errors.push(format!("web/src を読み込めません: {}", err));
+        return None;
+    }
+    paths.sort();
+    if paths.is_empty() {
+        errors.push("web/src 配下に .rs ファイルがありません".to_string());
+        return None;
+    }
+    let mut chunks = Vec::new();
+    for path in paths {
+        match fs::read_to_string(&path) {
+            Ok(text) => chunks.push(text),
+            Err(err) => {
+                let rel = path
+                    .strip_prefix(root)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| path.display().to_string());
+                errors.push(format!("{} を読み込めません: {}", rel, err));
+            }
+        }
+    }
+    Some(chunks.join("\n"))
 }
 
 fn starts_with_chars(chars: &[char], pos: usize, prefix: &str) -> bool {
@@ -385,7 +431,7 @@ fn main() -> ExitCode {
     }
 
     let mut errors: Vec<String> = Vec::new();
-    const WEB: &str = "web/src/lib.rs";
+    const WEB: &str = "web/src/*.rs";
 
     let peers = peers();
 
@@ -408,11 +454,18 @@ fn main() -> ExitCode {
 
     let mut sources: Vec<(String, Vec<(String, BTreeSet<String>)>)> = Vec::new();
     for (rel, expected) in &expected_by_rel {
-        let parsed = match fs::read_to_string(root.join(rel)) {
-            Ok(text) => parse_structs(&text, rel, expected, &mut errors),
-            Err(err) => {
-                errors.push(format!("{} を読み込めません: {}", rel, err));
-                Vec::new()
+        let parsed = if rel == WEB {
+            match read_web_sources(&root, &mut errors) {
+                Some(text) => parse_structs(&text, rel, expected, &mut errors),
+                None => Vec::new(),
+            }
+        } else {
+            match fs::read_to_string(root.join(rel)) {
+                Ok(text) => parse_structs(&text, rel, expected, &mut errors),
+                Err(err) => {
+                    errors.push(format!("{} を読み込めません: {}", rel, err));
+                    Vec::new()
+                }
             }
         };
         sources.push((rel.clone(), parsed));

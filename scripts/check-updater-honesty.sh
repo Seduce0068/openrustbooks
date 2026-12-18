@@ -32,6 +32,23 @@ def read_text(rel: str) -> str | None:
         return None
 
 
+def read_web_sources() -> str | None:
+    web_dir = root / "web/src"
+    if not web_dir.is_dir():
+        errors.append("web/src はディレクトリではありません")
+        return None
+    paths = sorted(web_dir.rglob("*.rs"), key=lambda path: path.as_posix())
+    if not paths:
+        errors.append("web/src 配下に .rs ファイルがありません")
+        return None
+    chunks: list[str] = []
+    for path in paths:
+        text = read_text(path.relative_to(root).as_posix())
+        if text is not None:
+            chunks.append(text)
+    return "\n".join(chunks)
+
+
 # --- desktop/src/main.rs: updater plugin は未登録で check 呼び出しも無い -------------
 main_rs = read_text("desktop/src/main.rs")
 if main_rs is not None:
@@ -71,14 +88,15 @@ if conf_text is not None:
         elif updater is not None:
             errors.append("desktop/tauri.conf.json の plugins.updater が辞書型ではありません")
 
-# --- web/src/lib.rs: 固定文言があり editable input が無い ------------------------
-web_rs = read_text("web/src/lib.rs")
+# --- web/src/*.rs: 固定文言があり editable input が無い -------------------------
+WEB_SOURCES_LABEL = "web/src/*.rs"
+web_rs = read_web_sources()
 if web_rs is not None:
     if "更新確認: 未配線" not in web_rs:
-        errors.append("web/src/lib.rs に固定文言『更新確認: 未配線』がありません")
+        errors.append(f"{WEB_SOURCES_LABEL} に固定文言『更新確認: 未配線』がありません")
     if 'id="settings-check-updates"' in web_rs:
         errors.append(
-            'web/src/lib.rs に editable な id="settings-check-updates" が存在します'
+            f'{WEB_SOURCES_LABEL} に editable な id="settings-check-updates" が存在します'
         )
 
     # updater の実事実は plugin 未登録（ADR-0282）。旧 ADR-0277 の
@@ -86,12 +104,12 @@ if web_rs is not None:
     # fail-closed で検出する。表記ゆれ（「の」/ 空白）も誤逃げしない。
     if re.search(r"plugin\s*の?\s*初期化のみ", web_rs) is not None:
         errors.append(
-            "web/src/lib.rs に陳腐化した updater コメント『plugin 初期化のみ』が"
+            f"{WEB_SOURCES_LABEL} に陳腐化した updater コメント『plugin 初期化のみ』が"
             "あります（実事実は plugin 未登録）"
         )
     if re.search(r"plugin\s*(?:の|が)?\s*未登録", web_rs) is None:
         errors.append(
-            "web/src/lib.rs に updater の実事実コメント『plugin 未登録』がありません"
+            f"{WEB_SOURCES_LABEL} に updater の実事実コメント『plugin 未登録』がありません"
         )
 
 # --- desktop/src/commands/config.rs: 現在値復元が残っている ----------------------
