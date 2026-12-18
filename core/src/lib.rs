@@ -17,6 +17,7 @@ pub mod markdown;
 pub mod sanitize;
 pub mod wasm;
 pub mod web_novel;
+pub mod web_novel_reader;
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm::*;
@@ -36,6 +37,10 @@ pub use web_novel::{
     PoliteFetchPolicy, WebNovelError, WritingDirection, build_epub3_bytes,
     convert_aozora_ruby_to_html, extract_text_from_local_html, is_auto_fetch_denied_host,
     split_novel_chapters,
+};
+pub use web_novel_reader::{
+    WnrCsvRow, WnrImportError, WnrZipLimits, build_wnr_epub3_bytes, build_wnr_epub3_from_chapters,
+    extract_wnr_episode_body, extract_wnr_episode_zip, parse_wnr_csv,
 };
 
 /// Initialize the core library (logging, panic hook for Wasm, etc.)
