@@ -7,10 +7,11 @@ use crate::converter::{event_input_value, set_pending_local_epub};
 #[cfg(target_arch = "wasm32")]
 use crate::converter::{local_file_title, web_novel_filename};
 use crate::storage_bookshelf::{
-    BookshelfItem, BookshelfSortOrder, BookshelfViewMode, add_tag_to_item, collect_all_tags,
-    filter_and_sort_bookshelf, get_cached_bookshelf_epub, has_cached_bookshelf_epub,
-    load_bookshelf, load_bookshelf_view_mode, remove_cached_bookshelf_epub, remove_tag_from_item,
-    save_bookshelf, save_bookshelf_view_mode, validate_web_novel_url_input,
+    BackupImportLimit, BookshelfItem, BookshelfSortOrder, BookshelfViewMode, add_tag_to_item,
+    collect_all_tags, filter_and_sort_bookshelf, get_cached_bookshelf_epub,
+    has_cached_bookshelf_epub, load_backup_import_limit, load_bookshelf, load_bookshelf_view_mode,
+    remove_cached_bookshelf_epub, remove_tag_from_item, save_backup_import_limit, save_bookshelf,
+    save_bookshelf_view_mode, validate_web_novel_url_input,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::storage_bookshelf::{
@@ -64,16 +65,15 @@ fn format_last_opened(_ts: f64) -> String {
 #[cfg(target_arch = "wasm32")]
 fn handle_backup_file_selection(
     event: web_sys::Event,
+    import_limit: BackupImportLimit,
     items: ReadSignal<Vec<BookshelfItem>>,
     set_items: WriteSignal<Vec<BookshelfItem>>,
     set_status: WriteSignal<String>,
 ) {
     use js_sys::Uint8Array;
-    use openrustbooks_core::novel_archive::{
-        BackupImportReport, MAX_BACKUP_JSON_BYTES, MAX_BACKUP_ZIP_BYTES,
-    };
+    use openrustbooks_core::novel_archive::BackupImportReport;
     use openrustbooks_core::wasm::{
-        import_web_novel_backup_json_wasm, import_web_novel_backup_zip_wasm,
+        import_web_novel_backup_json_with_limit_wasm, import_web_novel_backup_zip_with_limit_wasm,
     };
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -99,15 +99,18 @@ fn handle_backup_file_selection(
         return;
     }
 
-    let max_bytes = if is_json {
-        MAX_BACKUP_JSON_BYTES
-    } else {
-        MAX_BACKUP_ZIP_BYTES
-    };
-    if !file.size().is_finite() || file.size() > max_bytes as f64 {
-        let max_mib = max_bytes / (1024 * 1024);
+    let max_bytes = import_limit.max_bytes();
+    let max_mib = import_limit.max_mib();
+    if !file.size().is_finite() {
+        set_status.set("バックアップファイルのサイズを取得できませんでした。".to_string());
+        return;
+    }
+    if let Some(limit) = max_bytes
+        && file.size() > limit as f64
+    {
+        let label_mib = max_mib.unwrap_or(0);
         set_status.set(format!(
-            "バックアップファイルが大きすぎます（上限: {max_mib} MiB）。"
+            "バックアップファイルが大きすぎます（上限: {label_mib} MiB）。"
         ));
         return;
     }
@@ -123,18 +126,23 @@ fn handle_backup_file_selection(
             }
         };
         let bytes = Uint8Array::new(&buffer).to_vec();
-        if bytes.len() > max_bytes {
-            let max_mib = max_bytes / (1024 * 1024);
+        if let Some(limit) = max_bytes
+            && bytes.len() > limit
+        {
+            let label_mib = max_mib.unwrap_or(0);
             set_status.set(format!(
-                "バックアップファイルが大きすぎます（上限: {max_mib} MiB）。"
+                "バックアップファイルが大きすぎます（上限: {label_mib} MiB）。"
             ));
             return;
         }
 
         let vertical = crate::reader_settings::load_settings().vertical;
+        let max_bytes_js = max_bytes.map(|b| b as f64);
         let wasm_result = if is_json {
             match std::str::from_utf8(&bytes) {
-                Ok(text) => import_web_novel_backup_json_wasm(text, vertical),
+                Ok(text) => {
+                    import_web_novel_backup_json_with_limit_wasm(text, vertical, max_bytes_js)
+                }
                 Err(_) => {
                     set_status
                         .set("JSON ファイルを UTF-8 として読み取れませんでした。".to_string());
@@ -143,7 +151,12 @@ fn handle_backup_file_selection(
             }
         } else {
             let fallback_title = local_file_title(&filename);
-            import_web_novel_backup_zip_wasm(&bytes, &fallback_title, vertical)
+            import_web_novel_backup_zip_with_limit_wasm(
+                &bytes,
+                &fallback_title,
+                vertical,
+                max_bytes_js,
+            )
         };
 
         let js_report = match wasm_result {
@@ -210,6 +223,7 @@ fn handle_backup_file_selection(
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_backup_file_selection(
     _event: web_sys::Event,
+    _import_limit: BackupImportLimit,
     _items: ReadSignal<Vec<BookshelfItem>>,
     _set_items: WriteSignal<Vec<BookshelfItem>>,
     set_status: WriteSignal<String>,
@@ -606,6 +620,12 @@ pub(crate) fn Bookshelf() -> impl IntoView {
     let navigate = use_navigate();
     let (items, set_items) = signal(load_bookshelf());
     let (view_mode, set_view_mode) = signal(load_bookshelf_view_mode());
+    let initial_import_limit = load_backup_import_limit();
+    let (import_limit, set_import_limit) = signal(initial_import_limit);
+    let (custom_mib_input, set_custom_mib_input) = signal(match initial_import_limit {
+        BackupImportLimit::Custom(mib) => mib.to_string(),
+        _ => "128".to_string(),
+    });
     let (query, set_query) = signal(String::new());
     let (favorites_only, set_favorites_only) = signal(false);
     let (active_tag, set_active_tag) = signal::<Option<String>>(None);
@@ -745,18 +765,109 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                         </button>
                     </div>
 
-                    <label class="btn btn-primary bookshelf-import-label" for="bookshelf-backup-import">
-                        "バックアップ取込（JSON / ZIP）"
-                    </label>
-                    <input
-                        id="bookshelf-backup-import"
-                        class="visually-hidden"
-                        type="file"
-                        accept=".json,.zip,application/json,application/zip"
-                        on:change=move |ev| handle_backup_file_selection(ev, items, set_items, set_status)
-                    />
+                    <div class="bookshelf-import-controls">
+                        <label class="bookshelf-import-limit-label" for="bookshelf-import-limit">
+                            <span>"取り込み上限"</span>
+                            <select
+                                id="bookshelf-import-limit"
+                                class="bookshelf-import-limit-select"
+                                prop:value=move || import_limit.get().select_value()
+                                on:change=move |ev| {
+                                    let val = event_input_value(&ev);
+                                    let custom_mib = BackupImportLimit::parse_custom_mib(
+                                        &custom_mib_input.get_untracked(),
+                                    )
+                                    .unwrap_or(128);
+                                    let next =
+                                        BackupImportLimit::from_select_value(&val, custom_mib);
+                                    set_import_limit.set(next);
+                                    save_backup_import_limit(next);
+                                }
+                            >
+                                <option value="64">"64 MiB（標準）"</option>
+                                <option value="256">"256 MiB（大きめ）"</option>
+                                <option value="512">"512 MiB（大容量）"</option>
+                                <option value="1024">"1 GiB"</option>
+                                <option value="unlimited">"制限なし（自己責任）"</option>
+                                <option value="custom">"カスタム（MiB 指定）"</option>
+                            </select>
+                        </label>
+
+                        <Show when=move || matches!(import_limit.get(), BackupImportLimit::Custom(_))>
+                            <label
+                                class="bookshelf-import-custom-label"
+                                for="bookshelf-import-limit-custom"
+                            >
+                                <input
+                                    id="bookshelf-import-limit-custom"
+                                    class="bookshelf-import-custom-input"
+                                    type="number"
+                                    inputmode="numeric"
+                                    min="1"
+                                    max="4096"
+                                    step="1"
+                                    aria-label="カスタム取り込み上限（MiB）"
+                                    prop:value=move || custom_mib_input.get()
+                                    on:input=move |ev| {
+                                        let raw = event_input_value(&ev);
+                                        set_custom_mib_input.set(raw.clone());
+                                        if let Some(mib) = BackupImportLimit::parse_custom_mib(&raw)
+                                        {
+                                            let next = BackupImportLimit::Custom(mib);
+                                            set_import_limit.set(next);
+                                            save_backup_import_limit(next);
+                                        }
+                                    }
+                                    on:change=move |ev| {
+                                        let raw = event_input_value(&ev);
+                                        if let Some(mib) = BackupImportLimit::parse_custom_mib(&raw)
+                                        {
+                                            let next = BackupImportLimit::Custom(mib);
+                                            set_custom_mib_input.set(mib.to_string());
+                                            set_import_limit.set(next);
+                                            save_backup_import_limit(next);
+                                        } else if let BackupImportLimit::Custom(current) =
+                                            import_limit.get_untracked()
+                                        {
+                                            set_custom_mib_input.set(current.to_string());
+                                        }
+                                    }
+                                />
+                                <span>"MiB"</span>
+                            </label>
+                        </Show>
+
+                        <label class="btn btn-primary bookshelf-import-label" for="bookshelf-backup-import">
+                            "バックアップ取込（JSON / ZIP）"
+                        </label>
+                        <input
+                            id="bookshelf-backup-import"
+                            class="visually-hidden"
+                            type="file"
+                            accept=".json,.zip,application/json,application/zip"
+                            on:change=move |ev| {
+                                handle_backup_file_selection(
+                                    ev,
+                                    import_limit.get_untracked(),
+                                    items,
+                                    set_items,
+                                    set_status,
+                                )
+                            }
+                        />
+                    </div>
                 </div>
             </div>
+
+            <Show when=move || import_limit.get().needs_memory_warning()>
+                <p
+                    id="bookshelf-import-limit-warning"
+                    class="bookshelf-import-warning"
+                    role="note"
+                >
+                    "注意: 256 MiB 以上または「制限なし」を選択中は、端末メモリや WASM / WebView の上限を超えるファイルで読み込みが失敗する場合があります。"
+                </p>
+            </Show>
 
             <form
                 id="bookshelf-url-form"

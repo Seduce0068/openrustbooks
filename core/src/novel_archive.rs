@@ -767,15 +767,50 @@ fn parse_single_backup_book(
     })
 }
 
+/// バックアップ入力の許容サイズ上限に応じて ZIP 展開上限をスケーリングする。
+///
+/// `max_bytes` が `None`（無制限）の場合でも `max_entries` とパス検証は維持し、
+/// 構造的安全性（パストラバーサル拒否・エントリ数制限）を保つ。
+fn archive_limits_for_backup_max_bytes(max_bytes: Option<usize>) -> ArchiveImportLimits {
+    let default = ArchiveImportLimits::default();
+    match max_bytes {
+        Some(limit) => {
+            let scaled = (limit as u64).saturating_mul(4);
+            ArchiveImportLimits {
+                max_entries: default.max_entries,
+                max_entry_bytes: scaled.max(default.max_entry_bytes),
+                max_total_bytes: scaled.max(default.max_total_bytes),
+            }
+        }
+        None => ArchiveImportLimits {
+            max_entries: default.max_entries,
+            max_entry_bytes: u64::MAX,
+            max_total_bytes: u64::MAX,
+        },
+    }
+}
+
 /// WebNovelReader 互換 JSON バックアップを解析し、書籍データと EPUB3 バイト列を返す。
 pub fn import_web_novel_backup_json(
     raw: &str,
     vertical: bool,
 ) -> Result<BackupImportReport, NovelArchiveError> {
-    if raw.len() > MAX_BACKUP_JSON_BYTES {
-        return Err(NovelArchiveError::JsonTooLarge {
-            max: MAX_BACKUP_JSON_BYTES,
-        });
+    import_web_novel_backup_json_with_limit(raw, vertical, Some(MAX_BACKUP_JSON_BYTES))
+}
+
+/// 任意のサイズ上限を指定して WebNovelReader 互換 JSON バックアップを解析する。
+///
+/// `max_bytes` が `Some(limit)` の場合は `limit` バイト超過を拒否する。
+/// `None` の場合はサイズ上限チェックを行わないが、構文・作品数・章数など構造的安全性チェックは維持する。
+pub fn import_web_novel_backup_json_with_limit(
+    raw: &str,
+    vertical: bool,
+    max_bytes: Option<usize>,
+) -> Result<BackupImportReport, NovelArchiveError> {
+    if let Some(limit) = max_bytes
+        && raw.len() > limit
+    {
+        return Err(NovelArchiveError::JsonTooLarge { max: limit });
     }
     let parsed: Value = serde_json::from_str(raw)
         .map_err(|_| NovelArchiveError::InvalidJson("JSON 構文が不正です".to_string()))?;
@@ -847,13 +882,34 @@ pub fn import_web_novel_backup_zip(
     fallback_title: &str,
     vertical: bool,
 ) -> Result<BackupImportReport, NovelArchiveError> {
-    if bytes.len() > MAX_BACKUP_ZIP_BYTES {
-        return Err(NovelArchiveError::ZipTooLarge {
-            max: MAX_BACKUP_ZIP_BYTES,
-        });
+    import_web_novel_backup_zip_with_limit(
+        bytes,
+        fallback_title,
+        vertical,
+        Some(MAX_BACKUP_ZIP_BYTES),
+    )
+}
+
+/// 任意のサイズ上限を指定して WebNovelReader 互換 ZIP バックアップを解析する。
+///
+/// `max_bytes` に連動して ZIP 展開上限（`ArchiveImportLimits` の `max_total_bytes` /
+/// `max_entry_bytes`）および内包 JSON のサイズ上限をスケーリングする。
+/// `None` の場合はサイズ制限を解除するが、パストラバーサル拒否・エントリ数制限など構造的安全性チェックは維持する。
+pub fn import_web_novel_backup_zip_with_limit(
+    bytes: &[u8],
+    fallback_title: &str,
+    vertical: bool,
+    max_bytes: Option<usize>,
+) -> Result<BackupImportReport, NovelArchiveError> {
+    if let Some(limit) = max_bytes
+        && bytes.len() > limit
+    {
+        return Err(NovelArchiveError::ZipTooLarge { max: limit });
     }
 
-    let limits = ArchiveImportLimits::default();
+    let limits = archive_limits_for_backup_max_bytes(max_bytes);
+    let inner_json_limit =
+        max_bytes.map(|limit| limit.saturating_mul(4).max(MAX_BACKUP_JSON_BYTES));
     let direction = if vertical {
         WritingDirection::VerticalRtl
     } else {
@@ -916,25 +972,27 @@ pub fn import_web_novel_backup_zip(
     // 1. ZIP 内の JSON バックアップ
     for (name, data) in json_payloads {
         match std::str::from_utf8(&data) {
-            Ok(text) => match import_web_novel_backup_json(text, vertical) {
-                Ok(mut sub) => {
-                    if report.books.len() + sub.books.len() > MAX_BACKUP_BOOKS {
-                        return Err(NovelArchiveError::TooManyBooks {
-                            actual: report.books.len() + sub.books.len(),
-                            max: MAX_BACKUP_BOOKS,
-                        });
+            Ok(text) => {
+                match import_web_novel_backup_json_with_limit(text, vertical, inner_json_limit) {
+                    Ok(mut sub) => {
+                        if report.books.len() + sub.books.len() > MAX_BACKUP_BOOKS {
+                            return Err(NovelArchiveError::TooManyBooks {
+                                actual: report.books.len() + sub.books.len(),
+                                max: MAX_BACKUP_BOOKS,
+                            });
+                        }
+                        report.books.append(&mut sub.books);
+                        report.failed_count += sub.failed_count;
+                        for err in sub.errors {
+                            push_bounded_error(&mut report.errors, err);
+                        }
                     }
-                    report.books.append(&mut sub.books);
-                    report.failed_count += sub.failed_count;
-                    for err in sub.errors {
-                        push_bounded_error(&mut report.errors, err);
+                    Err(err) => {
+                        report.failed_count += 1;
+                        push_bounded_error(&mut report.errors, format!("{name}: {err}"));
                     }
                 }
-                Err(err) => {
-                    report.failed_count += 1;
-                    push_bounded_error(&mut report.errors, format!("{name}: {err}"));
-                }
-            },
+            }
             Err(_) => {
                 report.failed_count += 1;
                 push_bounded_error(
@@ -1289,5 +1347,79 @@ mod tests {
         assert_eq!(csv_report.books[0].title, "CSV作品");
         assert_eq!(csv_report.books[0].tags, vec!["異世界".to_string()]);
         assert_eq!(csv_report.books[0].progress_percent, 80);
+    }
+
+    #[test]
+    fn import_web_novel_backup_json_with_limit_enforces_custom_and_unlimited_modes() {
+        let raw = r#"[{"title":"上限テスト","author":"著者","chapters":[{"title":"1","body":"本文テスト"}]}]"#;
+        let exact_len = raw.len();
+
+        let ok = import_web_novel_backup_json_with_limit(raw, false, Some(exact_len))
+            .expect("exact limit should succeed");
+        assert_eq!(ok.books.len(), 1);
+        assert_eq!(ok.books[0].title, "上限テスト");
+
+        assert!(matches!(
+            import_web_novel_backup_json_with_limit(raw, false, Some(exact_len - 1)),
+            Err(NovelArchiveError::JsonTooLarge { max }) if max == exact_len - 1
+        ));
+
+        let unlimited = import_web_novel_backup_json_with_limit(raw, false, None)
+            .expect("unlimited mode should succeed");
+        assert_eq!(unlimited.books.len(), 1);
+    }
+
+    #[test]
+    fn import_web_novel_backup_zip_with_limit_enforces_custom_unlimited_and_safety() {
+        let zip_bytes = make_zip(&[(
+            "backup.json",
+            r#"[{"title":"ZIP上限テスト","author":"著者","chapters":[{"title":"1","body":"本文"}]}]"#
+                .as_bytes(),
+        )]);
+        let exact_len = zip_bytes.len();
+
+        let ok =
+            import_web_novel_backup_zip_with_limit(&zip_bytes, "fallback", false, Some(exact_len))
+                .expect("exact zip limit should succeed");
+        assert_eq!(ok.books.len(), 1);
+        assert_eq!(ok.books[0].title, "ZIP上限テスト");
+
+        assert!(matches!(
+            import_web_novel_backup_zip_with_limit(
+                &zip_bytes,
+                "fallback",
+                false,
+                Some(exact_len - 1),
+            ),
+            Err(NovelArchiveError::ZipTooLarge { max }) if max == exact_len - 1
+        ));
+
+        let unlimited = import_web_novel_backup_zip_with_limit(&zip_bytes, "fallback", false, None)
+            .expect("unlimited zip should succeed");
+        assert_eq!(unlimited.books.len(), 1);
+
+        let traversal = make_zip(&[("../evil.json", b"[]")]);
+        assert!(matches!(
+            import_web_novel_backup_zip_with_limit(&traversal, "fallback", false, None),
+            Err(NovelArchiveError::UnsafePath(_))
+        ));
+    }
+
+    #[test]
+    fn archive_limits_for_backup_max_bytes_scales_expansion_limits() {
+        let default = ArchiveImportLimits::default();
+        let scaled_256 = archive_limits_for_backup_max_bytes(Some(256 * 1024 * 1024));
+        assert_eq!(scaled_256.max_entries, default.max_entries);
+        assert_eq!(scaled_256.max_total_bytes, 1024 * 1024 * 1024);
+        assert_eq!(scaled_256.max_entry_bytes, 1024 * 1024 * 1024);
+
+        let small = archive_limits_for_backup_max_bytes(Some(1024));
+        assert_eq!(small.max_total_bytes, default.max_total_bytes);
+        assert_eq!(small.max_entry_bytes, default.max_entry_bytes);
+
+        let unlimited = archive_limits_for_backup_max_bytes(None);
+        assert_eq!(unlimited.max_entries, default.max_entries);
+        assert_eq!(unlimited.max_total_bytes, u64::MAX);
+        assert_eq!(unlimited.max_entry_bytes, u64::MAX);
     }
 }

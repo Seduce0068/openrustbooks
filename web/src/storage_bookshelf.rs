@@ -13,6 +13,23 @@ pub(crate) const BOOKSHELF_KEY: &str = "openrustbooks:bookshelf";
 #[cfg(target_arch = "wasm32")]
 const BOOKSHELF_VIEW_MODE_KEY: &str = "openrustbooks:bookshelf:viewMode";
 
+/// バックアップ取り込みサイズ上限設定を保存する localStorage キー。
+#[cfg(target_arch = "wasm32")]
+const BACKUP_IMPORT_LIMIT_KEY: &str = "openrustbooks:bookshelf:backupImportLimit";
+
+/// 1 MiB のバイト数。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const MIB_BYTES: usize = 1024 * 1024;
+
+/// カスタム取り込み上限の最小 MiB 値。
+pub(crate) const MIN_CUSTOM_BACKUP_IMPORT_LIMIT_MIB: u32 = 1;
+
+/// カスタム取り込み上限の最大 MiB 値（wasm32 の 4 GiB アドレス空間に収める）。
+pub(crate) const MAX_CUSTOM_BACKUP_IMPORT_LIMIT_MIB: u32 = 4096;
+
+/// メモリ注意書きを表示するしきい値（MiB）。
+const MEMORY_WARNING_THRESHOLD_MIB: u32 = 256;
+
 /// 本棚に保持する最大アイテム数（localStorage 容量保護）。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const MAX_BOOKSHELF_ITEMS: usize = 500;
@@ -27,9 +44,134 @@ pub(crate) const MAX_TAGS_PER_BOOK: usize = 20;
 /// 1 タグの最大文字数。
 pub(crate) const MAX_TAG_CHARS: usize = 40;
 
-/// セッション内 EPUB キャッシュの合計サイズ上限（64 MiB）。
-#[cfg(target_arch = "wasm32")]
+/// セッション内 EPUB キャッシュの合計サイズ下限（64 MiB）。
+#[cfg(any(target_arch = "wasm32", test))]
 const MAX_CACHED_EPUB_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+/// WebNovelReader バックアップ取り込みのサイズ上限設定。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BackupImportLimit {
+    #[default]
+    Mib64,
+    Mib256,
+    Mib512,
+    Gib1,
+    Unlimited,
+    Custom(u32),
+}
+
+impl BackupImportLimit {
+    /// セレクタの `value` 属性値を返す。
+    pub(crate) fn select_value(self) -> &'static str {
+        match self {
+            Self::Mib64 => "64",
+            Self::Mib256 => "256",
+            Self::Mib512 => "512",
+            Self::Gib1 => "1024",
+            Self::Unlimited => "unlimited",
+            Self::Custom(_) => "custom",
+        }
+    }
+
+    /// セレクタの `value` とカスタム MiB 値から設定を組み立てる。
+    pub(crate) fn from_select_value(value: &str, custom_mib: u32) -> Self {
+        match value.trim() {
+            "256" => Self::Mib256,
+            "512" => Self::Mib512,
+            "1024" => Self::Gib1,
+            "unlimited" => Self::Unlimited,
+            "custom" => Self::Custom(Self::clamp_custom_mib(custom_mib)),
+            _ => Self::Mib64,
+        }
+    }
+
+    /// localStorage 永続化用の文字列へ変換する。
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn to_storage_string(self) -> String {
+        match self {
+            Self::Mib64 => "64".to_string(),
+            Self::Mib256 => "256".to_string(),
+            Self::Mib512 => "512".to_string(),
+            Self::Gib1 => "1024".to_string(),
+            Self::Unlimited => "unlimited".to_string(),
+            Self::Custom(mib) => format!("custom:{}", Self::clamp_custom_mib(mib)),
+        }
+    }
+
+    /// localStorage の保存値から復元する（不正値・未知値は標準 64 MiB へフォールバック）。
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn from_storage_str(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        match trimmed {
+            "64" => Self::Mib64,
+            "256" => Self::Mib256,
+            "512" => Self::Mib512,
+            "1024" => Self::Gib1,
+            "unlimited" => Self::Unlimited,
+            _ => trimmed
+                .strip_prefix("custom:")
+                .and_then(Self::parse_custom_mib)
+                .map(Self::Custom)
+                .unwrap_or(Self::Mib64),
+        }
+    }
+
+    /// カスタム MiB 入力文字列を検証・パースする。
+    pub(crate) fn parse_custom_mib(raw: &str) -> Option<u32> {
+        let mib = raw.trim().parse::<u32>().ok()?;
+        if (MIN_CUSTOM_BACKUP_IMPORT_LIMIT_MIB..=MAX_CUSTOM_BACKUP_IMPORT_LIMIT_MIB).contains(&mib)
+        {
+            Some(mib)
+        } else {
+            None
+        }
+    }
+
+    fn clamp_custom_mib(mib: u32) -> u32 {
+        mib.clamp(
+            MIN_CUSTOM_BACKUP_IMPORT_LIMIT_MIB,
+            MAX_CUSTOM_BACKUP_IMPORT_LIMIT_MIB,
+        )
+    }
+
+    /// 取り込み上限を MiB 単位で返す（無制限なら `None`）。
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn max_mib(self) -> Option<u32> {
+        match self {
+            Self::Mib64 => Some(64),
+            Self::Mib256 => Some(256),
+            Self::Mib512 => Some(512),
+            Self::Gib1 => Some(1024),
+            Self::Unlimited => None,
+            Self::Custom(mib) => Some(Self::clamp_custom_mib(mib)),
+        }
+    }
+
+    /// 取り込み上限をバイト単位で返す（無制限なら `None`）。
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn max_bytes(self) -> Option<usize> {
+        self.max_mib()
+            .map(|mib| (mib as usize).saturating_mul(MIB_BYTES))
+    }
+
+    /// メモリ・WASM 上限に関する注意書きを表示すべきか返す。
+    pub(crate) fn needs_memory_warning(self) -> bool {
+        match self {
+            Self::Mib64 => false,
+            Self::Mib256 | Self::Mib512 | Self::Gib1 | Self::Unlimited => true,
+            Self::Custom(mib) => Self::clamp_custom_mib(mib) >= MEMORY_WARNING_THRESHOLD_MIB,
+        }
+    }
+
+    /// セッション内 EPUB キャッシュの実効上限バイト数を返す（下限 64 MiB）。
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn effective_cache_limit_bytes(self) -> usize {
+        match self.max_bytes() {
+            Some(limit) => limit.max(MAX_CACHED_EPUB_TOTAL_BYTES),
+            None => usize::MAX,
+        }
+    }
+}
 
 /// 本棚 1 冊分の永続メタデータ。
 ///
@@ -559,6 +701,24 @@ pub(crate) fn save_bookshelf_view_mode(mode: BookshelfViewMode) {
     }
 }
 
+/// バックアップ取り込みサイズ上限を読み込む（既定: 64 MiB）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load_backup_import_limit() -> BackupImportLimit {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(BACKUP_IMPORT_LIMIT_KEY).ok().flatten())
+        .map(|raw| BackupImportLimit::from_storage_str(&raw))
+        .unwrap_or_default()
+}
+
+/// バックアップ取り込みサイズ上限を保存する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn save_backup_import_limit(limit: BackupImportLimit) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item(BACKUP_IMPORT_LIMIT_KEY, &limit.to_storage_string());
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 struct CachedEpubEntry {
     filename: String,
@@ -571,16 +731,17 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// インポート済み・閲覧済みの EPUB バイト列をセッション内メモリへ保持する（上限 64 MiB）。
+/// インポート済み・閲覧済みの EPUB バイト列をセッション内メモリへ保持する（下限 64 MiB・取り込み上限連動）。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn cache_bookshelf_epub(id: &str, filename: String, bytes: Vec<u8>) {
-    if bytes.is_empty() || bytes.len() > MAX_CACHED_EPUB_TOTAL_BYTES {
+    let cache_limit = load_backup_import_limit().effective_cache_limit_bytes();
+    if bytes.is_empty() || bytes.len() > cache_limit {
         return;
     }
     BOOKSHELF_EPUB_CACHE.with(|cache| {
         let mut map = cache.borrow_mut();
         let current_total: usize = map.values().map(|e| e.bytes.len()).sum();
-        if current_total + bytes.len() > MAX_CACHED_EPUB_TOTAL_BYTES {
+        if current_total.saturating_add(bytes.len()) > cache_limit {
             map.clear();
         }
         map.insert(id.to_string(), CachedEpubEntry { filename, bytes });
@@ -633,6 +794,16 @@ pub(crate) fn load_bookshelf_view_mode() -> BookshelfViewMode {
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 pub(crate) fn save_bookshelf_view_mode(_mode: BookshelfViewMode) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn load_backup_import_limit() -> BackupImportLimit {
+    BackupImportLimit::default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn save_backup_import_limit(_limit: BackupImportLimit) {}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
@@ -873,6 +1044,95 @@ mod tests {
         assert_eq!(
             items[0].tags,
             vec!["連載中".to_string(), "Web小説".to_string()]
+        );
+    }
+
+    #[test]
+    fn backup_import_limit_roundtrips_presets_and_custom_mib() {
+        let cases = [
+            (BackupImportLimit::Mib64, "64", Some(64 * MIB_BYTES), false),
+            (
+                BackupImportLimit::Mib256,
+                "256",
+                Some(256 * MIB_BYTES),
+                true,
+            ),
+            (
+                BackupImportLimit::Mib512,
+                "512",
+                Some(512 * MIB_BYTES),
+                true,
+            ),
+            (
+                BackupImportLimit::Gib1,
+                "1024",
+                Some(1024 * MIB_BYTES),
+                true,
+            ),
+            (BackupImportLimit::Unlimited, "unlimited", None, true),
+            (
+                BackupImportLimit::Custom(128),
+                "custom:128",
+                Some(128 * MIB_BYTES),
+                false,
+            ),
+            (
+                BackupImportLimit::Custom(300),
+                "custom:300",
+                Some(300 * MIB_BYTES),
+                true,
+            ),
+        ];
+
+        for (limit, serialized, expected_bytes, expected_warning) in cases {
+            assert_eq!(limit.to_storage_string(), serialized);
+            assert_eq!(BackupImportLimit::from_storage_str(serialized), limit);
+            assert_eq!(limit.max_bytes(), expected_bytes);
+            assert_eq!(limit.needs_memory_warning(), expected_warning);
+        }
+    }
+
+    #[test]
+    fn backup_import_limit_validates_custom_mib_and_falls_back_safely() {
+        assert_eq!(BackupImportLimit::parse_custom_mib("1"), Some(1));
+        assert_eq!(BackupImportLimit::parse_custom_mib(" 256 "), Some(256));
+        assert_eq!(BackupImportLimit::parse_custom_mib("4096"), Some(4096));
+        assert_eq!(BackupImportLimit::parse_custom_mib("0"), None);
+        assert_eq!(BackupImportLimit::parse_custom_mib("4097"), None);
+        assert_eq!(BackupImportLimit::parse_custom_mib("-10"), None);
+        assert_eq!(BackupImportLimit::parse_custom_mib("abc"), None);
+
+        assert_eq!(
+            BackupImportLimit::from_storage_str("invalid"),
+            BackupImportLimit::Mib64
+        );
+        assert_eq!(
+            BackupImportLimit::from_storage_str("custom:0"),
+            BackupImportLimit::Mib64
+        );
+        assert_eq!(
+            BackupImportLimit::from_storage_str("custom:99999"),
+            BackupImportLimit::Mib64
+        );
+    }
+
+    #[test]
+    fn backup_import_limit_scales_effective_cache_limit_with_64_mib_floor() {
+        assert_eq!(
+            BackupImportLimit::Custom(16).effective_cache_limit_bytes(),
+            MAX_CACHED_EPUB_TOTAL_BYTES
+        );
+        assert_eq!(
+            BackupImportLimit::Mib64.effective_cache_limit_bytes(),
+            64 * MIB_BYTES
+        );
+        assert_eq!(
+            BackupImportLimit::Mib512.effective_cache_limit_bytes(),
+            512 * MIB_BYTES
+        );
+        assert_eq!(
+            BackupImportLimit::Unlimited.effective_cache_limit_bytes(),
+            usize::MAX
         );
     }
 }
