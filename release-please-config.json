@@ -3,10 +3,37 @@
   "include-component-in-tag": false,
   "packages": {
     ".": {
-      "release-type": "rust",
+      "release-type": "simple",
       "package-name": "openrustbooks",
       "bump-minor-pre-major": true,
-      "bump-patch-for-minor-pre-major": true
+      "bump-patch-for-minor-pre-major": false,
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='openrustbooks-core')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='openrustbooks-desktop')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='openrustbooks-web')].version"
+        },
+        {
+          "type": "toml",
+          "path": "gpui/Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='openrustbooks-core')].version"
+        }
+      ]
     }
   }
 }
