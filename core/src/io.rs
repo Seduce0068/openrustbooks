@@ -333,6 +333,28 @@ pub mod local {
         )))
     }
 
+    /// 非通常ファイル（FIFO・デバイス・ディレクトリ等）を読み書きしようとしたときの固定文言。
+    const NON_REGULAR_FILE_MESSAGE: &str = "Only regular files are supported for this operation";
+
+    /// パスが通常ファイルであることを `lstat` で事前確認する（FIFO の open ハング防止）。
+    async fn ensure_regular_file_before_open(path: &Path) -> CoreResult<()> {
+        let meta = tokio_fs::symlink_metadata(path).await?;
+        if !meta.file_type().is_file() {
+            return Err(CoreError::validation(NON_REGULAR_FILE_MESSAGE));
+        }
+        Ok(())
+    }
+
+    /// 既存ファイルへの非 atomic 上書き前に、FIFO 等への書込みハングを防ぐ。
+    async fn ensure_absent_or_regular_file(path: &Path) -> CoreResult<()> {
+        match tokio_fs::symlink_metadata(path).await {
+            Ok(meta) if meta.file_type().is_file() => Ok(()),
+            Ok(_) => Err(CoreError::validation(NON_REGULAR_FILE_MESSAGE)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// 一時ファイルへ書き込んでから配置する。失敗時は一時ファイルを削除する。
     ///
     /// - `overwrite=true`: `rename` で既存宛先を置き換える（従来どおり）。
@@ -353,6 +375,7 @@ pub mod local {
             use tokio::io::AsyncWriteExt;
             file.write_all(data).await?;
             file.flush().await?;
+            file.sync_all().await?;
             Ok::<(), std::io::Error>(())
         }
         .await;
@@ -723,6 +746,9 @@ pub mod local {
                 });
             }
 
+            // 順序を決定的にしてから max_entries を適用する（read_dir 順は不定）。
+            entries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
+
             if let Some(max) = options.max_entries {
                 entries.truncate(max);
             }
@@ -735,7 +761,11 @@ pub mod local {
             // open 直前に解決先が不変であることを確認する（fail-closed）。
             // 削除されていれば open 自体が失敗し、symlink 差し替えならここで拒否する。
             self.ensure_path_unchanged(path, &full_path)?;
+            ensure_regular_file_before_open(&full_path).await?;
             let mut file = tokio_fs::File::open(&full_path).await?;
+            if !file.metadata().await?.is_file() {
+                return Err(CoreError::validation(NON_REGULAR_FILE_MESSAGE));
+            }
 
             if let Some(offset) = options.offset {
                 use tokio::io::AsyncSeekExt;
@@ -824,6 +854,7 @@ pub mod local {
                 file.flush().await?;
             } else {
                 self.ensure_path_unchanged(path, &full_path)?;
+                ensure_absent_or_regular_file(&full_path).await?;
                 tokio_fs::write(&full_path, data).await?;
             }
 
@@ -1988,6 +2019,105 @@ pub mod local {
                 }
                 other => panic!("expected Storage error, got {other:?}"),
             }
+        }
+
+        #[tokio::test]
+        async fn list_sorts_deterministically_before_max_entries_truncation() {
+            let temp = TempRoot::new();
+            let storage = temp.storage();
+            for name in ["delta.txt", "alpha.txt", "charlie.txt", "bravo.txt"] {
+                fs::write(temp.path.join(name), name.as_bytes()).unwrap();
+            }
+
+            let all = storage
+                .list(Path::new("."), ListOptions::default())
+                .await
+                .unwrap();
+            let all_names: Vec<&str> = all.iter().map(|entry| entry.name.as_str()).collect();
+            assert_eq!(
+                all_names,
+                vec!["alpha.txt", "bravo.txt", "charlie.txt", "delta.txt"]
+            );
+
+            let truncated = storage
+                .list(
+                    Path::new("."),
+                    ListOptions {
+                        max_entries: Some(2),
+                        ..ListOptions::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let truncated_names: Vec<&str> =
+                truncated.iter().map(|entry| entry.name.as_str()).collect();
+            assert_eq!(truncated_names, vec!["alpha.txt", "bravo.txt"]);
+        }
+
+        #[tokio::test]
+        async fn read_and_write_reject_directory_as_non_regular_file() {
+            let temp = TempRoot::new();
+            let storage = temp.storage();
+            fs::create_dir(temp.path.join("subdir")).unwrap();
+
+            let read_err = storage
+                .read(Path::new("subdir"), ReadOptions::default())
+                .await
+                .expect_err("ディレクトリは read できない");
+            assert!(matches!(read_err, CoreError::Validation(_)));
+
+            let write_err = storage
+                .write(
+                    Path::new("subdir"),
+                    b"data",
+                    WriteOptions {
+                        overwrite: true,
+                        atomic: false,
+                        create_parents: false,
+                    },
+                )
+                .await
+                .expect_err("ディレクトリは非 atomic 上書きできない");
+            assert!(matches!(write_err, CoreError::Validation(_)));
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn read_and_write_reject_fifo_without_hanging() {
+            let temp = TempRoot::new();
+            let storage = temp.storage();
+            let fifo = temp.path.join("pipe.txt");
+            let status = std::process::Command::new("mkfifo").arg(&fifo).status();
+            let Ok(status) = status else {
+                return;
+            };
+            if !status.success() {
+                return;
+            }
+
+            let read_res = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                storage.read(Path::new("pipe.txt"), ReadOptions::default()),
+            )
+            .await
+            .expect("FIFO の read はハングせず即座に返ること");
+            assert!(matches!(read_res, Err(CoreError::Validation(_))));
+
+            let write_res = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                storage.write(
+                    Path::new("pipe.txt"),
+                    b"data",
+                    WriteOptions {
+                        overwrite: true,
+                        atomic: false,
+                        create_parents: false,
+                    },
+                ),
+            )
+            .await
+            .expect("FIFO の write はハングせず即座に返ること");
+            assert!(matches!(write_res, Err(CoreError::Validation(_))));
         }
     }
 }

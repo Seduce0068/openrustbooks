@@ -123,6 +123,13 @@ pub fn validate_base_url(url: &str, provider: ProviderKind) -> CoreResult<()> {
         )));
     }
 
+    // base_url へパスを連結するため、query / fragment を含む URL は fail-closed で拒否する。
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(CoreError::validation(format!(
+            "Base URL for {provider} must not contain query or fragment"
+        )));
+    }
+
     let host = parsed.host_str().unwrap_or_default();
     let port = parsed.port();
     let allowed = match provider {
@@ -230,7 +237,7 @@ fn build_openai_request(
     Ok(CreateChatCompletionRequest {
         model: model.to_string(),
         messages,
-        max_completion_tokens: Some(max_tokens as u32),
+        max_completion_tokens: Some(u32::try_from(max_tokens).unwrap_or(u32::MAX)),
         temperature: Some(0.3),
         top_p: Some(0.9),
         stream: Some(stream),
@@ -1543,5 +1550,39 @@ mod tests {
             first_line.starts_with("POST /api/generate "),
             "expected single slash path, got: {first_line}"
         );
+    }
+
+    #[test]
+    fn query_and_fragment_base_urls_are_rejected_without_leaking_values() {
+        for (url, provider) in [
+            (
+                "https://api.openai.com/v1?secret=token123",
+                ProviderKind::OpenAi,
+            ),
+            (
+                "https://api.openai.com/v1#frag-secret",
+                ProviderKind::OpenAi,
+            ),
+            (
+                "http://localhost:11434?secret=token123",
+                ProviderKind::Ollama,
+            ),
+            ("http://127.0.0.1:11434#frag-secret", ProviderKind::Ollama),
+        ] {
+            let err = validate_base_url(url, provider)
+                .expect_err("query/fragment を含む base_url は拒否されること");
+            let rendered = err.to_string();
+            assert!(
+                !rendered.contains("token123") && !rendered.contains("frag-secret"),
+                "query/fragment の値がエラー文言へ漏れています: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_openai_request_saturates_max_tokens_above_u32_max() {
+        let huge = usize::MAX;
+        let request = build_openai_request("hello", "gpt-4o-mini", huge, false).unwrap();
+        assert_eq!(request.max_completion_tokens, Some(u32::MAX));
     }
 }

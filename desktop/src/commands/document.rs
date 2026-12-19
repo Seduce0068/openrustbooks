@@ -407,16 +407,30 @@ fn validate_read_size(size: u64, limit: u64) -> CoreResult<()> {
     }
 }
 
+/// 非通常ファイル（FIFO・デバイス・ディレクトリ等）を拒否する際の固定文言。
+const NON_REGULAR_FILE_MESSAGE: &str = "Only regular files can be read";
+
 /// 単一の開いたファイルハンドル上でサイズ上限を検査しつつバイト列を読み取る（TOCTOU 対策）。
 ///
-/// `file.metadata().len()` で 1 バイトも読まずに上限超過を拒否したうえで、
+/// `symlink_metadata` で FIFO / デバイス / ディレクトリを open 前に拒否してハングを防ぎ、
+/// 開いたハンドルでも `is_file()` と `metadata.len()` を検査したうえで
 /// `AsyncReadExt::take(limit.saturating_add(1))` により読み取り量自体を有界化する。
 /// 読み取り中にファイルが増大しても上限超のメモリを確保しない。
 async fn read_bytes_bounded(path: &Path, limit: u64) -> CoreResult<Vec<u8>> {
     use tokio::io::AsyncReadExt;
 
+    let pre_meta = tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(CoreError::Io)?;
+    if !pre_meta.file_type().is_file() {
+        return Err(CoreError::validation(NON_REGULAR_FILE_MESSAGE));
+    }
+
     let file = tokio::fs::File::open(path).await.map_err(CoreError::Io)?;
     let metadata = file.metadata().await.map_err(CoreError::Io)?;
+    if !metadata.is_file() {
+        return Err(CoreError::validation(NON_REGULAR_FILE_MESSAGE));
+    }
     // 内容を 1 バイトも読まずに上限超過を拒否する（fail-closed）。
     validate_read_size(metadata.len(), limit)?;
 
@@ -2298,5 +2312,51 @@ mod tests {
         assert_eq!(harness.state().document_generation(&id), generation_before);
         assert!(!harness.state().is_unsaved(&id));
         assert_eq!(harness.changed.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn read_bytes_bounded_rejects_directory() {
+        let root = TempRoot::new();
+        let dir = root.path.join("subdir");
+        fs::create_dir(&dir).unwrap();
+
+        let err = read_bytes_bounded(&dir, DEFAULT_MAX_READ_BYTES)
+            .await
+            .expect_err("ディレクトリは読み取れない");
+        assert!(matches!(err, CoreError::Validation(_)));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_bytes_bounded_and_open_document_reject_fifo_without_hanging() {
+        let root = TempRoot::new();
+        let fifo = root.path.join("named.fifo");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status();
+        let Ok(status) = status else {
+            return;
+        };
+        if !status.success() {
+            return;
+        }
+
+        let bounded = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            read_bytes_bounded(&fifo, DEFAULT_MAX_READ_BYTES),
+        )
+        .await
+        .expect("FIFO の read_bytes_bounded はハングせず即座に返ること");
+        assert!(matches!(bounded, Err(CoreError::Validation(_))));
+
+        let mut config = AppConfig::default();
+        config.storage.local_roots = root.roots();
+        let state = AppState::new(config);
+        let app = mock_app();
+        let opened = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            open_document_impl(&state, app.handle(), "named.fifo"),
+        )
+        .await
+        .expect("FIFO の open_document はハングせず即座に返ること");
+        assert!(opened.is_err());
     }
 }
