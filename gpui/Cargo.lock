@@ -4612,7 +4612,7 @@ dependencies = [
 
 [[package]]
 name = "openrustbooks-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ammonia",
  "anyhow",

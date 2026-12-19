@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/Seduce0068/openrustbooks/compare/v0.4.0...v0.4.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* support WebNovelReader backup ZIP layout and Android bottom insets ([#75](https://github.com/Seduce0068/openrustbooks/issues/75)) ([2495cb2](https://github.com/Seduce0068/openrustbooks/commit/2495cb20d7c37c0e7aca4ba76bf5165f40bfe517))
+
 ## [0.4.0](https://github.com/Seduce0068/openrustbooks/compare/v0.3.0...v0.4.0) (2026-12-19)
 
 
