@@ -247,16 +247,50 @@ pub(crate) fn collect_all_tags(items: &[BookshelfItem]) -> Vec<String> {
     tags
 }
 
+/// Web 小説 URL 入力を fail-closed で検証する（HTTPS のみ・SSRF/禁止ホスト拒否）。
+pub(crate) fn validate_web_novel_url_input(raw: &str) -> Result<String, &'static str> {
+    use openrustbooks_core::web_novel::{WebNovelError, validate_public_https_url};
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Web 小説の URL を入力してください。");
+    }
+    match validate_public_https_url(trimmed) {
+        Ok(url) => Ok(url.to_string()),
+        Err(WebNovelError::DeniedHost) => Err("このサイトは自動取得の対象外（禁止ホスト）です。"),
+        Err(WebNovelError::DisallowedAddress) => {
+            Err("ローカルまたは非公開ネットワークのアドレスは登録できません。")
+        }
+        Err(_) => Err("https:// で始まる正しい公開 URL を入力してください。"),
+    }
+}
+
+/// ブラウザ単独環境で URL ブックマークを登録する際の初期タイトルを生成する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn bookmark_title_from_url(url: &str) -> String {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+    if without_scheme.is_empty() {
+        "Web 小説ブックマーク".to_string()
+    } else {
+        without_scheme.chars().take(80).collect()
+    }
+}
+
 /// 既存リストへ本棚アイテムを追加またはマージ更新する。
 ///
-/// 同一 `id` または同一 `position_key`（非空）のアイテムがあれば、既存の
-/// `favorite` / `tags` / `added_at` を保持しつつタイトル・著者・進捗・最終閲覧日時を更新する。
+/// 同一 `id`、同一 `position_key`（非空）、または同一 `source_url`（非空）のアイテムがあれば、
+/// 既存の `favorite` / `tags` / `added_at` を保持しつつタイトル・著者・章数・進捗・最終閲覧日時を更新する。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: BookshelfItem) {
     let incoming = normalize_bookshelf_item(incoming);
     let existing_idx = items.iter().position(|item| {
         item.id == incoming.id
             || (!incoming.position_key.is_empty() && item.position_key == incoming.position_key)
+            || (incoming.source_url.is_some() && item.source_url == incoming.source_url)
     });
 
     if let Some(idx) = existing_idx {
@@ -781,5 +815,64 @@ mod tests {
         assert!(!add_tag_to_item(&mut item, "   "));
         assert!(remove_tag_from_item(&mut item, "異世界"));
         assert!(!remove_tag_from_item(&mut item, "異世界"));
+    }
+
+    #[test]
+    fn validate_web_novel_url_input_enforces_https_and_public_hosts() {
+        assert!(validate_web_novel_url_input("https://ncode.syosetu.com/n1234ab/").is_ok());
+        assert!(validate_web_novel_url_input("http://ncode.syosetu.com/n1234ab/").is_err());
+        assert!(validate_web_novel_url_input("https://localhost/novel").is_err());
+        assert!(validate_web_novel_url_input("https://127.0.0.1/novel").is_err());
+        assert!(validate_web_novel_url_input("https://novel.pixiv.net/123").is_err());
+        assert_eq!(
+            bookmark_title_from_url("https://ncode.syosetu.com/n1234ab/"),
+            "ncode.syosetu.com/n1234ab"
+        );
+    }
+
+    #[test]
+    fn upsert_bookshelf_item_merges_by_source_url() {
+        let mut items = vec![BookshelfItem {
+            id: "web-1".into(),
+            title: "ncode.syosetu.com/n1234ab".into(),
+            author: String::new(),
+            filename: String::new(),
+            position_key: String::new(),
+            favorite: true,
+            tags: vec!["連載中".into()],
+            progress_percent: 0,
+            last_opened_at: 0.0,
+            added_at: 100.0,
+            chapter_count: 2,
+            source_url: Some("https://ncode.syosetu.com/n1234ab/".into()),
+        }];
+
+        upsert_bookshelf_item(
+            &mut items,
+            BookshelfItem {
+                id: "web-2".into(),
+                title: "正式タイトル".into(),
+                author: "著者名".into(),
+                filename: "正式タイトル.epub".into(),
+                position_key: String::new(),
+                favorite: false,
+                tags: vec!["Web小説".into()],
+                progress_percent: 0,
+                last_opened_at: 0.0,
+                added_at: 200.0,
+                chapter_count: 5,
+                source_url: Some("https://ncode.syosetu.com/n1234ab/".into()),
+            },
+        );
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "web-1");
+        assert_eq!(items[0].title, "正式タイトル");
+        assert_eq!(items[0].chapter_count, 5);
+        assert!(items[0].favorite);
+        assert_eq!(
+            items[0].tags,
+            vec!["連載中".to_string(), "Web小説".to_string()]
+        );
     }
 }
