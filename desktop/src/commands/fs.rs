@@ -96,6 +96,13 @@ fn canonicalize_existing_prefix(path: &Path) -> CoreResult<PathBuf> {
                 return Ok(resolved);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // dangling symlink は未作成の通常ファイルとして扱わず fail-closed で拒否する（CWE-59）。
+                if ancestor
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    return Err(CoreError::validation("Unable to resolve path"));
+                }
                 let name = ancestor
                     .file_name()
                     .ok_or_else(|| CoreError::validation("Unable to resolve path"))?;
@@ -208,10 +215,19 @@ fn collect_target_candidates<'a>(
         let resolved = canonical_parent.join(name);
 
         // canonical target（既存ファイル・symlink の解決先）を採用する。
-        // 未作成ファイルは resolved をそのまま使う。
+        // 未作成ファイルは resolved をそのまま使うが、dangling symlink は root 外への
+        // 作成経路になり得るため拒否する（CWE-59）。
         let effective = match resolved.canonicalize() {
             Ok(target) => target,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => resolved.clone(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if resolved
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    continue;
+                }
+                resolved.clone()
+            }
             Err(_) => continue,
         };
 
@@ -276,10 +292,11 @@ fn resolve_target_storage<'a>(
         } else {
             root.join(path)
         };
-        if candidate
-            .canonicalize()
-            .is_ok_and(|canonical| canonical == *root)
-        {
+        if candidate.canonicalize().is_ok_and(|canonical| {
+            canonical_roots
+                .iter()
+                .any(|(other_root, _)| canonical == *other_root)
+        }) {
             return Err(CoreError::validation(STORAGE_ROOT_OPERATION_MESSAGE));
         }
     }
@@ -1413,5 +1430,89 @@ mod tests {
         .await
         .expect("symlink 経由で read-only 子 root を一覧できること");
         assert_eq!(entry_names(&entries), vec!["note.txt".to_string()]);
+    }
+
+    /// dangling symlink（ファイル・ディレクトリ）経由で storage root 外へ作成できないこと（CWE-59）。
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn dangling_symlinks_escaping_storage_root_are_rejected() {
+        use std::os::unix::fs::symlink;
+        use tauri::test::mock_app;
+
+        let root = TempRoot::new();
+        let outside = TempRoot::new();
+        let outside_file = outside.path.join("escaped.txt");
+        let outside_dir = outside.path.join("escaped-dir");
+
+        let file_link = root.path.join("dangling-file");
+        let dir_link = root.path.join("dangling-dir");
+        if symlink(&outside_file, &file_link).is_err() {
+            return;
+        }
+        symlink(&outside_dir, &dir_link).unwrap();
+
+        let state = state_with_roots(vec![(root.path.clone(), false)]);
+        let app = mock_app();
+        let handle = app.handle();
+
+        assert!(
+            create_file_impl(
+                &state,
+                handle,
+                file_link.to_string_lossy().into_owned(),
+                Some("evil".to_string()),
+            )
+            .await
+            .is_err()
+        );
+        assert!(!outside_file.exists());
+
+        assert!(
+            create_file_impl(
+                &state,
+                handle,
+                dir_link.join("child.txt").to_string_lossy().into_owned(),
+                Some("evil".to_string()),
+            )
+            .await
+            .is_err()
+        );
+        assert!(!outside_dir.exists());
+    }
+
+    /// ある writable root 内の symlink 経由で別の writable storage root 自体を削除できないこと。
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn symlink_to_another_storage_root_cannot_delete_that_root() {
+        use std::os::unix::fs::symlink;
+        use tauri::test::mock_app;
+
+        let root_a = TempRoot::new();
+        let root_b = TempRoot::new();
+        let link = root_a.path.join("link-to-b");
+        if symlink(&root_b.path, &link).is_err() {
+            return;
+        }
+
+        let state = state_with_roots(vec![
+            (root_a.path.clone(), false),
+            (root_b.path.clone(), false),
+        ]);
+        let app = mock_app();
+        let handle = app.handle();
+
+        let err = delete_file_impl(
+            &state,
+            handle,
+            link.to_string_lossy().into_owned(),
+            Some(true),
+        )
+        .await
+        .expect_err("別 storage root への symlink 削除は拒否されること");
+        assert_eq!(
+            err,
+            ipc_error(CoreError::validation(STORAGE_ROOT_OPERATION_MESSAGE))
+        );
+        assert!(root_b.path.exists());
     }
 }
