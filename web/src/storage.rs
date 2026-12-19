@@ -47,7 +47,7 @@ pub(crate) fn export_filename() -> String {
 }
 
 /// 読書位置を保存する localStorage のキーの接頭辞。
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const POSITION_KEY_PREFIX: &str = "openrustbooks:position:";
 
 /// 保持する読書位置の最大件数。
@@ -102,6 +102,15 @@ pub(crate) fn position_key(file: &web_sys::File) -> String {
         file.size(),
         file.last_modified()
     )
+}
+
+/// 安定した読書位置キーから閲覧履歴キーを導出する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn history_key_for_stable_position_key(position_key: &str) -> String {
+    let suffix = position_key
+        .strip_prefix(POSITION_KEY_PREFIX)
+        .unwrap_or(position_key);
+    format!("{}{suffix}", crate::storage_history::HISTORY_KEY_PREFIX)
 }
 
 /// 保存された読書位置を読む。localStorage が使えない場合は `None`。
@@ -736,7 +745,7 @@ pub(crate) const EXPORT_VERSION: u32 = 1;
 
 #[cfg(test)]
 mod storage_sort_tests {
-    use super::sort_newest_first;
+    use super::{history_key_for_stable_position_key, sort_newest_first};
 
     #[test]
     fn sort_newest_first_is_deterministic_and_demotes_non_finite_timestamps() {
@@ -756,6 +765,18 @@ mod storage_sort_tests {
             vec![
                 "k-newest", "k-tie-a", "k-tie-b", "k-inf", "k-nan", "k-zero-a", "k-zero-b",
             ]
+        );
+    }
+
+    #[test]
+    fn stable_position_key_maps_to_stable_history_key() {
+        assert_eq!(
+            history_key_for_stable_position_key("openrustbooks:position:bookshelf:book-1"),
+            "openrustbooks:history:bookshelf:book-1"
+        );
+        assert_eq!(
+            history_key_for_stable_position_key("custom-key"),
+            "openrustbooks:history:custom-key"
         );
     }
 }

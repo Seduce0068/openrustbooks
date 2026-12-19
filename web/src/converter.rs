@@ -214,24 +214,41 @@ pub(crate) fn download_local_epub(filename: &str, bytes: &[u8]) -> bool {
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
-    static PENDING_LOCAL_EPUB: std::cell::RefCell<Option<(String, Vec<u8>)>> =
+    static PENDING_LOCAL_EPUB: std::cell::RefCell<Option<(String, Vec<u8>, Option<String>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn set_pending_local_epub(name: String, bytes: Vec<u8>) {
+    set_pending_local_epub_with_position_key(name, bytes, None);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn set_pending_local_epub_with_position_key(
+    name: String,
+    bytes: Vec<u8>,
+    position_key: Option<String>,
+) {
     PENDING_LOCAL_EPUB.with(|slot| {
-        *slot.borrow_mut() = Some((name, bytes));
+        *slot.borrow_mut() = Some((name, bytes, position_key));
     });
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn take_pending_local_epub() -> Option<(String, Vec<u8>)> {
+pub(crate) fn take_pending_local_epub() -> Option<(String, Vec<u8>, Option<String>)> {
     PENDING_LOCAL_EPUB.with(|slot| slot.borrow_mut().take())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn set_pending_local_epub(_name: String, _bytes: Vec<u8>) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn set_pending_local_epub_with_position_key(
+    _name: String,
+    _bytes: Vec<u8>,
+    _position_key: Option<String>,
+) {
+}
 
 pub(crate) const WEB_NOVEL_READY_MESSAGE: &str =
     "EPUB3 を生成しました（ダウンロードまたは「すぐに開く」を選べます）。";

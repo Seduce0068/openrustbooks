@@ -22,7 +22,7 @@ use crate::reader_history::{
 #[cfg(target_arch = "wasm32")]
 use crate::reader_interaction::{build_interaction_handlers, build_navigation_handlers};
 #[cfg(target_arch = "wasm32")]
-use crate::reader_load::{build_file_handlers, build_render_chapter};
+use crate::reader_load::{ReaderFileInput, build_file_handlers, build_render_chapter};
 #[cfg(target_arch = "wasm32")]
 use crate::reader_settings::toggled_reader_focus_mode;
 #[cfg(target_arch = "wasm32")]
@@ -59,6 +59,22 @@ pub(crate) struct CoverImage {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// 本文未キャッシュ／0 話の本棚項目からリーダーを開いた際の案内文言。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn bookshelf_reader_guidance(chapter_count: usize) -> &'static str {
+    if chapter_count == 0 {
+        "この作品は本文が未登録（0 話）です。本棚側からバックアップを再取り込みするか、『EPUB を開く』から EPUB ファイルを選択してください。"
+    } else {
+        "この作品の本文はこのセッションに未キャッシュです。本棚側から同じバックアップを再取り込みするか、『EPUB を開く』から EPUB ファイルを選択してください。"
+    }
+}
+
+/// 0 話の EPUB を開いた際の案内文言。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn empty_epub_reader_guidance() -> &'static str {
+    "この EPUB には読み込み可能な章がありません（0 話）。本棚側から同じバックアップを再取り込みするか、別の EPUB ファイルを選択してください。"
+}
+
 /// Reader component
 #[cfg(target_arch = "wasm32")]
 #[component]
@@ -90,17 +106,32 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         Rc::clone(&history.sync_history),
     );
 
-    // ローカル変換パネルの「すぐに開く」から渡された EPUB を一度だけ読み込む。
-    if let Some((name, bytes)) = take_pending_local_epub() {
+    // ローカル変換パネルの「すぐに開く」／本棚から渡された EPUB を一度だけ読み込む。
+    let initial_doc_id = doc_id.get_untracked();
+    if let Some((name, bytes, stable_position_key)) = take_pending_local_epub() {
         let parts = js_sys::Array::new();
         parts.push(&Uint8Array::from(bytes.as_slice()));
         match web_sys::File::new_with_u8_array_sequence(parts.as_ref(), &name) {
-            Ok(file) => (file_handlers.load_epub_file)(file),
+            Ok(file) => (file_handlers.load_epub_file)(ReaderFileInput {
+                file,
+                stable_position_key,
+            }),
             Err(_) => {
                 let ReaderSignals { set_status, .. } = signals;
                 set_status.set("EPUB を開けませんでした。".to_string());
             }
         }
+    } else if let Some(chapter_count) = crate::storage_bookshelf::load_bookshelf()
+        .into_iter()
+        .find(|item| {
+            item.id == initial_doc_id
+                && (item.chapter_count == 0
+                    || !crate::storage_bookshelf::has_cached_bookshelf_epub(&item.id))
+        })
+        .map(|item| item.chapter_count)
+    {
+        let ReaderSignals { set_status, .. } = signals;
+        set_status.set(bookshelf_reader_guidance(chapter_count).to_string());
     }
 
     let navigation = build_navigation_handlers(&runtime, &signals, Rc::clone(&history.navigate_to));
@@ -164,5 +195,31 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
         <div class="reader-container" data-doc-id=move || doc_id.get()>
             <p>"EPUB reading is available in the browser build."</p>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bookshelf_reader_guidance, empty_epub_reader_guidance};
+
+    #[test]
+    fn bookshelf_reader_guidance_explains_reimport_or_epub_selection() {
+        let zero = bookshelf_reader_guidance(0);
+        assert!(zero.contains("0 話"));
+        assert!(zero.contains("再取り込み"));
+        assert!(zero.contains("EPUB"));
+
+        let uncached = bookshelf_reader_guidance(3);
+        assert!(uncached.contains("未キャッシュ"));
+        assert!(uncached.contains("再取り込み"));
+        assert!(uncached.contains("EPUB"));
+    }
+
+    #[test]
+    fn empty_epub_reader_guidance_explains_zero_chapters_and_reimport() {
+        let message = empty_epub_reader_guidance();
+        assert!(message.contains("0 話"));
+        assert!(message.contains("再取り込み"));
+        assert!(message.contains("EPUB"));
     }
 }

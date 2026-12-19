@@ -23,8 +23,8 @@ use crate::reader_navigation::scroll_content_to_top;
 use crate::reader_progress::{reading_progress_percent, saved_scroll_left};
 use crate::storage::{
     BookshelfItem, HistoryEntry, RenderChapter, SavedPosition, cache_bookshelf_epub, history_key,
-    load_history, load_position, now_millis, position_key, save_position,
-    update_bookshelf_progress_by_position_key, upsert_bookshelf_in_storage,
+    history_key_for_stable_position_key, load_history, load_position, now_millis, position_key,
+    save_position, update_bookshelf_progress_by_position_key, upsert_bookshelf_in_storage,
 };
 
 use super::reader_state::{ReaderRuntime, ReaderSignals};
@@ -171,10 +171,16 @@ pub(crate) fn build_render_chapter(
     })
 }
 
+/// リーダーへ読み込む EPUB 入力。安定した読書位置キーを任意で伴う。
+pub(crate) struct ReaderFileInput {
+    pub(crate) file: web_sys::File,
+    pub(crate) stable_position_key: Option<String>,
+}
+
 /// ファイル選択・ドラッグ&ドロップで共有するハンドラー群。
 #[derive(Clone)]
 pub(crate) struct ReaderFileHandlers {
-    pub(crate) load_epub_file: Rc<dyn Fn(web_sys::File)>,
+    pub(crate) load_epub_file: Rc<dyn Fn(ReaderFileInput)>,
     pub(crate) on_file_change: Rc<dyn Fn(web_sys::Event)>,
     pub(crate) on_drag_enter: Rc<dyn Fn(web_sys::DragEvent)>,
     pub(crate) on_drag_over: Rc<dyn Fn(web_sys::DragEvent)>,
@@ -220,7 +226,11 @@ pub(crate) fn build_file_handlers(
     } = *signals;
 
     let render_chapter = Rc::clone(&render_chapter);
-    let load_epub_file: Rc<dyn Fn(web_sys::File)> = Rc::new(move |file: web_sys::File| {
+    let load_epub_file: Rc<dyn Fn(ReaderFileInput)> = Rc::new(move |input: ReaderFileInput| {
+        let ReaderFileInput {
+            file,
+            stable_position_key,
+        } = input;
         if file.size() > MAX_EPUB_FILE_BYTES {
             set_status.set(format!(
                 "この EPUB が大きすぎます（上限: {MAX_EPUB_FILE_MIB} MiB）。"
@@ -232,13 +242,24 @@ pub(crate) fn build_file_handlers(
         // gen は Rust 2024 の予約語のため load_gen という名前を使う。
         load_generation.set(load_generation.get().wrapping_add(1));
         let load_gen = load_generation.get();
-        let key = position_key(&file);
+        let (key, load_history_key) = match stable_position_key.filter(|key| !key.trim().is_empty())
+        {
+            Some(key) => {
+                let history_key = history_key_for_stable_position_key(&key);
+                (key, history_key)
+            }
+            None => {
+                let key = position_key(&file);
+                let history_key = history_key(&file);
+                (key, history_key)
+            }
+        };
         *position_key_state.borrow_mut() = Some(key.clone());
         // 別の本を開いたら履歴をリセットする。
         *history.borrow_mut() = Vec::new();
         history_index.set(0);
         sync_history();
-        *history_key_state.borrow_mut() = Some(history_key(&file));
+        *history_key_state.borrow_mut() = Some(load_history_key.clone());
         set_status.set(format!("{} を開いています…", file.name()));
         set_content.set(String::new());
         set_chapters.set(Vec::new());
@@ -270,6 +291,7 @@ pub(crate) fn build_file_handlers(
         let history = Rc::clone(&history);
         let history_index = Rc::clone(&history_index);
         let sync_history = Rc::clone(&sync_history);
+        let load_history_key = load_history_key;
         spawn_local(async move {
             // 古い選択のタスクは、ここで即座に終了する。
             if load_gen != load_generation.get() {
@@ -323,7 +345,7 @@ pub(crate) fn build_file_handlers(
                 if load_gen != load_generation.get() {
                     return;
                 }
-                set_status.set("読み込み可能な章がありません。".to_string());
+                set_status.set(crate::reader::empty_epub_reader_guidance().to_string());
                 return;
             }
             let mut spine = Vec::with_capacity(count);
@@ -427,8 +449,8 @@ pub(crate) fn build_file_handlers(
             let initial_progress = reading_progress_percent(start_index, count, 0, 0, 0);
             let opened_now = now_millis();
             let file_name_for_shelf = file.name();
-            upsert_bookshelf_in_storage(BookshelfItem {
-                id: shelf_id.clone(),
+            let resolved_shelf_id = upsert_bookshelf_in_storage(BookshelfItem {
+                id: shelf_id,
                 title: book_title,
                 author: book_author,
                 filename: file_name_for_shelf.clone(),
@@ -440,20 +462,15 @@ pub(crate) fn build_file_handlers(
                 added_at: opened_now,
                 chapter_count: count,
                 source_url: None,
+                stable_source_key: None,
             });
-            // 既存 ID が position_key で一致した場合にも取得できるよう、既存 ID でもキャッシュする。
-            let resolved_shelf_id = crate::storage_bookshelf::load_bookshelf()
-                .into_iter()
-                .find(|item| item.position_key == key)
-                .map(|item| item.id)
-                .unwrap_or(shelf_id);
             cache_bookshelf_epub(
                 &resolved_shelf_id,
                 file_name_for_shelf,
                 cached_bytes_for_shelf,
             );
 
-            let restored_history = load_history(&history_key(&file), count)
+            let restored_history = load_history(&load_history_key, count)
                 .map(|saved| {
                     (
                         saved
@@ -544,7 +561,10 @@ pub(crate) fn build_file_handlers(
             let Some(file) = input.files().and_then(|files| files.item(0)) else {
                 return;
             };
-            load_epub_file(file);
+            load_epub_file(ReaderFileInput {
+                file,
+                stable_position_key: None,
+            });
         })
     };
 
@@ -581,7 +601,10 @@ pub(crate) fn build_file_handlers(
                 set_status.set("EPUB ファイル（.epub）をドロップしてください。".to_string());
                 return;
             }
-            load_epub_file(file);
+            load_epub_file(ReaderFileInput {
+                file,
+                stable_position_key: None,
+            });
         })
     };
 
