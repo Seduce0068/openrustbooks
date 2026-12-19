@@ -16,6 +16,8 @@ use zip::{CompressionMethod, ZipWriter};
 pub const MAX_CHAPTERS: usize = 2_000;
 /// 1 章あたり許容する最大本文バイト数（4 MiB）。
 pub const MAX_CHAPTER_BYTES: usize = 4 * 1024 * 1024;
+/// 1 冊の生成で許容する全章合計の最大本文バイト数（64 MiB）。
+pub const MAX_TOTAL_CHAPTER_BYTES: usize = 64 * 1024 * 1024;
 /// 同一ホストへの最小リクエスト間隔（ms）。ADR-0371 に基づき 3,000ms 未満は禁止。
 pub const MIN_HOST_INTERVAL_MS: u64 = 3_000;
 /// 1 セッションあたりの既定最大取得話数。
@@ -37,6 +39,8 @@ pub enum WebNovelError {
     TooManyChapters,
     #[error("章本文のサイズが上限 ({MAX_CHAPTER_BYTES} bytes) を超えています: {title}")]
     ChapterTooLarge { title: String },
+    #[error("全章の合計本文サイズが上限 ({MAX_TOTAL_CHAPTER_BYTES} bytes) を超えています")]
+    TotalSizeTooLarge,
     #[error("出典 URL が不正です（https:// のみ許可）")]
     InvalidSourceUrl,
     #[error("EPUB3 ZIP 生成に失敗しました: {0}")]
@@ -565,7 +569,11 @@ fn build_container_xml() -> &'static str {
 fn validate_source_url(raw: &str) -> Result<String, WebNovelError> {
     let trimmed = raw.trim();
     let parsed = Url::parse(trimmed).map_err(|_| WebNovelError::InvalidSourceUrl)?;
-    if parsed.scheme() != "https" || parsed.host_str().is_none() {
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
         return Err(WebNovelError::InvalidSourceUrl);
     }
     Ok(parsed.to_string())
@@ -586,11 +594,16 @@ pub fn build_epub3_bytes(
     if chapters.len() > MAX_CHAPTERS {
         return Err(WebNovelError::TooManyChapters);
     }
+    let mut total_bytes: usize = 0;
     for ch in chapters {
         if ch.body_text.len() > MAX_CHAPTER_BYTES {
             return Err(WebNovelError::ChapterTooLarge {
                 title: ch.title.clone(),
             });
+        }
+        total_bytes = total_bytes.saturating_add(ch.body_text.len());
+        if total_bytes > MAX_TOTAL_CHAPTER_BYTES {
+            return Err(WebNovelError::TotalSizeTooLarge);
         }
     }
 
@@ -1148,5 +1161,55 @@ mod tests {
 
         let body_only = extract_text_from_local_html("<p>のみ</p><style>p{}</style>");
         assert_eq!(body_only, "のみ");
+    }
+
+    #[test]
+    fn rejects_source_url_with_embedded_credentials() {
+        for bad_url in [
+            "https://user:secret@example.org/novel/1",
+            "https://user@example.org/novel/1",
+        ] {
+            let meta = NovelMetadata {
+                title: "認証情報テスト".to_string(),
+                author: String::new(),
+                language: "ja".to_string(),
+                identifier: String::new(),
+                source_url: Some(bad_url.to_string()),
+                direction: WritingDirection::HorizontalLtr,
+            };
+            let chapters = vec![NovelChapter {
+                title: "第一章".to_string(),
+                body_text: "本文".to_string(),
+            }];
+            assert_eq!(
+                build_epub3_bytes(&meta, &chapters),
+                Err(WebNovelError::InvalidSourceUrl),
+                "expected rejection for {bad_url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_cumulative_chapter_size_above_total_limit() {
+        let meta = NovelMetadata {
+            title: "巨大小説".to_string(),
+            author: String::new(),
+            language: "ja".to_string(),
+            identifier: String::new(),
+            source_url: None,
+            direction: WritingDirection::HorizontalLtr,
+        };
+        let chunk = "a".repeat(MAX_CHAPTER_BYTES);
+        let chapter_count = (MAX_TOTAL_CHAPTER_BYTES / MAX_CHAPTER_BYTES) + 1;
+        let chapters: Vec<NovelChapter> = (0..chapter_count)
+            .map(|i| NovelChapter {
+                title: format!("第{}章", i + 1),
+                body_text: chunk.clone(),
+            })
+            .collect();
+        assert_eq!(
+            build_epub3_bytes(&meta, &chapters),
+            Err(WebNovelError::TotalSizeTooLarge)
+        );
     }
 }

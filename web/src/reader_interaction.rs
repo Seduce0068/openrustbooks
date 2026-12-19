@@ -192,9 +192,9 @@ pub(crate) fn build_navigation_handlers(
         })
     };
 
-    let on_page_go: Rc<dyn Fn(web_sys::MouseEvent)> = {
+    let go_to_page: Rc<dyn Fn()> = {
         let navigate_to = Rc::clone(&navigate_to);
-        Rc::new(move |_: web_sys::MouseEvent| {
+        Rc::new(move || {
             let Some(window) = web_sys::window() else {
                 return;
             };
@@ -237,8 +237,14 @@ pub(crate) fn build_navigation_handlers(
             }
         })
     };
+    let on_page_go: Rc<dyn Fn(web_sys::MouseEvent)> = {
+        let go_to_page = Rc::clone(&go_to_page);
+        Rc::new(move |_: web_sys::MouseEvent| {
+            go_to_page();
+        })
+    };
     let on_page_keydown: Rc<dyn Fn(web_sys::KeyboardEvent)> = {
-        let on_page_go = Rc::clone(&on_page_go);
+        let go_to_page = Rc::clone(&go_to_page);
         Rc::new(move |event: web_sys::KeyboardEvent| {
             // IME 変換中の Enter は確定操作なので、ページ移動を実行しない。
             if event.is_composing() {
@@ -246,7 +252,7 @@ pub(crate) fn build_navigation_handlers(
             }
             if event.key() == "Enter" {
                 event.prevent_default();
-                on_page_go(web_sys::MouseEvent::new("click").unwrap());
+                go_to_page();
             }
         })
     };

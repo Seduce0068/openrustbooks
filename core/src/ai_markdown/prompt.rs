@@ -2,13 +2,13 @@
 
 use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Prompt types for different tasks
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptType {
     Generate,
@@ -46,8 +46,8 @@ pub struct PromptTemplate {
 
 /// Prompt registry for managing templates
 pub struct PromptRegistry {
-    templates: HashMap<PromptType, PromptTemplate>,
-    custom_templates: HashMap<String, PromptTemplate>,
+    templates: BTreeMap<PromptType, PromptTemplate>,
+    custom_templates: BTreeMap<String, PromptTemplate>,
 }
 
 impl PromptRegistry {
@@ -57,8 +57,8 @@ impl PromptRegistry {
     /// embedded via `include_str!` and need no filesystem access.
     pub fn with_builtins() -> CoreResult<Self> {
         let mut registry = Self {
-            templates: HashMap::new(),
-            custom_templates: HashMap::new(),
+            templates: BTreeMap::new(),
+            custom_templates: BTreeMap::new(),
         };
 
         // Register built-in templates
@@ -122,17 +122,23 @@ impl PromptRegistry {
             return Ok(());
         }
 
+        let mut paths = Vec::new();
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("hbs") {
-                let content = read_template_file_bounded(&path, MAX_PROMPT_TEMPLATE_BYTES)?;
-                let Some(prompt_type) = custom_template_prompt_type(&content, &path) else {
-                    continue;
-                };
-                if let Ok(template) = self.parse_template(prompt_type, &content) {
-                    self.custom_templates.insert(template.id.clone(), template);
-                }
+                paths.push(path);
+            }
+        }
+        paths.sort();
+
+        for path in paths {
+            let content = read_template_file_bounded(&path, MAX_PROMPT_TEMPLATE_BYTES)?;
+            let Some(prompt_type) = custom_template_prompt_type(&content, &path) else {
+                continue;
+            };
+            if let Ok(template) = self.parse_template(prompt_type, &content) {
+                self.custom_templates.insert(template.id.clone(), template);
             }
         }
         Ok(())
@@ -256,8 +262,25 @@ const MAX_PROMPT_TEMPLATE_BYTES: u64 = 1024 * 1024;
 fn read_template_file_bounded(path: &Path, max_bytes: u64) -> CoreResult<String> {
     use std::io::Read;
 
+    let link_meta = std::fs::symlink_metadata(path)?;
+    if link_meta.file_type().is_symlink() {
+        return Err(CoreError::validation(
+            "Prompt template symlinks are not allowed",
+        ));
+    }
+    if !link_meta.file_type().is_file() {
+        return Err(CoreError::validation(
+            "Prompt template must be a regular file",
+        ));
+    }
+
     let file = std::fs::File::open(path)?;
     let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(CoreError::validation(
+            "Prompt template must be a regular file",
+        ));
+    }
     if metadata.len() > max_bytes {
         return Err(CoreError::validation(format!(
             "Prompt template exceeds maximum allowed size of {max_bytes} bytes"
@@ -485,10 +508,16 @@ static REGISTRY: OnceLock<PromptRegistry> = OnceLock::new();
 pub fn global_registry() -> &'static PromptRegistry {
     REGISTRY.get_or_init(|| {
         #[cfg(not(target_arch = "wasm32"))]
-        let loaded = PromptRegistry::load();
+        let loaded = PromptRegistry::load().or_else(|err| {
+            tracing::warn!(
+                error = %err,
+                "Failed to load custom prompt templates; falling back to built-in templates"
+            );
+            PromptRegistry::with_builtins()
+        });
         #[cfg(target_arch = "wasm32")]
         let loaded = PromptRegistry::with_builtins();
-        loaded.expect("Failed to load prompt registry")
+        loaded.expect("Failed to load built-in prompt registry")
     })
 }
 
@@ -907,5 +936,78 @@ mod tests {
         AiMarkdownService::new(&config)
             .await
             .expect("AI 有効設定でサービスを初期化できる");
+    }
+
+    #[test]
+    fn custom_template_selection_and_listing_are_deterministic() {
+        let mut registry =
+            PromptRegistry::with_builtins().expect("組み込みテンプレートは読み込める");
+        let mut t_z = custom_template(PromptType::Generate, "SYS-Z", "body-z");
+        t_z.id = "custom-z".to_string();
+        let mut t_a = custom_template(PromptType::Generate, "SYS-A", "body-a");
+        t_a.id = "custom-a".to_string();
+        let mut t_m = custom_template(PromptType::Generate, "SYS-M", "body-m");
+        t_m.id = "custom-m".to_string();
+
+        registry.add_custom(t_z);
+        registry.add_custom(t_a);
+        registry.add_custom(t_m);
+
+        // BTreeMap により id の昇順先頭 ("custom-a") が常に選ばれる。
+        assert_eq!(
+            registry
+                .get_template(PromptType::Generate)
+                .map(|t| t.id.as_str()),
+            Some("custom-a")
+        );
+
+        let custom_ids: Vec<&str> = registry
+            .list_templates()
+            .into_iter()
+            .skip(ALL_TYPES.len())
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(custom_ids, vec!["custom-a", "custom-m", "custom-z"]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn read_template_file_bounded_rejects_non_regular_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "openrustbooks-prompt-test-{}-non-regular",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let subdir_hbs = dir.join("generate.hbs");
+        std::fs::create_dir_all(&subdir_hbs).expect("テスト用ディレクトリを作成できる");
+
+        let err = read_template_file_bounded(&subdir_hbs, MAX_PROMPT_TEMPLATE_BYTES)
+            .expect_err("通常ファイルでないパスは拒否される");
+        assert!(matches!(err, CoreError::Validation(_)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[test]
+    fn read_template_file_bounded_rejects_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!(
+            "openrustbooks-prompt-test-{}-symlink",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("テスト用ディレクトリを作成できる");
+        let target = dir.join("real.txt");
+        std::fs::write(&target, "hello").expect("ターゲットを作成できる");
+        let link = dir.join("generate.hbs");
+        symlink(&target, &link).expect("シンボリックリンクを作成できる");
+
+        let err = read_template_file_bounded(&link, MAX_PROMPT_TEMPLATE_BYTES)
+            .expect_err("シンボリックリンクは拒否される");
+        assert!(matches!(err, CoreError::Validation(_)));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
