@@ -75,6 +75,7 @@
 
         html {
             scroll-padding-top: calc(4rem + env(safe-area-inset-top, 0px));
+            scroll-padding-bottom: calc(var(--spacing-xl) + env(safe-area-inset-bottom, 0px));
         }
 
         :root {
@@ -265,7 +266,7 @@
             padding: var(--spacing-xl);
             padding-left: max(var(--spacing-xl), env(safe-area-inset-left, 0px));
             padding-right: max(var(--spacing-xl), env(safe-area-inset-right, 0px));
-            padding-bottom: max(var(--spacing-xl), env(safe-area-inset-bottom, 0px));
+            padding-bottom: calc(var(--spacing-xl) + env(safe-area-inset-bottom, 0px));
             max-width: 1200px;
             margin: 0 auto;
             width: 100%;
@@ -1146,9 +1147,10 @@
             }
 
             .app-main {
-                padding: var(--spacing-md);
+                padding-top: var(--spacing-md);
                 padding-left: max(var(--spacing-md), env(safe-area-inset-left, 0px));
                 padding-right: max(var(--spacing-md), env(safe-area-inset-right, 0px));
+                padding-bottom: calc(var(--spacing-xl) + env(safe-area-inset-bottom, 0px));
             }
 
             .reader-content {
@@ -1388,6 +1390,12 @@
             white-space: nowrap;
         }
 
+        .bookshelf-import-label[data-busy="true"] {
+            opacity: 0.7;
+            cursor: progress;
+            pointer-events: none;
+        }
+
         .bookshelf-import-warning {
             margin-bottom: var(--spacing-md);
             padding: var(--spacing-xs) var(--spacing-sm);
@@ -1507,9 +1515,37 @@
 
         .bookshelf-status {
             min-block-size: 1.4em;
-            margin-bottom: var(--spacing-sm);
+            margin-bottom: var(--spacing-md);
             font-size: 0.875rem;
             color: var(--color-muted);
+            line-height: 1.5;
+        }
+
+        .bookshelf-status[data-state="empty"] {
+            min-block-size: 0;
+            margin-bottom: 0;
+        }
+
+        .bookshelf-status[data-state="busy"],
+        .bookshelf-status[data-state="ok"],
+        .bookshelf-status[data-state="error"] {
+            padding: var(--spacing-xs) var(--spacing-sm);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-bg);
+            color: var(--color-fg);
+        }
+
+        .bookshelf-status[data-state="busy"] {
+            border-color: var(--color-primary);
+        }
+
+        .bookshelf-status[data-state="ok"] {
+            border-color: var(--color-success);
+        }
+
+        .bookshelf-status[data-state="error"] {
+            border-color: var(--color-danger);
         }
 
         .bookshelf-empty {

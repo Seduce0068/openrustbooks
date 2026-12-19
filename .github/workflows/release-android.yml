@@ -170,6 +170,10 @@ jobs:
         run: |
           set -euo pipefail
           cargo tauri android init --ci --skip-targets-install
+          # Android 15/16+ (Edge-to-Edge) で WebView の env(safe-area-inset-bottom) が
+          # 0px になる端末でも下部ナビゲーションバーと重ならないよう WindowInsetsCompat を適用する。
+          python3 scripts/patch-android-insets.py --self-test
+          python3 scripts/patch-android-insets.py
           # tauri.conf.json は version を持たない契約（Cargo workspace が単一情報源）のため、
           # Android の versionName / versionCode にはタグ由来の版をビルド時だけ注入する。
           # web/dist は前ステップで生成済みのため、beforeBuildCommand の再実行も止める。
