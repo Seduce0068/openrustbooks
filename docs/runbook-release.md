@@ -141,7 +141,7 @@ updater 経由の更新はできない。
 
 ```bash
 # Kubuntu: リポジトリルートで実行（<revision> は実値へ置換）
-cd /home/user/ドキュメント/作業用/openrustbooks
+cd /path/to/openrustbooks
 echo "=== 現在の revision ==="
 git rev-parse --short HEAD
 echo "=== 全ゲート再検証と再保持 ==="
