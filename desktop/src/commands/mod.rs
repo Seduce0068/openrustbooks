@@ -4,6 +4,7 @@ pub mod ai;
 pub mod config;
 pub mod document;
 pub mod fs;
+pub mod web_novel;
 pub mod window;
 
 use openrustbooks_core::CoreError;

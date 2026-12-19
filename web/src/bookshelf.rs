@@ -10,10 +10,12 @@ use crate::storage_bookshelf::{
     BookshelfItem, BookshelfSortOrder, BookshelfViewMode, add_tag_to_item, collect_all_tags,
     filter_and_sort_bookshelf, get_cached_bookshelf_epub, has_cached_bookshelf_epub,
     load_bookshelf, load_bookshelf_view_mode, remove_cached_bookshelf_epub, remove_tag_from_item,
-    save_bookshelf, save_bookshelf_view_mode,
+    save_bookshelf, save_bookshelf_view_mode, validate_web_novel_url_input,
 };
 #[cfg(target_arch = "wasm32")]
-use crate::storage_bookshelf::{cache_bookshelf_epub, upsert_bookshelf_item};
+use crate::storage_bookshelf::{
+    bookmark_title_from_url, cache_bookshelf_epub, upsert_bookshelf_item,
+};
 
 #[cfg(target_arch = "wasm32")]
 use crate::storage::{format_saved_at, now_millis};
@@ -215,6 +217,389 @@ fn handle_backup_file_selection(
     set_status.set("バックアップ取り込みはブラウザ版で利用できます。".to_string());
 }
 
+/// Web 小説 URL 取得結果の通知文言を組み立てる。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn format_url_fetch_status(
+    title: &str,
+    chapter_count: usize,
+    total_available: usize,
+    truncated: bool,
+) -> String {
+    if truncated {
+        format!(
+            "「{title}」を {chapter_count} / {total_available} 話まで取得し、EPUB3 として本棚へ保存しました（上限により一部のみ取得）。"
+        )
+    } else {
+        format!("「{title}」を全 {chapter_count} 話取得し、EPUB3 として本棚へ保存しました。")
+    }
+}
+
+/// 新着話確認結果の通知文言を組み立てる。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn format_update_check_status(
+    title: &str,
+    has_updates: bool,
+    new_chapters: usize,
+    chapter_count: usize,
+    total_available: usize,
+    truncated: bool,
+) -> String {
+    if !has_updates || new_chapters == 0 {
+        format!("「{title}」に新着話はありませんでした（全 {total_available} 話）。")
+    } else if truncated {
+        format!(
+            "「{title}」の新着 {new_chapters} 話を追記しました（現在 {chapter_count} / {total_available} 話・上限により一部のみ取得）。"
+        )
+    } else {
+        format!(
+            "「{title}」の新着 {new_chapters} 話を追記し、EPUB3 を更新しました（全 {chapter_count} 話）。"
+        )
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FetchWebNovelRequestDto {
+    url: String,
+    vertical: bool,
+    max_episodes: Option<usize>,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Serialize)]
+struct FetchWebNovelCommandArgs {
+    request: FetchWebNovelRequestDto,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckWebNovelUpdatesRequestDto {
+    source_url: String,
+    existing_chapters: usize,
+    existing_epub_bytes: Option<Vec<u8>>,
+    vertical: bool,
+    max_episodes: Option<usize>,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Serialize)]
+struct CheckWebNovelUpdatesCommandArgs {
+    request: CheckWebNovelUpdatesRequestDto,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WebNovelFetchResponseDto {
+    title: String,
+    author: String,
+    source_url: String,
+    chapter_count: usize,
+    total_available_chapters: usize,
+    new_chapters_count: usize,
+    has_updates: bool,
+    truncated: bool,
+    epub_bytes: Vec<u8>,
+}
+
+/// `window.__TAURI_INTERNALS__.invoke`（または `__TAURI__.core.invoke`）の有無を確認する。
+#[cfg(target_arch = "wasm32")]
+fn resolve_tauri_invoke() -> Option<(wasm_bindgen::JsValue, js_sys::Function)> {
+    use wasm_bindgen::{JsCast, JsValue};
+
+    let window = web_sys::window()?;
+    let window_js: JsValue = window.into();
+
+    if let Ok(internals) =
+        js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI_INTERNALS__"))
+        && !internals.is_undefined()
+        && !internals.is_null()
+        && let Ok(invoke_val) = js_sys::Reflect::get(&internals, &JsValue::from_str("invoke"))
+        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
+    {
+        return Some((internals, invoke_fn));
+    }
+
+    if let Ok(tauri) = js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI__"))
+        && !tauri.is_undefined()
+        && !tauri.is_null()
+        && let Ok(core) = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
+        && !core.is_undefined()
+        && !core.is_null()
+        && let Ok(invoke_val) = js_sys::Reflect::get(&core, &JsValue::from_str("invoke"))
+        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
+    {
+        return Some((core, invoke_fn));
+    }
+
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+fn is_tauri_runtime() -> bool {
+    resolve_tauri_invoke().is_some()
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn invoke_tauri_web_novel(
+    command: &str,
+    args: &wasm_bindgen::JsValue,
+) -> Result<WebNovelFetchResponseDto, String> {
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    let (receiver, invoke_fn) = resolve_tauri_invoke().ok_or_else(|| "desktop only".to_string())?;
+    let promise_val = invoke_fn
+        .call2(&receiver, &JsValue::from_str(command), args)
+        .map_err(|_| "アプリ連携の呼び出しに失敗しました。".to_string())?;
+    let promise: js_sys::Promise = promise_val
+        .dyn_into()
+        .map_err(|_| "アプリ連携の応答形式が不正です。".to_string())?;
+    let result = JsFuture::from(promise).await.map_err(|err| {
+        err.as_string()
+            .unwrap_or_else(|| "Web 小説の取得に失敗しました。".to_string())
+    })?;
+    serde_wasm_bindgen::from_value(result).map_err(|_| "取得結果の変換に失敗しました。".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_web_novel_url_submit(
+    validated_url: String,
+    items: ReadSignal<Vec<BookshelfItem>>,
+    set_items: WriteSignal<Vec<BookshelfItem>>,
+    set_url_input: WriteSignal<String>,
+    set_url_busy: WriteSignal<bool>,
+    set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<String>,
+) {
+    use wasm_bindgen_futures::spawn_local;
+
+    if !is_tauri_runtime() {
+        let now = now_millis();
+        let mut current = items.get_untracked();
+        let existing_id = current
+            .iter()
+            .find(|item| item.source_url.as_deref() == Some(validated_url.as_str()))
+            .map(|item| item.id.clone());
+        let id = existing_id.unwrap_or_else(|| format!("web-{}", uuid::Uuid::new_v4()));
+        let title = bookmark_title_from_url(&validated_url);
+        upsert_bookshelf_item(
+            &mut current,
+            BookshelfItem {
+                id,
+                title,
+                author: String::new(),
+                filename: String::new(),
+                position_key: String::new(),
+                favorite: false,
+                tags: vec!["Web小説".to_string()],
+                progress_percent: 0,
+                last_opened_at: 0.0,
+                added_at: now,
+                chapter_count: 0,
+                source_url: Some(validated_url),
+            },
+        );
+        let _ = save_bookshelf(&current);
+        set_items.set(current);
+        set_url_input.set(String::new());
+        set_status.set(
+            "URL をブックマークとして本棚へ登録しました。ブラウザ単独環境では CORS 制約により外部サイトを直接取得できないため、本文の自動取得・EPUB3 生成はデスクトップ／Android アプリ版をご利用ください。"
+                .to_string(),
+        );
+        return;
+    }
+
+    set_url_busy.set(true);
+    set_status.set(
+        "Web 小説を取得しています（サーバ負荷配慮のため各話 3 秒以上の間隔で取得します）…"
+            .to_string(),
+    );
+
+    spawn_local(async move {
+        let vertical = crate::reader_settings::load_settings().vertical;
+        let args_dto = FetchWebNovelCommandArgs {
+            request: FetchWebNovelRequestDto {
+                url: validated_url.clone(),
+                vertical,
+                max_episodes: None,
+            },
+        };
+        let Ok(args_js) = serde_wasm_bindgen::to_value(&args_dto) else {
+            set_status.set("リクエストの組み立てに失敗しました。".to_string());
+            set_url_busy.set(false);
+            return;
+        };
+
+        match invoke_tauri_web_novel("fetch_web_novel_from_url", &args_js).await {
+            Ok(resp) => {
+                let now = now_millis();
+                let mut current = items.get_untracked();
+                let existing_id = current
+                    .iter()
+                    .find(|item| {
+                        item.source_url.as_deref() == Some(resp.source_url.as_str())
+                            || item.source_url.as_deref() == Some(validated_url.as_str())
+                    })
+                    .map(|item| item.id.clone());
+                let id = existing_id.unwrap_or_else(|| format!("web-{}", uuid::Uuid::new_v4()));
+                let epub_filename = web_novel_filename(&resp.title);
+                if !resp.epub_bytes.is_empty() {
+                    cache_bookshelf_epub(&id, epub_filename.clone(), resp.epub_bytes);
+                }
+                upsert_bookshelf_item(
+                    &mut current,
+                    BookshelfItem {
+                        id,
+                        title: resp.title.clone(),
+                        author: resp.author,
+                        filename: epub_filename,
+                        position_key: String::new(),
+                        favorite: false,
+                        tags: vec!["Web小説".to_string()],
+                        progress_percent: 0,
+                        last_opened_at: 0.0,
+                        added_at: now,
+                        chapter_count: resp.chapter_count,
+                        source_url: Some(resp.source_url),
+                    },
+                );
+                let _ = save_bookshelf(&current);
+                set_items.set(current);
+                set_cache_revision.update(|r| *r = r.wrapping_add(1));
+                set_url_input.set(String::new());
+                set_status.set(format_url_fetch_status(
+                    &resp.title,
+                    resp.chapter_count,
+                    resp.total_available_chapters,
+                    resp.truncated,
+                ));
+            }
+            Err(err) => {
+                set_status.set(format!("取得に失敗しました: {err}"));
+            }
+        }
+        set_url_busy.set(false);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_web_novel_url_submit(
+    _validated_url: String,
+    _items: ReadSignal<Vec<BookshelfItem>>,
+    _set_items: WriteSignal<Vec<BookshelfItem>>,
+    _set_url_input: WriteSignal<String>,
+    _set_url_busy: WriteSignal<bool>,
+    _set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<String>,
+) {
+    set_status.set("Web 小説の取得はアプリ版またはブラウザ版で利用できます。".to_string());
+}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_check_book_updates(
+    book_id: String,
+    source_url: String,
+    existing_chapters: usize,
+    book_title: String,
+    items: ReadSignal<Vec<BookshelfItem>>,
+    set_items: WriteSignal<Vec<BookshelfItem>>,
+    set_updating_book_id: WriteSignal<Option<String>>,
+    set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<String>,
+) {
+    use wasm_bindgen_futures::spawn_local;
+
+    if !is_tauri_runtime() {
+        set_status.set(
+            "新着話の確認・追記取得はデスクトップ／Android アプリ版で利用できます（ブラウザ単独環境では CORS 制約により外部サイトへ直接アクセスできません）。"
+                .to_string(),
+        );
+        return;
+    }
+
+    set_updating_book_id.set(Some(book_id.clone()));
+    set_status.set(format!("「{book_title}」の新着話を確認しています…"));
+
+    spawn_local(async move {
+        let vertical = crate::reader_settings::load_settings().vertical;
+        let existing_epub_bytes = get_cached_bookshelf_epub(&book_id).map(|(_, bytes)| bytes);
+        let args_dto = CheckWebNovelUpdatesCommandArgs {
+            request: CheckWebNovelUpdatesRequestDto {
+                source_url: source_url.clone(),
+                existing_chapters,
+                existing_epub_bytes,
+                vertical,
+                max_episodes: None,
+            },
+        };
+        let Ok(args_js) = serde_wasm_bindgen::to_value(&args_dto) else {
+            set_status.set("リクエストの組み立てに失敗しました。".to_string());
+            set_updating_book_id.set(None);
+            return;
+        };
+
+        match invoke_tauri_web_novel("check_web_novel_updates", &args_js).await {
+            Ok(resp) => {
+                if resp.has_updates && !resp.epub_bytes.is_empty() {
+                    let epub_filename = web_novel_filename(&resp.title);
+                    cache_bookshelf_epub(&book_id, epub_filename.clone(), resp.epub_bytes);
+                    let mut current = items.get_untracked();
+                    if let Some(book) = current.iter_mut().find(|item| item.id == book_id) {
+                        if !resp.title.is_empty() {
+                            book.title = resp.title.clone();
+                        }
+                        if !resp.author.is_empty() {
+                            book.author = resp.author.clone();
+                        }
+                        book.filename = epub_filename;
+                        book.chapter_count = resp.chapter_count;
+                        book.source_url = Some(resp.source_url.clone());
+                    }
+                    let _ = save_bookshelf(&current);
+                    set_items.set(current);
+                    set_cache_revision.update(|r| *r = r.wrapping_add(1));
+                }
+                let display_title = if resp.title.is_empty() {
+                    book_title
+                } else {
+                    resp.title
+                };
+                set_status.set(format_update_check_status(
+                    &display_title,
+                    resp.has_updates,
+                    resp.new_chapters_count,
+                    resp.chapter_count,
+                    resp.total_available_chapters,
+                    resp.truncated,
+                ));
+            }
+            Err(err) => {
+                set_status.set(format!("新着確認に失敗しました: {err}"));
+            }
+        }
+        set_updating_book_id.set(None);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn handle_check_book_updates(
+    _book_id: String,
+    _source_url: String,
+    _existing_chapters: usize,
+    _book_title: String,
+    _items: ReadSignal<Vec<BookshelfItem>>,
+    _set_items: WriteSignal<Vec<BookshelfItem>>,
+    _set_updating_book_id: WriteSignal<Option<String>>,
+    _set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<String>,
+) {
+    set_status.set("新着確認はデスクトップ／Android アプリ版で利用できます。".to_string());
+}
+
 /// 本棚（ライブラリ）セクションコンポーネント。
 #[component]
 pub(crate) fn Bookshelf() -> impl IntoView {
@@ -226,6 +611,10 @@ pub(crate) fn Bookshelf() -> impl IntoView {
     let (active_tag, set_active_tag) = signal::<Option<String>>(None);
     let (sort_order, set_sort_order) = signal(BookshelfSortOrder::Recent);
     let (status, set_status) = signal(String::new());
+    let (url_input, set_url_input) = signal(String::new());
+    let (url_busy, set_url_busy) = signal(false);
+    let (updating_book_id, set_updating_book_id) = signal::<Option<String>>(None);
+    let (cache_revision, set_cache_revision) = signal(0u64);
 
     let all_tags = Signal::derive(move || collect_all_tags(&items.get()));
     let filtered_items = Signal::derive(move || {
@@ -369,6 +758,57 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                 </div>
             </div>
 
+            <form
+                id="bookshelf-url-form"
+                class="bookshelf-url-form"
+                on:submit=move |ev: web_sys::SubmitEvent| {
+                    ev.prevent_default();
+                    if url_busy.get_untracked() {
+                        return;
+                    }
+                    let raw = url_input.get_untracked();
+                    match validate_web_novel_url_input(&raw) {
+                        Ok(validated_url) => {
+                            handle_web_novel_url_submit(
+                                validated_url,
+                                items,
+                                set_items,
+                                set_url_input,
+                                set_url_busy,
+                                set_cache_revision,
+                                set_status,
+                            );
+                        }
+                        Err(msg) => {
+                            set_status.set(msg.to_string());
+                        }
+                    }
+                }
+            >
+                <div class="bookshelf-url-input-wrap">
+                    <label class="visually-hidden" for="bookshelf-url-input">
+                        "Web 小説 URL を登録・取得"
+                    </label>
+                    <input
+                        id="bookshelf-url-input"
+                        class="bookshelf-url-input"
+                        type="url"
+                        inputmode="url"
+                        placeholder="Web 小説 URL（https://ncode.syosetu.com/... や https://kakuyomu.jp/...）"
+                        prop:value=move || url_input.get()
+                        on:input=move |ev| set_url_input.set(event_input_value(&ev))
+                    />
+                </div>
+                <button
+                    id="bookshelf-url-submit"
+                    type="submit"
+                    class="btn btn-primary bookshelf-url-submit"
+                    disabled=move || url_busy.get()
+                >
+                    {move || if url_busy.get() { "取得中…" } else { "URL 登録・取得" }}
+                </button>
+            </form>
+
             <div class="bookshelf-controls">
                 <div class="bookshelf-search-wrap">
                     <label class="visually-hidden" for="bookshelf-search">"本棚を検索"</label>
@@ -482,13 +922,19 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                 >
                     <div class="bookshelf-grid">
                         <For
-                            each=move || filtered_items.get()
+                            each=move || {
+                                let _ = cache_revision.get();
+                                filtered_items.get()
+                            }
                             key=|book| {
                                 format!(
-                                    "{}:{}:{}:{}",
+                                    "{}:{}:{}:{}:{}:{}:{}",
                                     book.id,
                                     book.favorite,
                                     book.progress_percent,
+                                    book.chapter_count,
+                                    book.source_url.as_deref().unwrap_or(""),
+                                    has_cached_bookshelf_epub(&book.id),
                                     book.tags.join(",")
                                 )
                             }
@@ -499,6 +945,11 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                 let book_id_del = book.id.clone();
                                 let book_id_add_tag = book.id.clone();
                                 let book_id_rm_tag = book.id.clone();
+                                let book_id_update = book.id.clone();
+                                let book_id_updating_check = book.id.clone();
+                                let book_title_for_update = book.title.clone();
+                                let book_chapters_for_update = book.chapter_count;
+                                let book_source_url = book.source_url.clone();
                                 let is_favorite = book.favorite;
                                 let progress_pct = book.progress_percent;
                                 let progress_text = format!("{progress_pct}%");
@@ -622,6 +1073,50 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                             >
                                                 {open_label}
                                             </button>
+                                            {book_source_url.map(|src_url| {
+                                                let id_for_click = book_id_update.clone();
+                                                let id_for_busy = book_id_updating_check.clone();
+                                                let title_for_click = book_title_for_update.clone();
+                                                view! {
+                                                    <button
+                                                        type="button"
+                                                        class="btn btn-secondary bookshelf-update-btn"
+                                                        disabled=move || {
+                                                            updating_book_id.get().as_deref()
+                                                                == Some(id_for_busy.as_str())
+                                                        }
+                                                        on:click=move |_| {
+                                                            if updating_book_id.get_untracked().is_some() {
+                                                                return;
+                                                            }
+                                                            handle_check_book_updates(
+                                                                id_for_click.clone(),
+                                                                src_url.clone(),
+                                                                book_chapters_for_update,
+                                                                title_for_click.clone(),
+                                                                items,
+                                                                set_items,
+                                                                set_updating_book_id,
+                                                                set_cache_revision,
+                                                                set_status,
+                                                            );
+                                                        }
+                                                    >
+                                                        {
+                                                            let id_for_label = book_id_updating_check.clone();
+                                                            move || {
+                                                                if updating_book_id.get().as_deref()
+                                                                    == Some(id_for_label.as_str())
+                                                                {
+                                                                    "確認中…"
+                                                                } else {
+                                                                    "新着確認"
+                                                                }
+                                                            }
+                                                        }
+                                                    </button>
+                                                }
+                                            })}
                                             <button
                                                 type="button"
                                                 class="btn btn-secondary"
@@ -643,7 +1138,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use super::format_backup_import_status;
+    use super::{format_backup_import_status, format_update_check_status, format_url_fetch_status};
 
     #[test]
     fn format_backup_import_status_reports_counts_and_first_error() {
@@ -662,6 +1157,26 @@ mod tests {
         assert_eq!(
             format_backup_import_status(0, 0, None),
             "取り込める作品が見つかりませんでした。"
+        );
+    }
+
+    #[test]
+    fn format_url_and_update_status_messages_are_clear() {
+        assert_eq!(
+            format_url_fetch_status("銀河鉄道", 12, 12, false),
+            "「銀河鉄道」を全 12 話取得し、EPUB3 として本棚へ保存しました。"
+        );
+        assert_eq!(
+            format_url_fetch_status("長編作品", 50, 120, true),
+            "「長編作品」を 50 / 120 話まで取得し、EPUB3 として本棚へ保存しました（上限により一部のみ取得）。"
+        );
+        assert_eq!(
+            format_update_check_status("テスト小説", false, 0, 10, 10, false),
+            "「テスト小説」に新着話はありませんでした（全 10 話）。"
+        );
+        assert_eq!(
+            format_update_check_status("テスト小説", true, 3, 13, 13, false),
+            "「テスト小説」の新着 3 話を追記し、EPUB3 を更新しました（全 13 話）。"
         );
     }
 }
