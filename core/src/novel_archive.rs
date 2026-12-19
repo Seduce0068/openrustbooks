@@ -5,13 +5,14 @@
 //! 2. 入れ子 ZIP（数値エントリ → HTML または入れ子 ZIP 内 HTML）の安全展開と本文抽出
 //! 3. `web_novel::build_epub3_bytes` への変換ブリッジ（fail-closed 上限・パス脱出拒否）
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zip::ZipArchive;
 
+use crate::sqlite_reader::SqliteDatabase;
 use crate::web_novel::{
     NovelChapter, NovelMetadata, WebNovelError, WritingDirection, build_epub3_bytes,
     extract_text_from_local_html,
@@ -108,6 +109,8 @@ pub enum NovelArchiveError {
     InvalidJson(String),
     #[error("取り込み対象の作品数が上限 ({max}) を超えています: {actual}")]
     TooManyBooks { actual: usize, max: usize },
+    #[error("データベースの解析に失敗しました: {0}")]
+    InvalidDatabase(String),
     #[error("EPUB3 生成に失敗しました: {0}")]
     EpubBuild(#[from] WebNovelError),
 }
@@ -871,12 +874,315 @@ pub fn import_web_novel_backup_json_with_limit(
     Ok(report)
 }
 
+fn is_internal_metadata_json_path(clean_path: &str) -> bool {
+    let lower = clean_path.to_ascii_lowercase();
+    lower.starts_with("__webnovel__/") || lower.starts_with("__macosx/")
+}
+
+fn is_webnovel_db_path(clean_path: &str) -> bool {
+    let lower = clean_path.to_ascii_lowercase();
+    lower == "webnovel.db" || lower.ends_with("/webnovel.db")
+}
+
+fn parse_ep_data_archive_id(clean_path: &str) -> Option<i64> {
+    let mut parts = clean_path.split('/');
+    let first = parts.next()?;
+    let second = parts.next()?;
+    let third = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !first.eq_ignore_ascii_case("ep_data") || !third.to_ascii_lowercase().ends_with(".zip") {
+        return None;
+    }
+    second.parse::<i64>().ok()
+}
+
+struct WebNovelDbEpisode {
+    id: i64,
+    no: Option<i64>,
+    order_no: Option<i64>,
+    title: String,
+    is_read: bool,
+    is_visible: bool,
+}
+
+fn collect_db_tags(group_name: Option<&str>, raw_tags: Option<&str>) -> Vec<String> {
+    let mut tags = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && trimmed.chars().count() <= 64
+            && !tags.iter().any(|t| t == trimmed)
+        {
+            tags.push(trimmed.to_string());
+        }
+    };
+
+    if let Some(group) = group_name {
+        push_unique(group);
+    }
+    if let Some(raw) = raw_tags {
+        for part in raw.split(',') {
+            push_unique(part);
+        }
+    }
+    tags
+}
+
+fn import_webnovel_reader_db_backup(
+    db_bytes: &[u8],
+    ep_data_archives: &BTreeMap<i64, Vec<u8>>,
+    per_book_limits: &ArchiveImportLimits,
+    direction: WritingDirection,
+    report: &mut BackupImportReport,
+) -> Result<(), NovelArchiveError> {
+    let db = SqliteDatabase::open(db_bytes)
+        .map_err(|e| NovelArchiveError::InvalidDatabase(e.to_string()))?;
+    let tables = db
+        .list_tables()
+        .map_err(|e| NovelArchiveError::InvalidDatabase(e.to_string()))?;
+
+    let Some(fetch_target_table) = tables.get("fetch_target") else {
+        return Err(NovelArchiveError::InvalidDatabase(
+            "fetch_target テーブルが見つかりません".to_string(),
+        ));
+    };
+
+    let target_rows = db
+        .scan_table(fetch_target_table)
+        .map_err(|e| NovelArchiveError::InvalidDatabase(e.to_string()))?;
+
+    if report.books.len() + target_rows.len() > MAX_BACKUP_BOOKS {
+        return Err(NovelArchiveError::TooManyBooks {
+            actual: report.books.len() + target_rows.len(),
+            max: MAX_BACKUP_BOOKS,
+        });
+    }
+
+    let mut episodes_by_target: HashMap<i64, Vec<WebNovelDbEpisode>> = HashMap::new();
+    if let Some(episode_table) = tables.get("episode") {
+        let ep_rows = db
+            .scan_table(episode_table)
+            .map_err(|e| NovelArchiveError::InvalidDatabase(e.to_string()))?;
+        for row in ep_rows {
+            let Some(target_id) = episode_table.get_i64(&row, "fetch_target_id") else {
+                continue;
+            };
+            let ep_id = episode_table.get_i64(&row, "_id").unwrap_or(row.rowid);
+            let no = episode_table.get_i64(&row, "no");
+            let order_no = episode_table.get_i64(&row, "order_no");
+            let edit_title = episode_table
+                .get_str(&row, "edit_title")
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let base_title = episode_table
+                .get_str(&row, "title")
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let title = edit_title.or(base_title).unwrap_or("").to_string();
+            let is_read = episode_table.get_i64(&row, "is_read").unwrap_or(0) != 0;
+            let is_visible = episode_table.get_i64(&row, "is_visible").unwrap_or(1) != 0;
+
+            episodes_by_target
+                .entry(target_id)
+                .or_default()
+                .push(WebNovelDbEpisode {
+                    id: ep_id,
+                    no,
+                    order_no,
+                    title,
+                    is_read,
+                    is_visible,
+                });
+        }
+    }
+
+    for eps in episodes_by_target.values_mut() {
+        eps.sort_by_key(|ep| {
+            (
+                ep.order_no.unwrap_or(i64::MAX),
+                ep.no.unwrap_or(i64::MAX),
+                ep.id,
+            )
+        });
+    }
+
+    for row in target_rows {
+        let target_id = fetch_target_table.get_i64(&row, "_id").unwrap_or(row.rowid);
+        let title = fetch_target_table
+            .get_str(&row, "title")
+            .map(str::trim)
+            .unwrap_or("");
+        if title.is_empty() {
+            report.failed_count += 1;
+            push_bounded_error(
+                &mut report.errors,
+                format!("webnovel.db (id={target_id}): タイトルが空の作品をスキップしました"),
+            );
+            continue;
+        }
+
+        let author = fetch_target_table
+            .get_str(&row, "user_name")
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let source_url = fetch_target_table
+            .get_str(&row, "url")
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://"))
+            .map(ToOwned::to_owned);
+        let group_name = fetch_target_table.get_str(&row, "group_name");
+        let raw_tags = fetch_target_table.get_str(&row, "tags");
+        let tags = collect_db_tags(group_name, raw_tags);
+        let unread_opt = fetch_target_table
+            .get_i64(&row, "unread")
+            .and_then(|v| u64::try_from(v).ok());
+
+        let db_episodes = episodes_by_target
+            .get(&target_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+
+        let visible_episodes: Vec<&WebNovelDbEpisode> =
+            db_episodes.iter().filter(|ep| ep.is_visible).collect();
+        let active_episodes: Vec<&WebNovelDbEpisode> = if visible_episodes.is_empty() {
+            db_episodes.iter().collect()
+        } else {
+            visible_episodes
+        };
+
+        let mut chapters = Vec::new();
+        if let Some(ep_zip_bytes) = ep_data_archives.get(&target_id) {
+            match extract_nested_episode_zip(ep_zip_bytes, per_book_limits, Some("novel_metadata"))
+            {
+                Ok(extracted) => {
+                    let mut body_by_id: HashMap<i64, String> = extracted
+                        .into_iter()
+                        .map(|(k, v)| (i64::from(k), v))
+                        .collect();
+
+                    if !active_episodes.is_empty() {
+                        for (idx, ep) in active_episodes.iter().enumerate() {
+                            if let Some(body) = body_by_id.remove(&ep.id) {
+                                let ch_title = if ep.title.is_empty() {
+                                    format!("第{}話", idx + 1)
+                                } else {
+                                    ep.title.clone()
+                                };
+                                chapters.push(NovelChapter {
+                                    title: ch_title,
+                                    body_text: body,
+                                });
+                            }
+                        }
+                    }
+
+                    if !body_by_id.is_empty() {
+                        let mut leftover: Vec<(i64, String)> = body_by_id.into_iter().collect();
+                        leftover.sort_by_key(|(id, _)| *id);
+                        for (_, body) in leftover {
+                            let ch_no = chapters.len() + 1;
+                            chapters.push(NovelChapter {
+                                title: format!("第{ch_no}話"),
+                                body_text: body,
+                            });
+                        }
+                    }
+                }
+                Err(err) => {
+                    report.failed_count += 1;
+                    push_bounded_error(
+                        &mut report.errors,
+                        format!("ep_data/{target_id}/all.zip: {err}"),
+                    );
+                    continue;
+                }
+            }
+        }
+
+        if chapters.len() > MAX_BACKUP_CHAPTERS_PER_BOOK {
+            report.failed_count += 1;
+            push_bounded_error(
+                &mut report.errors,
+                format!(
+                    "ep_data/{target_id}/all.zip: 章数が上限 ({MAX_BACKUP_CHAPTERS_PER_BOOK}) を超えています"
+                ),
+            );
+            continue;
+        }
+
+        let total_for_progress = active_episodes.len();
+        let read_count = active_episodes.iter().filter(|ep| ep.is_read).count();
+        let progress_percent = if read_count > 0 {
+            read_count
+                .saturating_mul(100)
+                .checked_div(total_for_progress)
+                .unwrap_or(0)
+                .min(100) as u8
+        } else if let Some(unread) = unread_opt {
+            let total_u64 = total_for_progress as u64;
+            total_u64
+                .saturating_sub(unread)
+                .saturating_mul(100)
+                .checked_div(total_u64)
+                .unwrap_or(0)
+                .min(100) as u8
+        } else {
+            0
+        };
+
+        let chapter_count = if !chapters.is_empty() {
+            chapters.len()
+        } else {
+            active_episodes.len()
+        };
+
+        let epub_bytes = if chapters.is_empty() {
+            None
+        } else {
+            match build_archive_epub3_from_chapters(
+                title,
+                &author,
+                source_url.as_deref(),
+                &chapters,
+                direction,
+            ) {
+                Ok(bytes) => Some(bytes),
+                Err(_) => {
+                    report.failed_count += 1;
+                    push_bounded_error(
+                        &mut report.errors,
+                        format!("webnovel.db (id={target_id}): EPUB3 生成に失敗しました"),
+                    );
+                    continue;
+                }
+            }
+        };
+
+        report.books.push(ImportedBackupBook {
+            title: title.to_string(),
+            author,
+            source_url,
+            tags,
+            favorite: false,
+            progress_percent,
+            chapter_count,
+            epub_bytes,
+        });
+    }
+
+    Ok(())
+}
+
 /// WebNovelReader 互換 ZIP バックアップを解析し、書籍データと EPUB3 バイト列を返す。
 ///
 /// 以下の ZIP 構造を自動判別して処理する（fail-closed 上限・パス脱出拒否を適用）:
-/// 1. 入れ子 ZIP / 数値エピソード形式（`1`, `2`, ...）
-/// 2. ZIP 内の `.json` バックアップファイル
-/// 3. ZIP 内のカタログ `.csv`（`タイトル,URL,フォルダ,ページ数,未読件数`）
+/// 1. WebNovelReader 実バックアップ形式（`webnovel.db` + `ep_data/<id>/all.zip`、`__webnovel__/` メタデータ除外）
+/// 2. 入れ子 ZIP / 数値エピソード形式（`1`, `2`, ...）
+/// 3. ZIP 内の `.json` バックアップファイル
+/// 4. ZIP 内のカタログ `.csv`（`タイトル,URL,フォルダ,ページ数,未読件数`）
 pub fn import_web_novel_backup_zip(
     bytes: &[u8],
     fallback_title: &str,
@@ -928,6 +1234,8 @@ pub fn import_web_novel_backup_zip_with_limit(
     let mut remaining_total = limits.max_total_bytes;
     let mut json_payloads = Vec::new();
     let mut csv_payloads = Vec::new();
+    let mut webnovel_db_bytes: Option<Vec<u8>> = None;
+    let mut ep_data_archives: BTreeMap<i64, Vec<u8>> = BTreeMap::new();
     let mut has_numeric_entry = false;
 
     for i in 0..archive.len() {
@@ -943,6 +1251,31 @@ pub fn import_web_novel_backup_zip_with_limit(
         let clean = validate_entry_path(&raw_name)?.to_string();
         if clean.parse::<u32>().is_ok() {
             has_numeric_entry = true;
+            continue;
+        }
+        if is_internal_metadata_json_path(&clean) {
+            continue;
+        }
+        if is_webnovel_db_path(&clean) {
+            let data = read_bounded_bytes(
+                entry,
+                &clean,
+                limits.max_entry_bytes,
+                &mut remaining_total,
+                limits.max_total_bytes,
+            )?;
+            webnovel_db_bytes = Some(data);
+            continue;
+        }
+        if let Some(target_id) = parse_ep_data_archive_id(&clean) {
+            let data = read_bounded_bytes(
+                entry,
+                &clean,
+                limits.max_entry_bytes,
+                &mut remaining_total,
+                limits.max_total_bytes,
+            )?;
+            ep_data_archives.insert(target_id, data);
             continue;
         }
         let lower = clean.to_ascii_lowercase();
@@ -968,6 +1301,56 @@ pub fn import_web_novel_backup_zip_with_limit(
     }
 
     let mut report = BackupImportReport::default();
+
+    // 0. WebNovelReader 実バックアップ（webnovel.db + ep_data/<id>/all.zip）
+    if let Some(db_bytes) = webnovel_db_bytes {
+        import_webnovel_reader_db_backup(
+            &db_bytes,
+            &ep_data_archives,
+            &limits,
+            direction,
+            &mut report,
+        )?;
+    } else if !ep_data_archives.is_empty() {
+        if report.books.len() + ep_data_archives.len() > MAX_BACKUP_BOOKS {
+            return Err(NovelArchiveError::TooManyBooks {
+                actual: report.books.len() + ep_data_archives.len(),
+                max: MAX_BACKUP_BOOKS,
+            });
+        }
+        let base_title = if fallback_title.trim().is_empty() {
+            "インポート小説"
+        } else {
+            fallback_title.trim()
+        };
+        for (target_id, ep_zip_bytes) in ep_data_archives {
+            match extract_nested_episode_zip(&ep_zip_bytes, &limits, Some("novel_metadata")) {
+                Ok(episodes) if !episodes.is_empty() => {
+                    let title = format!("{base_title} ({target_id})");
+                    let epub_bytes =
+                        build_archive_epub3_bytes(&title, "", None, &episodes, direction)?;
+                    report.books.push(ImportedBackupBook {
+                        title,
+                        author: String::new(),
+                        source_url: None,
+                        tags: vec!["WebNovelReader".to_string()],
+                        favorite: false,
+                        progress_percent: 0,
+                        chapter_count: episodes.len(),
+                        epub_bytes: Some(epub_bytes),
+                    });
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    report.failed_count += 1;
+                    push_bounded_error(
+                        &mut report.errors,
+                        format!("ep_data/{target_id}/all.zip: {err}"),
+                    );
+                }
+            }
+        }
+    }
 
     // 1. ZIP 内の JSON バックアップ
     for (name, data) in json_payloads {
@@ -1421,5 +1804,328 @@ mod tests {
         assert_eq!(unlimited.max_entries, default.max_entries);
         assert_eq!(unlimited.max_total_bytes, u64::MAX);
         assert_eq!(unlimited.max_entry_bytes, u64::MAX);
+    }
+
+    fn encode_sqlite_varint(mut v: u64, out: &mut Vec<u8>) {
+        if v < 0x80 {
+            out.push(v as u8);
+            return;
+        }
+        let mut chunks = Vec::new();
+        while v > 0 {
+            chunks.push((v & 0x7F) as u8);
+            v >>= 7;
+        }
+        for i in (0..chunks.len()).rev() {
+            let mut b = chunks[i];
+            if i != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+        }
+    }
+
+    enum TestSqlVal<'a> {
+        Null,
+        Int(i64),
+        Text(&'a str),
+    }
+
+    fn encode_sqlite_record(vals: &[TestSqlVal<'_>]) -> Vec<u8> {
+        let mut header = Vec::new();
+        let mut body = Vec::new();
+        for val in vals {
+            match val {
+                TestSqlVal::Null => encode_sqlite_varint(0, &mut header),
+                TestSqlVal::Int(0) => encode_sqlite_varint(8, &mut header),
+                TestSqlVal::Int(1) => encode_sqlite_varint(9, &mut header),
+                TestSqlVal::Int(n) => {
+                    encode_sqlite_varint(6, &mut header);
+                    body.extend_from_slice(&n.to_be_bytes());
+                }
+                TestSqlVal::Text(s) => {
+                    let b = s.as_bytes();
+                    encode_sqlite_varint((b.len() as u64) * 2 + 13, &mut header);
+                    body.extend_from_slice(b);
+                }
+            }
+        }
+        let mut full_header_len = header.len() + 1;
+        let mut len_buf = Vec::new();
+        encode_sqlite_varint(full_header_len as u64, &mut len_buf);
+        if len_buf.len() > 1 {
+            full_header_len = header.len() + len_buf.len();
+            len_buf.clear();
+            encode_sqlite_varint(full_header_len as u64, &mut len_buf);
+        }
+        let mut record = len_buf;
+        record.extend_from_slice(&header);
+        record.extend_from_slice(&body);
+        record
+    }
+
+    fn build_leaf_table_page(
+        page_size: usize,
+        header_offset: usize,
+        rows: &[(i64, Vec<u8>)],
+    ) -> Vec<u8> {
+        let mut page = vec![0u8; page_size];
+        let mut cell_content_area = page_size;
+        let mut cell_ptrs = Vec::with_capacity(rows.len());
+
+        for (rowid, record) in rows {
+            let mut cell = Vec::new();
+            encode_sqlite_varint(record.len() as u64, &mut cell);
+            encode_sqlite_varint(*rowid as u64, &mut cell);
+            cell.extend_from_slice(record);
+            cell_content_area -= cell.len();
+            page[cell_content_area..cell_content_area + cell.len()].copy_from_slice(&cell);
+            cell_ptrs.push(cell_content_area as u16);
+        }
+
+        page[header_offset] = 0x0D;
+        let count_bytes = (rows.len() as u16).to_be_bytes();
+        page[header_offset + 3..header_offset + 5].copy_from_slice(&count_bytes);
+        let content_bytes = (cell_content_area as u16).to_be_bytes();
+        page[header_offset + 5..header_offset + 7].copy_from_slice(&content_bytes);
+
+        let ptr_start = header_offset + 8;
+        for (idx, ptr) in cell_ptrs.iter().enumerate() {
+            page[ptr_start + idx * 2..ptr_start + idx * 2 + 2].copy_from_slice(&ptr.to_be_bytes());
+        }
+        page
+    }
+
+    fn build_test_webnovel_db(
+        targets: &[(i64, Vec<TestSqlVal<'_>>)],
+        episodes: &[(i64, Vec<TestSqlVal<'_>>)],
+    ) -> Vec<u8> {
+        let page_size = 4096usize;
+        let fetch_target_sql = "CREATE TABLE fetch_target (_id integer primary key autoincrement not null, url text not null, title text, group_name text, unread int default 0, user_name text, tags text)";
+        let episode_sql = "CREATE TABLE episode (_id integer primary key autoincrement not null, fetch_target_id integer not null, no integer, title text, edit_title text, is_read int, is_visible int default 1, order_no integer)";
+
+        let master_rows = vec![
+            (
+                1,
+                encode_sqlite_record(&[
+                    TestSqlVal::Text("table"),
+                    TestSqlVal::Text("fetch_target"),
+                    TestSqlVal::Text("fetch_target"),
+                    TestSqlVal::Int(2),
+                    TestSqlVal::Text(fetch_target_sql),
+                ]),
+            ),
+            (
+                2,
+                encode_sqlite_record(&[
+                    TestSqlVal::Text("table"),
+                    TestSqlVal::Text("episode"),
+                    TestSqlVal::Text("episode"),
+                    TestSqlVal::Int(3),
+                    TestSqlVal::Text(episode_sql),
+                ]),
+            ),
+        ];
+
+        let mut page1 = build_leaf_table_page(page_size, 100, &master_rows);
+        page1[0..16].copy_from_slice(b"SQLite format 3\0");
+        page1[16..18].copy_from_slice(&(page_size as u16).to_be_bytes());
+        page1[18] = 1;
+        page1[19] = 1;
+        page1[21] = 64;
+        page1[22] = 32;
+        page1[23] = 32;
+        page1[28..32].copy_from_slice(&3u32.to_be_bytes());
+        page1[56..60].copy_from_slice(&1u32.to_be_bytes());
+
+        let target_records: Vec<(i64, Vec<u8>)> = targets
+            .iter()
+            .map(|(id, cols)| (*id, encode_sqlite_record(cols)))
+            .collect();
+        let page2 = build_leaf_table_page(page_size, 0, &target_records);
+
+        let episode_records: Vec<(i64, Vec<u8>)> = episodes
+            .iter()
+            .map(|(id, cols)| (*id, encode_sqlite_record(cols)))
+            .collect();
+        let page3 = build_leaf_table_page(page_size, 0, &episode_records);
+
+        let mut db = Vec::with_capacity(page_size * 3);
+        db.extend_from_slice(&page1);
+        db.extend_from_slice(&page2);
+        db.extend_from_slice(&page3);
+        db
+    }
+
+    #[test]
+    fn import_web_novel_backup_zip_supports_real_webnovelreader_layout_and_skips_completion_marker()
+    {
+        let db = build_test_webnovel_db(
+            &[
+                (
+                    10,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Text("https://example.invalid/novels/moonlight"),
+                        TestSqlVal::Text("架空の月光紀行"),
+                        TestSqlVal::Text("ファンタジー"),
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Text("架空著者"),
+                        TestSqlVal::Text("長編, 旅"),
+                    ],
+                ),
+                (
+                    20,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Text("http://insecure.example.invalid/novels/draft"),
+                        TestSqlVal::Text("未取得テスト作品"),
+                        TestSqlVal::Text("メモ"),
+                        TestSqlVal::Int(0),
+                        TestSqlVal::Null,
+                        TestSqlVal::Null,
+                    ],
+                ),
+            ],
+            &[
+                (
+                    101,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(10),
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Text("序章・旅立ち"),
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Null,
+                    ],
+                ),
+                (
+                    102,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(10),
+                        TestSqlVal::Int(2),
+                        TestSqlVal::Text("元のタイトル"),
+                        TestSqlVal::Text("改題・銀の街"),
+                        TestSqlVal::Int(0),
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Null,
+                    ],
+                ),
+                (
+                    103,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(10),
+                        TestSqlVal::Int(3),
+                        TestSqlVal::Text("非表示エピソード"),
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(0),
+                        TestSqlVal::Int(0),
+                        TestSqlVal::Null,
+                    ],
+                ),
+            ],
+        );
+
+        let inner_ep1 = make_zip(&[(
+            "101",
+            "<html><body><p>静かな夜に旅が始まった。</p></body></html>".as_bytes(),
+        )]);
+        let inner_ep2 = make_zip(&[(
+            "102",
+            "<html><body><p>銀色の塔が遠くに見えた。</p></body></html>".as_bytes(),
+        )]);
+        let all_zip_10 = make_zip(&[("/101", &inner_ep1), ("/102", &inner_ep2)]);
+
+        let backup_zip = make_zip(&[
+            (
+                "__webnovel__/completion-start.json",
+                br#"{"proofVersion":1,"runId":"test-run-001"}"#,
+            ),
+            ("info", b"2"),
+            ("webnovel.db", &db),
+            ("ep_data/10/all.zip", &all_zip_10),
+        ]);
+
+        let report =
+            import_web_novel_backup_zip(&backup_zip, "fallback", true).expect("real backup zip");
+        assert_eq!(report.failed_count, 0);
+        assert!(report.errors.is_empty());
+        assert_eq!(report.books.len(), 2);
+
+        let book1 = &report.books[0];
+        assert_eq!(book1.title, "架空の月光紀行");
+        assert_eq!(book1.author, "架空著者");
+        assert_eq!(
+            book1.source_url.as_deref(),
+            Some("https://example.invalid/novels/moonlight")
+        );
+        assert_eq!(
+            book1.tags,
+            vec![
+                "ファンタジー".to_string(),
+                "長編".to_string(),
+                "旅".to_string()
+            ]
+        );
+        assert_eq!(book1.progress_percent, 50);
+        assert_eq!(book1.chapter_count, 2);
+
+        let epub = book1.epub_bytes.as_ref().expect("epub generated");
+        let reopened = EpubBook::open_owned(epub.clone()).expect("valid epub");
+        assert_eq!(reopened.chapters().len(), 2);
+        let ch0 = reopened.chapter_html(0).unwrap();
+        let ch1 = reopened.chapter_html(1).unwrap();
+        assert!(ch0.contains("序章・旅立ち"));
+        assert!(ch0.contains("静かな夜に旅が始まった。"));
+        assert!(ch1.contains("改題・銀の街"));
+        assert!(ch1.contains("銀色の塔が遠くに見えた。"));
+
+        let book2 = &report.books[1];
+        assert_eq!(book2.title, "未取得テスト作品");
+        assert_eq!(book2.source_url, None);
+        assert_eq!(book2.chapter_count, 0);
+        assert!(book2.epub_bytes.is_none());
+    }
+
+    #[test]
+    fn import_web_novel_backup_zip_falls_back_to_ep_data_without_db() {
+        let inner = make_zip(&[(
+            "1",
+            "<html><body><p>DBなしフォールバック本文</p></body></html>".as_bytes(),
+        )]);
+        let all_zip = make_zip(&[("/1", &inner)]);
+        let backup_zip = make_zip(&[
+            (
+                "__webnovel__/completion-start.json",
+                br#"{"proofVersion":1}"#,
+            ),
+            ("ep_data/42/all.zip", &all_zip),
+        ]);
+
+        let report = import_web_novel_backup_zip(&backup_zip, "アーカイブ", false)
+            .expect("ep_data fallback");
+        assert_eq!(report.failed_count, 0);
+        assert_eq!(report.books.len(), 1);
+        assert_eq!(report.books[0].title, "アーカイブ (42)");
+        assert!(report.books[0].epub_bytes.is_some());
+    }
+
+    #[test]
+    fn import_web_novel_backup_zip_rejects_corrupt_webnovel_db() {
+        let backup_zip = make_zip(&[
+            (
+                "__webnovel__/completion-start.json",
+                br#"{"proofVersion":1}"#,
+            ),
+            ("webnovel.db", b"corrupt database bytes"),
+        ]);
+        assert!(matches!(
+            import_web_novel_backup_zip(&backup_zip, "fallback", false),
+            Err(NovelArchiveError::InvalidDatabase(_))
+        ));
     }
 }

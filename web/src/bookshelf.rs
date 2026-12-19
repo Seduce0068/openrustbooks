@@ -61,11 +61,39 @@ fn format_last_opened(_ts: f64) -> String {
     "未閲覧".to_string()
 }
 
+/// 同期的な WASM 解析へ入る前に 1 ティック譲り、DOM の進行表示を画面へ描画させる。
+#[cfg(target_arch = "wasm32")]
+async fn yield_to_browser_paint() {
+    use wasm_bindgen_futures::JsFuture;
+
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        if let Some(window) = web_sys::window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 0);
+        } else {
+            let _ = resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
+        }
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+/// 非同期処理終了時に取り込み中フラグを必ず解除するガード。
+#[cfg(target_arch = "wasm32")]
+struct ImportBusyGuard(WriteSignal<bool>);
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for ImportBusyGuard {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 /// WebNovelReader バックアップファイル（`.json` / `.zip`）を読み込み、本棚へ登録する。
 #[cfg(target_arch = "wasm32")]
 fn handle_backup_file_selection(
     event: web_sys::Event,
     import_limit: BackupImportLimit,
+    import_busy: ReadSignal<bool>,
+    set_import_busy: WriteSignal<bool>,
     items: ReadSignal<Vec<BookshelfItem>>,
     set_items: WriteSignal<Vec<BookshelfItem>>,
     set_status: WriteSignal<String>,
@@ -78,6 +106,10 @@ fn handle_backup_file_selection(
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
 
+    if import_busy.get_untracked() {
+        return;
+    }
+
     let Some(input) = event
         .target()
         .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
@@ -87,14 +119,13 @@ fn handle_backup_file_selection(
     let Some(file) = input.files().and_then(|files| files.item(0)) else {
         return;
     };
-    // 同じファイルを再選択できるよう値をリセットする。
-    input.set_value("");
 
     let filename = file.name();
     let lower = filename.to_ascii_lowercase();
     let is_json = lower.ends_with(".json");
     let is_zip = lower.ends_with(".zip");
     if !is_json && !is_zip {
+        input.set_value("");
         set_status.set("対応形式は .json または .zip のバックアップファイルです。".to_string());
         return;
     }
@@ -102,12 +133,14 @@ fn handle_backup_file_selection(
     let max_bytes = import_limit.max_bytes();
     let max_mib = import_limit.max_mib();
     if !file.size().is_finite() {
+        input.set_value("");
         set_status.set("バックアップファイルのサイズを取得できませんでした。".to_string());
         return;
     }
     if let Some(limit) = max_bytes
         && file.size() > limit as f64
     {
+        input.set_value("");
         let label_mib = max_mib.unwrap_or(0);
         set_status.set(format!(
             "バックアップファイルが大きすぎます（上限: {label_mib} MiB）。"
@@ -115,10 +148,18 @@ fn handle_backup_file_selection(
         return;
     }
 
+    set_import_busy.set(true);
     set_status.set(format!("{filename} を解析しています…"));
 
     spawn_local(async move {
-        let buffer = match JsFuture::from(file.array_buffer()).await {
+        let _busy_guard = ImportBusyGuard(set_import_busy);
+
+        // Android WebView では array_buffer() 完了前に input.value を空にすると
+        // File ハンドルが無効化されることがあるため、読み込み完了後にリセットする。
+        let buffer_result = JsFuture::from(file.array_buffer()).await;
+        input.set_value("");
+
+        let buffer = match buffer_result {
             Ok(buf) => buf,
             Err(_) => {
                 set_status.set("バックアップファイルを読み込めませんでした。".to_string());
@@ -135,6 +176,9 @@ fn handle_backup_file_selection(
             ));
             return;
         }
+
+        // 同期的な WASM 解析へ入る前に 1 ティック譲り、「解析しています…」を確実に描画する。
+        yield_to_browser_paint().await;
 
         let vertical = crate::reader_settings::load_settings().vertical;
         let max_bytes_js = max_bytes.map(|b| b as f64);
@@ -221,9 +265,12 @@ fn handle_backup_file_selection(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
 fn handle_backup_file_selection(
     _event: web_sys::Event,
     _import_limit: BackupImportLimit,
+    _import_busy: ReadSignal<bool>,
+    _set_import_busy: WriteSignal<bool>,
     _items: ReadSignal<Vec<BookshelfItem>>,
     _set_items: WriteSignal<Vec<BookshelfItem>>,
     set_status: WriteSignal<String>,
@@ -631,6 +678,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
     let (active_tag, set_active_tag) = signal::<Option<String>>(None);
     let (sort_order, set_sort_order) = signal(BookshelfSortOrder::Recent);
     let (status, set_status) = signal(String::new());
+    let (import_busy, set_import_busy) = signal(false);
     let (url_input, set_url_input) = signal(String::new());
     let (url_busy, set_url_busy) = signal(false);
     let (updating_book_id, set_updating_book_id) = signal::<Option<String>>(None);
@@ -837,18 +885,32 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                             </label>
                         </Show>
 
-                        <label class="btn btn-primary bookshelf-import-label" for="bookshelf-backup-import">
-                            "バックアップ取込（JSON / ZIP）"
+                        <label
+                            class="btn btn-primary bookshelf-import-label"
+                            for="bookshelf-backup-import"
+                            data-busy=move || if import_busy.get() { "true" } else { "false" }
+                            aria-busy=move || if import_busy.get() { "true" } else { "false" }
+                        >
+                            {move || {
+                                if import_busy.get() {
+                                    "バックアップ解析中…"
+                                } else {
+                                    "バックアップ取込（JSON / ZIP）"
+                                }
+                            }}
                         </label>
                         <input
                             id="bookshelf-backup-import"
                             class="visually-hidden"
                             type="file"
                             accept=".json,.zip,application/json,application/zip"
+                            disabled=move || import_busy.get()
                             on:change=move |ev| {
                                 handle_backup_file_selection(
                                     ev,
                                     import_limit.get_untracked(),
+                                    import_busy,
+                                    set_import_busy,
                                     items,
                                     set_items,
                                     set_status,
@@ -868,6 +930,27 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                     "注意: 256 MiB 以上または「制限なし」を選択中は、端末メモリや WASM / WebView の上限を超えるファイルで読み込みが失敗する場合があります。"
                 </p>
             </Show>
+
+            <p
+                id="bookshelf-status"
+                class="bookshelf-status"
+                role="status"
+                aria-live="polite"
+                data-state=move || {
+                    let msg = status.get();
+                    if import_busy.get() || url_busy.get() || updating_book_id.get().is_some() {
+                        "busy"
+                    } else if msg.is_empty() {
+                        "empty"
+                    } else if msg.contains("失敗") || msg.contains("大きすぎます") || msg.contains("読み込めませんでした") {
+                        "error"
+                    } else {
+                        "ok"
+                    }
+                }
+            >
+                {move || status.get()}
+            </p>
 
             <form
                 id="bookshelf-url-form"
@@ -1006,10 +1089,6 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                     />
                 </div>
             </Show>
-
-            <p id="bookshelf-status" class="bookshelf-status" role="status" aria-live="polite">
-                {move || status.get()}
-            </p>
 
             <div
                 class="bookshelf-grid-shell"

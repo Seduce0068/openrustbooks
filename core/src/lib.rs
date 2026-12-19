@@ -16,6 +16,7 @@ pub mod io;
 pub mod markdown;
 pub mod novel_archive;
 pub mod sanitize;
+pub(crate) mod sqlite_reader;
 pub mod wasm;
 pub mod web_novel;
 
