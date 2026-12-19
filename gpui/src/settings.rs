@@ -7,7 +7,13 @@
 
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static SAVE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+const MAX_TEMP_ATTEMPTS: usize = 16;
 
 pub const CONFIG_DIR_NAME: &str = "openrustbooks";
 pub const SETTINGS_FILE_NAME: &str = "gpui-reader.json";
@@ -134,11 +140,29 @@ pub fn default_settings_path() -> Option<PathBuf> {
     resolve_settings_path(xdg.as_deref(), home.as_deref())
 }
 
-/// 指定パスから設定を読み込む。ファイルが無い・読めない・壊れている場合は既定値。
+/// 指定パスから設定を読み込む。ファイルが無い・通常ファイルでない・読めない・
+/// 上限超過・壊れている場合は既定値へ倒す（fail-closed）。
 pub fn load_from_path(path: &Path) -> ReaderSettings {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(sym_meta) = std::fs::symlink_metadata(path) else {
         return ReaderSettings::default();
     };
+    if !sym_meta.file_type().is_file() {
+        return ReaderSettings::default();
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return ReaderSettings::default();
+    };
+    let Ok(meta) = file.metadata() else {
+        return ReaderSettings::default();
+    };
+    if !meta.is_file() || meta.len() > MAX_SETTINGS_BYTES as u64 {
+        return ReaderSettings::default();
+    }
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(MAX_SETTINGS_BYTES));
+    let limit = (MAX_SETTINGS_BYTES as u64).saturating_add(1);
+    if file.take(limit).read_to_end(&mut bytes).is_err() {
+        return ReaderSettings::default();
+    }
     if bytes.len() > MAX_SETTINGS_BYTES {
         return ReaderSettings::default();
     }
@@ -148,10 +172,43 @@ pub fn load_from_path(path: &Path) -> ReaderSettings {
     from_json_str(&raw)
 }
 
+fn create_temp_file(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let file_name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or(SETTINGS_FILE_NAME);
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+
+    for _ in 0..MAX_TEMP_ATTEMPTS {
+        let seq = SAVE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{nanos}.{seq}.tmp"));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp_path) {
+            Ok(file) => return Ok((tmp_path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to create unique temporary settings file",
+    ))
+}
+
 /// 指定パスへ設定を保存する。親ディレクトリは必要なら作成する。
 ///
-/// 一時ファイルへ書いてから rename し、途中の書き込み失敗で既存設定を
-/// 壊さないようにする。
+/// 一意な一時ファイル（`create_new` / Unix は `0o600`）へ書いてから rename し、
+/// 途中の書き込み失敗で既存設定を壊さないようにする。
 pub fn save_to_path(path: &Path, settings: &ReaderSettings) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -159,15 +216,13 @@ pub fn save_to_path(path: &Path, settings: &ReaderSettings) -> std::io::Result<(
         std::fs::create_dir_all(parent)?;
     }
     let json = to_json_string(settings);
-    let file_name = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .unwrap_or(SETTINGS_FILE_NAME);
-    let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
-    if let Err(error) = std::fs::write(&tmp_path, json.as_bytes()) {
+    let (tmp_path, mut file) = create_temp_file(path)?;
+    if let Err(error) = file.write_all(json.as_bytes()).and_then(|()| file.flush()) {
+        drop(file);
         let _ = std::fs::remove_file(&tmp_path);
         return Err(error);
     }
+    drop(file);
     if let Err(error) = std::fs::rename(&tmp_path, path) {
         let _ = std::fs::remove_file(&tmp_path);
         return Err(error);
@@ -280,5 +335,51 @@ mod tests {
             )
         );
         assert_eq!(resolve_settings_path(None, None), None);
+    }
+
+    #[test]
+    fn load_rejects_directory_and_leaves_no_temp_files_on_save() {
+        let dir = temp_dir("hardening");
+        assert_eq!(load_from_path(&dir), ReaderSettings::default());
+
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let settings = ReaderSettings {
+            theme: Theme::Light,
+            font_size: 18.0,
+            toc_open: false,
+        };
+        save_to_path(&path, &settings).expect("設定を保存できませんでした");
+        assert_eq!(load_from_path(&path), settings);
+
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![OsStr::new(SETTINGS_FILE_NAME).to_os_string()]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_rejects_symlink_and_save_sets_owner_only_mode() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = temp_dir("unix-hardening");
+        let real_path = dir.join(SETTINGS_FILE_NAME);
+        let settings = ReaderSettings {
+            theme: Theme::Sepia,
+            font_size: 20.0,
+            toc_open: false,
+        };
+        save_to_path(&real_path, &settings).expect("設定を保存できませんでした");
+
+        let mode = std::fs::metadata(&real_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let link_path = dir.join("link-settings.json");
+        symlink(&real_path, &link_path).unwrap();
+        assert_eq!(load_from_path(&link_path), ReaderSettings::default());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

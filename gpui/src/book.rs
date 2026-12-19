@@ -3,6 +3,7 @@
 //! without a graphics window.
 
 use openrustbooks_core::{EpubBook, EpubChapter, EpubMetadata, EpubTocEntry};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Same upper bound as the core reader input gate.
@@ -43,7 +44,12 @@ pub fn display_authors(metadata: &EpubMetadata) -> String {
 
 /// Human-readable chapter position, e.g. `3 / 12`.
 pub fn chapter_label(index: usize, total: usize) -> String {
-    format!("{} / {}", if total == 0 { 0 } else { index + 1 }, total)
+    let display = if total == 0 {
+        0
+    } else {
+        index.min(total - 1).saturating_add(1)
+    };
+    format!("{display} / {total}")
 }
 
 /// Clamp a chapter index to the available range.
@@ -68,6 +74,14 @@ pub struct TocItem {
     pub depth: usize,
 }
 
+fn chapter_href_index(chapters: &[EpubChapter]) -> HashMap<&str, usize> {
+    let mut index_by_href = HashMap::with_capacity(chapters.len());
+    for (index, chapter) in chapters.iter().enumerate() {
+        index_by_href.entry(chapter.href.as_str()).or_insert(index);
+    }
+    index_by_href
+}
+
 /// 目次エントリを spine の chapter index へ対応付ける。
 ///
 /// `href` が一致する章だけを残し、目次が空または一致しない場合は全章を
@@ -77,9 +91,10 @@ pub fn toc_items(
     chapters: &[EpubChapter],
     titles: &[String],
 ) -> Vec<TocItem> {
+    let href_index = chapter_href_index(chapters);
     let mut items = Vec::new();
     for entry in entries {
-        let Some(index) = chapters.iter().position(|ch| ch.href == entry.href) else {
+        let Some(&index) = href_index.get(entry.href.as_str()) else {
             continue;
         };
         let title = if entry.title.trim().is_empty() {
@@ -87,7 +102,7 @@ pub fn toc_items(
                 .get(index)
                 .filter(|title| !title.trim().is_empty())
                 .cloned()
-                .unwrap_or_else(|| format!("第 {} 章", index + 1))
+                .unwrap_or_else(|| format!("第 {} 章", index.saturating_add(1)))
         } else {
             entry.title.trim().to_string()
         };
@@ -103,7 +118,7 @@ pub fn toc_items(
                 .get(index)
                 .filter(|title| !title.trim().is_empty())
                 .map(|title| title.trim().to_string())
-                .unwrap_or_else(|| format!("第 {} 章", index + 1));
+                .unwrap_or_else(|| format!("第 {} 章", index.saturating_add(1)));
             items.push(TocItem {
                 index,
                 title: title.into(),
@@ -134,18 +149,19 @@ fn build_toc(book: &EpubBook) -> Vec<TocItem> {
         return Vec::new();
     }
     let entries = book.toc().unwrap_or_default();
+    let href_index = chapter_href_index(chapters);
     let needs_titles = entries.is_empty()
         || entries.iter().any(|entry| entry.title.trim().is_empty())
         || !entries
             .iter()
-            .any(|entry| chapters.iter().any(|ch| ch.href == entry.href));
+            .any(|entry| href_index.contains_key(entry.href.as_str()));
     let titles: Vec<String> = if needs_titles {
         (0..chapters.len())
             .map(|index| {
                 book.chapter_title(index)
                     .ok()
                     .flatten()
-                    .unwrap_or_else(|| format!("第 {} 章", index + 1))
+                    .unwrap_or_else(|| format!("第 {} 章", index.saturating_add(1)))
             })
             .collect()
     } else {
@@ -188,12 +204,15 @@ impl OpenedBook {
     }
 
     fn load(&mut self, index: usize) -> Result<(), &'static str> {
+        if index >= self.book.chapters().len() {
+            return Err(CHAPTER_ERROR);
+        }
         let title = self
             .book
             .chapter_title(index)
             .map_err(|_| CHAPTER_ERROR)?
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| format!("第 {} 章", index + 1));
+            .unwrap_or_else(|| format!("第 {} 章", index.saturating_add(1)));
         let text = self.book.chapter_text(index).map_err(|_| CHAPTER_ERROR)?;
         self.index = index;
         self.chapter_title = title.into();
@@ -330,5 +349,44 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error, OPEN_ERROR);
+    }
+
+    #[test]
+    fn chapter_label_clamps_out_of_range_and_prevents_overflow() {
+        assert_eq!(chapter_label(usize::MAX, 0), "0 / 0");
+        assert_eq!(chapter_label(usize::MAX, 12), "12 / 12");
+        assert_eq!(chapter_label(20, 12), "12 / 12");
+        assert_eq!(
+            chapter_label(usize::MAX, usize::MAX),
+            format!("{} / {}", usize::MAX, usize::MAX)
+        );
+    }
+
+    #[test]
+    fn toc_items_preserves_first_match_for_duplicate_hrefs() {
+        let chapters = vec![
+            EpubChapter {
+                id: "ch1".into(),
+                href: "OEBPS/dup.xhtml".into(),
+                media_type: "application/xhtml+xml".into(),
+                linear: true,
+            },
+            EpubChapter {
+                id: "ch2".into(),
+                href: "OEBPS/dup.xhtml".into(),
+                media_type: "application/xhtml+xml".into(),
+                linear: true,
+            },
+        ];
+        let entries = vec![EpubTocEntry {
+            title: "先頭一致".into(),
+            href: "OEBPS/dup.xhtml".into(),
+            fragment: None,
+            depth: 0,
+        }];
+        let items = toc_items(&entries, &chapters, &[]);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].index, 0);
+        assert_eq!(&*items[0].title, "先頭一致");
     }
 }
