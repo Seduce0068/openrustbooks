@@ -112,3 +112,54 @@ pub fn import_web_novel_backup_zip_wasm(
     serde_wasm_bindgen::to_value(&report)
         .map_err(|_| JsValue::from_str(super::SERIALIZATION_FAILED_MESSAGE))
 }
+
+fn parse_wasm_max_bytes(max_bytes: Option<f64>) -> Result<Option<usize>, JsValue> {
+    match max_bytes {
+        None => Ok(None),
+        Some(value) => {
+            if !value.is_finite() || value < 0.0 {
+                return Err(JsValue::from_str("取り込みサイズ上限が不正です"));
+            }
+            if value >= usize::MAX as f64 {
+                Ok(Some(usize::MAX))
+            } else {
+                Ok(Some(value.floor() as usize))
+            }
+        }
+    }
+}
+
+/// 任意のサイズ上限を指定して WebNovelReader バックアップ JSON を解析する。
+#[wasm_bindgen]
+pub fn import_web_novel_backup_json_with_limit_wasm(
+    raw: &str,
+    vertical: bool,
+    max_bytes: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let limit = parse_wasm_max_bytes(max_bytes)?;
+    let report =
+        crate::novel_archive::import_web_novel_backup_json_with_limit(raw, vertical, limit)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_wasm_bindgen::to_value(&report)
+        .map_err(|_| JsValue::from_str(super::SERIALIZATION_FAILED_MESSAGE))
+}
+
+/// 任意のサイズ上限を指定して WebNovelReader バックアップ ZIP を解析する。
+#[wasm_bindgen]
+pub fn import_web_novel_backup_zip_with_limit_wasm(
+    bytes: &[u8],
+    fallback_title: &str,
+    vertical: bool,
+    max_bytes: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let limit = parse_wasm_max_bytes(max_bytes)?;
+    let report = crate::novel_archive::import_web_novel_backup_zip_with_limit(
+        bytes,
+        fallback_title,
+        vertical,
+        limit,
+    )
+    .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_wasm_bindgen::to_value(&report)
+        .map_err(|_| JsValue::from_str(super::SERIALIZATION_FAILED_MESSAGE))
+}
