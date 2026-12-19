@@ -142,7 +142,7 @@ status: "approved"
 <!-- R6-2026-11-19 低優先度 / 2026-11-19: 外部要因と ADR 未決定を集約 -->
 - 【CI-H01】billing 解消後の実 CI 検証。原因はアカウント側請求ゲート
   （private repo の Actions 実行拒否、2026-11-15T04:48Z〜06:37Z に発生）。
-  詳細は [調査レポート](docs/reports/github-actions-billing-root-cause.md)。
+  詳細は [調査レポート](reports/github-actions-billing-root-cause.md)。
   trunk build・配布パス検査・
   E2E 273 件を共通ワークフローのマージゲートへ組み込む。
   E2E 件数の current 表記は `scripts/check-e2e-count-consistency.sh` が

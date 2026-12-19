@@ -59,5 +59,5 @@ Web 小説のローカル保存は、規約リスクとサーバ負荷を最小�
 
 ## 参照
 
-- [ADR-0004: EPUB/ZIP の fail-closed 入力検証](0004-epub-zip-security.md)
+- [ADR-0004: ZIP アーカイブ閲覧と fail-closed 入力検証](0004-zip-archive-reader.md)
 - [ADR-0191: 外部フォントの削除](0191-external-font-removal.md)
