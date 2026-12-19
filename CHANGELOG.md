@@ -1,0 +1,25 @@
+# Changelog
+
+## [0.3.0](https://github.com/Seduce0068/openrustbooks/compare/v0.2.0...v0.3.0) (2026-12-19)
+
+
+### Features
+
+* **ai,settings:** add multi-provider AI support and clarify telemetry/update notices ([#65](https://github.com/Seduce0068/openrustbooks/issues/65)) ([65ef3f5](https://github.com/Seduce0068/openrustbooks/commit/65ef3f5f9f41b4cc6d65c4bafa18bf268b79b4be))
+* **core,desktop,web:** add web novel URL fetch, polite rate-limited EPUB3 generation, and update checks ([#69](https://github.com/Seduce0068/openrustbooks/issues/69)) ([58d693d](https://github.com/Seduce0068/openrustbooks/commit/58d693d6ff7bbddc71e947ae32eff2080b24ef15))
+* **web,core:** add bookshelf library, WebNovelReader backup import, and UI modernization ([#68](https://github.com/Seduce0068/openrustbooks/issues/68)) ([47db8b1](https://github.com/Seduce0068/openrustbooks/commit/47db8b16c69a2c1c8408a8988efc35444ab12590))
+
+
+### Bug Fixes
+
+* **core,web:** bound front-matter/XML depth, saturate scroll math, and stabilize position sort ([#57](https://github.com/Seduce0068/openrustbooks/issues/57)) ([9fa864c](https://github.com/Seduce0068/openrustbooks/commit/9fa864ce5bb2a953a301773a6e349ab0c38b4faf))
+* **core,web:** bound inline_diff CPU/allocations and harden reader search to O(N+M) ([#55](https://github.com/Seduce0068/openrustbooks/issues/55)) ([f686df9](https://github.com/Seduce0068/openrustbooks/commit/f686df92535b5365a2f1805ee696decd94ded203))
+* **core,web:** harden fail-closed input bounds and SW cache writes ([#51](https://github.com/Seduce0068/openrustbooks/issues/51)) ([d322d25](https://github.com/Seduce0068/openrustbooks/commit/d322d25394c39e02930190d97474a138f2c7f077))
+* **core,web:** harden prompt loading, web-novel EPUB3 bounds, and page jump handler ([#52](https://github.com/Seduce0068/openrustbooks/issues/52)) ([3b40199](https://github.com/Seduce0068/openrustbooks/commit/3b40199d40aef1c9417fb6dfc5be158db86c1083))
+* **core:** harden tag-depth scan linearity, lint determinism, and nav attr parsing ([#54](https://github.com/Seduce0068/openrustbooks/issues/54)) ([1a8778d](https://github.com/Seduce0068/openrustbooks/commit/1a8778da095f0bf96f7283b4dbfcae740edcf007))
+* **desktop,core:** harden FS safety, URL/EPUB/IPC validation, and determinism ([#53](https://github.com/Seduce0068/openrustbooks/issues/53)) ([5150a54](https://github.com/Seduce0068/openrustbooks/commit/5150a5458a2d2cb694fa7000ad00acbe995ab18c))
+* **desktop,gpui:** harden symlink root boundaries and EPUB reader pre-open checks ([#61](https://github.com/Seduce0068/openrustbooks/issues/61)) ([48fc5f8](https://github.com/Seduce0068/openrustbooks/commit/48fc5f839247239e2c37a8a56ec1ff789e46cdab))
+* **gpui,desktop:** harden settings IO, TOC lookup/bounds, and AI input handling ([#60](https://github.com/Seduce0068/openrustbooks/issues/60)) ([45733b6](https://github.com/Seduce0068/openrustbooks/commit/45733b6a448df1cb5fa67c5b6095db81fe36783d))
+* **gpui:** refresh Cargo.lock for openrustbooks-core 0.2.0 ([#64](https://github.com/Seduce0068/openrustbooks/issues/64)) ([fa98ce0](https://github.com/Seduce0068/openrustbooks/commit/fa98ce00711db4f0e48d24006ec4aa502acd4bb7))
+* **hardening:** fail-closed EPUB fallback and bound web history/counter ops ([#58](https://github.com/Seduce0068/openrustbooks/issues/58)) ([6865c9e](https://github.com/Seduce0068/openrustbooks/commit/6865c9e5367cf43d7555f0042ba3f8faf9b13e9e))
+* **web:** harden fragment scroll math, img src bounds, and reader arithmetic ([#59](https://github.com/Seduce0068/openrustbooks/issues/59)) ([bb350d5](https://github.com/Seduce0068/openrustbooks/commit/bb350d5a84c6838138187f36d3161f7bec1b179d))
