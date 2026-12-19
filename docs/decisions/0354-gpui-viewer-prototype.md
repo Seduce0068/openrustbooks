@@ -80,6 +80,6 @@ status: accepted
 
 ## 参照
 
-- JARVIS ADR-0005: リポジトリ外 `~/ドキュメント/作業用/jarvis/jarvis/adr/0005-gpui-desktop-adoption.md`
+- 関連 ADR: GPUI desktop adoption（別リポジトリの ADR-0005）
   （ローカル先行事例。相対リンクではなく絶対パス参照）
 - GPUI 公式: <https://gpui.rs>

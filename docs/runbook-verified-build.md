@@ -52,7 +52,7 @@ Kubuntu 上でリポジトリルートへ移動し、実際の絶対パスを指
 
 ```bash
 # Kubuntu: リポジトリルートで実行
-cd /home/user/ドキュメント/作業用/openrustbooks
+cd /path/to/openrustbooks
 echo "=== verify.sh --dist ==="
 ./scripts/verify.sh --dist /home/user/.local/share/openrustbooks-verified/
 ```
