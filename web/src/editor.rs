@@ -74,7 +74,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
             let id = doc_id.get_untracked();
             if text.len() <= EDITOR_DRAFT_MAX_BYTES && save_editor_draft(&id, &text) {
                 *last_text.borrow_mut() = Some(text);
-                generation.set(generation.get() + 1);
+                generation.set(generation.get().wrapping_add(1));
                 dirty.set(false);
             }
         })
@@ -290,7 +290,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
             {
                 window.clear_timeout_with_handle(handle);
             }
-            generation.set(generation.get() + 1);
+            generation.set(generation.get().wrapping_add(1));
             // 別文書へ切り替えたら直前の自動保存本文も破棄する。残っていると
             // 同じ本文を入力したときに自動保存がスキップされる（lost update）。
             *last_text.borrow_mut() = None;
@@ -351,7 +351,7 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
             {
                 window.clear_timeout_with_handle(handle);
             }
-            generation.set(generation.get() + 1);
+            generation.set(generation.get().wrapping_add(1));
             let saved_generation = generation.get();
             let generation_cell = std::rc::Rc::clone(&generation);
             let id_for_save = id.clone();
