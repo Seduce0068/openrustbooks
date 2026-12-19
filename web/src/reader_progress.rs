@@ -54,7 +54,7 @@ pub(crate) fn clamp_vertical_scroll_left(
     scroll_width: i32,
     client_width: i32,
 ) -> i32 {
-    let scrollable = (scroll_width - client_width).max(0);
+    let scrollable = scroll_width.saturating_sub(client_width).max(0);
     if scrollable == 0 {
         return 0;
     }
@@ -112,7 +112,7 @@ pub(crate) fn reading_progress_percent(
     if chapter_count == 0 || chapter_index >= chapter_count {
         return 0;
     }
-    let scrollable = (scroll_height - client_height).max(0);
+    let scrollable = scroll_height.saturating_sub(client_height).max(0);
     let chapter_fraction = if scrollable > 0 {
         f64::from(scroll_top.clamp(0, scrollable)) / f64::from(scrollable)
     } else {
@@ -359,5 +359,13 @@ mod reading_progress_tests {
         assert!(!scroll_position_matches(false, 0, 120, 0, 0));
         assert!(scroll_position_matches(true, 0, 120, -250, -250));
         assert!(!scroll_position_matches(true, 0, 0, 0, -250));
+    }
+
+    #[test]
+    fn extreme_scroll_dimensions_do_not_overflow() {
+        assert_eq!(clamp_vertical_scroll_left(100, i32::MAX, -1), 100);
+        assert_eq!(clamp_vertical_scroll_left(100, i32::MIN, 1), 0);
+        assert_eq!(reading_progress_percent(0, 2, 0, i32::MAX, -1), 0);
+        assert_eq!(reading_progress_percent(1, 2, 0, i32::MIN, 1), 50);
     }
 }

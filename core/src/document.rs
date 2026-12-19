@@ -272,6 +272,13 @@ fn is_front_matter_delimiter(line: &str, delimiter: &str) -> bool {
     line.strip_suffix('\r').unwrap_or(line) == delimiter
 }
 
+/// YAML front matter として解析を許可する最大バイト長（64 KiB）。
+///
+/// 巨大な Markdown の先頭が `---` で始まる場合に、YAML パーサーへ無制限の
+/// 入力を渡してメモリ・CPU を枯渇させる DoS を防ぐ。超過時は front matter を
+/// 抽出せず本文全体をそのまま保持する（fail-closed / バイト保全）。
+pub const MAX_FRONT_MATTER_BYTES: usize = 64 * 1024;
+
 /// front matter を元のバイト列・改行スタイルを保ったまま抽出する。
 ///
 /// 戻り値は `(構造化 front matter, body, front matter の元テキスト)`。
@@ -306,11 +313,17 @@ pub fn extract_front_matter_preserving(
             close = Some((cursor, next));
             break;
         }
+        if next.saturating_sub(yaml_start) > MAX_FRONT_MATTER_BYTES {
+            return (None, content.to_string(), None);
+        }
         cursor = next;
     }
     let Some((yaml_end, body_start)) = close else {
         return (None, content.to_string(), None);
     };
+    if yaml_end.saturating_sub(yaml_start) > MAX_FRONT_MATTER_BYTES {
+        return (None, content.to_string(), None);
+    }
 
     let Ok(front_matter) = serde_norway::from_str::<serde_json::Map<String, serde_json::Value>>(
         &content[yaml_start..yaml_end],
@@ -330,20 +343,34 @@ pub fn extract_front_matter_preserving(
 pub fn extract_front_matter(
     content: &str,
 ) -> (Option<serde_json::Map<String, serde_json::Value>>, String) {
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.len() < 2 || lines[0] != "---" {
+    let mut lines = content.lines();
+    if lines.next() != Some("---") {
         return (None, content.to_string());
     }
 
-    for (i, line) in lines.iter().enumerate().skip(1) {
-        if *line == "---" || *line == "..." {
-            let front_matter_str = lines[1..i].join("\n");
-            if let Ok(value) = serde_norway::from_str(&front_matter_str) {
-                let body = lines[i + 1..].join("\n");
-                return (Some(value), body);
-            }
+    let mut fm_lines: Vec<&str> = Vec::new();
+    let mut fm_bytes: usize = 0;
+    let mut closed = false;
+    for line in lines.by_ref() {
+        if line == "---" || line == "..." {
+            closed = true;
             break;
         }
+        let add = line.len().saturating_add(usize::from(!fm_lines.is_empty()));
+        fm_bytes = fm_bytes.saturating_add(add);
+        if fm_bytes > MAX_FRONT_MATTER_BYTES {
+            return (None, content.to_string());
+        }
+        fm_lines.push(line);
+    }
+    if !closed {
+        return (None, content.to_string());
+    }
+
+    let front_matter_str = fm_lines.join("\n");
+    if let Ok(value) = serde_norway::from_str(&front_matter_str) {
+        let body = lines.collect::<Vec<_>>().join("\n");
+        return (Some(value), body);
     }
     (None, content.to_string())
 }
@@ -495,5 +522,23 @@ mod tests {
             }
             _ => panic!("markdown document expected"),
         }
+    }
+
+    #[test]
+    fn oversized_front_matter_is_ignored_and_preserves_round_trip() {
+        let oversized_value = "a".repeat(MAX_FRONT_MATTER_BYTES + 1);
+        let content = format!("---\ntitle: {oversized_value}\n---\n# Body\n");
+
+        let (fm, body, raw) = extract_front_matter_preserving(&content);
+        assert!(fm.is_none());
+        assert!(raw.is_none());
+        assert_eq!(body, content);
+
+        let (legacy_fm, legacy_body) = extract_front_matter(&content);
+        assert!(legacy_fm.is_none());
+        assert_eq!(legacy_body, content);
+
+        let doc = Document::new_markdown(DocumentId::new(), content.clone());
+        assert_eq!(doc.full_text().unwrap(), content);
     }
 }

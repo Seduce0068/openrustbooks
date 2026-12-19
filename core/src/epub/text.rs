@@ -8,6 +8,11 @@ use crate::{CoreError, CoreResult};
 use super::xmlutil::percent_decode;
 use super::{BLOCK_ELEMENTS, BODY_ELEMENT, SKIPPED_ELEMENTS, TITLE_ELEMENT};
 
+/// XHTML 要素の入れ子深さの上限。
+///
+/// 異常に深いネストで `quick_xml` の内部タグスタックが無制限に膨らむのを防ぐ。
+const MAX_XML_DEPTH: usize = 1024;
+
 /// XHTML の `<head>` の最初の `<title>` の内容を正規化して返す。無ければ `None`。
 ///
 /// 実体参照は定義済みの 5 つと数値参照だけを文字に戻す（本文抽出と同じ規則）。
@@ -31,6 +36,11 @@ pub(super) fn extract_title(xml: &str, label: &str) -> CoreResult<Option<String>
         match reader.read_event() {
             Ok(Event::Start(element)) => {
                 depth += 1;
+                if depth > MAX_XML_DEPTH {
+                    return Err(CoreError::validation(format!(
+                        "XML の入れ子深さが上限を超えています: {MAX_XML_DEPTH}"
+                    )));
+                }
                 if text.is_some() {
                     nesting += 1;
                     continue;
@@ -118,6 +128,11 @@ pub(super) fn extract_text(xml: &str, label: &str) -> CoreResult<String> {
         match reader.read_event() {
             Ok(Event::Start(element)) => {
                 depth += 1;
+                if depth > MAX_XML_DEPTH {
+                    return Err(CoreError::validation(format!(
+                        "XML の入れ子深さが上限を超えています: {MAX_XML_DEPTH}"
+                    )));
+                }
                 let name = element.local_name().into_inner();
                 if skip_depth > 0 {
                     if is_skipped(name) {
@@ -235,4 +250,42 @@ fn normalize_lines(raw: &str) -> String {
 /// 返し、未復号の文字列をパスとして使わない。
 pub(super) fn normalized_chapter_path(path: &str) -> CoreResult<String> {
     percent_decode(path, "章の href")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_XML_DEPTH, extract_text, extract_title};
+    use crate::CoreError;
+
+    fn nested_xhtml(depth: usize) -> String {
+        let mut xml = String::with_capacity(depth * 11 + 32);
+        for _ in 0..depth {
+            xml.push_str("<div>");
+        }
+        xml.push_str("hello");
+        for _ in 0..depth {
+            xml.push_str("</div>");
+        }
+        xml
+    }
+
+    #[test]
+    fn rejects_excessive_xml_nesting_depth() {
+        let deep = nested_xhtml(MAX_XML_DEPTH + 1);
+        assert!(matches!(
+            extract_text(&deep, "deep.xhtml"),
+            Err(CoreError::Validation(_))
+        ));
+        assert!(matches!(
+            extract_title(&deep, "deep.xhtml"),
+            Err(CoreError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn allows_xml_nesting_at_limit() {
+        let at_limit = nested_xhtml(MAX_XML_DEPTH);
+        assert_eq!(extract_text(&at_limit, "ok.xhtml").unwrap(), "hello");
+        assert_eq!(extract_title(&at_limit, "ok.xhtml").unwrap(), None);
+    }
 }
