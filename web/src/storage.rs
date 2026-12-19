@@ -7,6 +7,11 @@ use crate::errors::{SaveErrorTarget, report_position_prune, report_save_failure}
 #[cfg(target_arch = "wasm32")]
 use crate::reader_settings::{ReaderSettings, SETTINGS_KEY, load_settings, save_settings};
 #[cfg(target_arch = "wasm32")]
+pub(crate) use crate::storage_bookshelf::{
+    BOOKSHELF_KEY, BookshelfItem, cache_bookshelf_epub, parse_bookshelf_json, save_bookshelf,
+    update_bookshelf_progress_by_position_key, upsert_bookshelf_in_storage,
+};
+#[cfg(target_arch = "wasm32")]
 pub(crate) use crate::storage_history::{
     HISTORY_KEY_PREFIX, HistoryEntry, SavedHistory, history_key, load_history, save_history,
 };
@@ -381,6 +386,13 @@ pub(crate) fn export_positions() -> usize {
         }
     }
 
+    // 本棚メタデータも含める。
+    let bookshelf = storage
+        .get_item(BOOKSHELF_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+
     let mut root = serde_json::Map::new();
     root.insert(
         "version".to_string(),
@@ -396,6 +408,9 @@ pub(crate) fn export_positions() -> usize {
     );
     root.insert("history".to_string(), serde_json::Value::Object(history));
     root.insert("drafts".to_string(), serde_json::Value::Object(drafts));
+    if let Some(bookshelf_val) = bookshelf {
+        root.insert("bookshelf".to_string(), bookshelf_val);
+    }
 
     let Ok(raw) = serde_json::to_string_pretty(&root) else {
         return 0;
@@ -679,6 +694,24 @@ pub(crate) fn import_positions(
         }
     }
 
+    // 本棚メタデータの取り込み（後方互換: 未存在なら無視、既存データとはマージ）。
+    let mut imported_bookshelf = 0_usize;
+    if let Some(bookshelf_val) = map.get("bookshelf")
+        && let Ok(text) = serde_json::to_string(bookshelf_val)
+    {
+        let incoming_items = parse_bookshelf_json(&text);
+        if !incoming_items.is_empty() {
+            let mut merged = crate::storage_bookshelf::load_bookshelf();
+            for item in incoming_items {
+                crate::storage_bookshelf::upsert_bookshelf_item(&mut merged, item);
+                imported_bookshelf += 1;
+            }
+            if !save_bookshelf(&merged) {
+                *failed += 1;
+            }
+        }
+    }
+
     if *failed > 0 {
         // 位置・履歴・下書きの set_item 失敗は複数件でも 1 回だけ通知する。
         // キー名・値・生エラーは載せない（件数は呼び出し側の status 固定文言だけ）。
@@ -688,6 +721,7 @@ pub(crate) fn import_positions(
     if imported == 0
         && imported_history == 0
         && imported_drafts == 0
+        && imported_bookshelf == 0
         && positions.is_empty()
         && !imported_settings_present(settings.as_ref())
     {

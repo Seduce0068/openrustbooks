@@ -9,7 +9,7 @@ use crate::errors::{
     SAVE_ERROR_MESSAGE, SaveErrorTarget, position_prune_status, take_position_prune_notice,
 };
 use crate::reader_images::{IMAGE_ERROR_ATTRIBUTE, find_large_image, is_current_render_image};
-use crate::reader_settings::{apply_dark_class, system_prefers_dark};
+use crate::reader_settings::{apply_dark_class, apply_sepia_class, system_prefers_dark};
 
 use super::reader_state::{ReaderRuntime, ReaderSignals};
 
@@ -19,12 +19,16 @@ pub(crate) fn init_reader_effects(signals: &ReaderSignals, runtime: &ReaderRunti
         set_status,
         set_system_dark,
         effective_dark,
+        sepia,
         ..
     } = *signals;
 
-    // ダーク表示をアプリ全体（<html>）へ反映する。
+    // ダーク／セピア表示をアプリ全体（<html>）へ反映する。
     Effect::new(move |_| {
-        apply_dark_class(effective_dark.get());
+        let dark_now = effective_dark.get();
+        let sepia_now = sepia.get();
+        apply_dark_class(dark_now);
+        apply_sepia_class(sepia_now, dark_now);
     });
 
     // OS の prefers-color-scheme が変わったら、follow_system が true の

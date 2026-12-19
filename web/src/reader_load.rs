@@ -22,8 +22,9 @@ use crate::reader_images::{
 use crate::reader_navigation::scroll_content_to_top;
 use crate::reader_progress::{reading_progress_percent, saved_scroll_left};
 use crate::storage::{
-    HistoryEntry, RenderChapter, SavedPosition, history_key, load_history, load_position,
-    now_millis, position_key, save_position,
+    BookshelfItem, HistoryEntry, RenderChapter, SavedPosition, cache_bookshelf_epub, history_key,
+    load_history, load_position, now_millis, position_key, save_position,
+    update_bookshelf_progress_by_position_key, upsert_bookshelf_in_storage,
 };
 
 use super::reader_state::{ReaderRuntime, ReaderSignals};
@@ -106,13 +107,12 @@ pub(crate) fn build_render_chapter(
                 // src を削除された画像は待たないため、src を持つ img だけを数える。
                 let expected_images = count_images_with_src(&html);
                 set_current.set(index);
-                set_progress.set(reading_progress_percent(
-                    index,
-                    chapters.get_untracked().len(),
-                    0,
-                    0,
-                    0,
-                ));
+                let progress_pct =
+                    reading_progress_percent(index, chapters.get_untracked().len(), 0, 0, 0);
+                set_progress.set(progress_pct);
+                if let Some(key) = position_key.borrow().as_ref() {
+                    update_bookshelf_progress_by_position_key(key, progress_pct);
+                }
                 // DOM の更新前にスクロール位置をリセットする（ブラウザの
                 // スクロール保持を避けるため）。
                 if fragment.is_none() {
@@ -302,6 +302,7 @@ pub(crate) fn build_file_handlers(
                 }
                 return;
             }
+            let cached_bytes_for_shelf = bytes.clone();
             let opened = match WasmEpubBook::new(bytes) {
                 Ok(opened) => opened,
                 Err(_) => {
@@ -390,6 +391,8 @@ pub(crate) fn build_file_handlers(
             );
 
             let language = opened.language();
+            let book_title = opened.title().unwrap_or_default();
+            let book_author = opened.author().unwrap_or_default();
             let has_remote_resources = opened.has_remote_resources();
             // ここから先は UI state を書くので、直前に世代を確認する。
             // （cover の object URL 生成もここで行うため、無駄な URL を作らない。）
@@ -418,6 +421,37 @@ pub(crate) fn build_file_handlers(
                     )
                 })
                 .unwrap_or((0, None, 0, None));
+
+            // 読み込んだ EPUB を本棚へ自動登録・更新し、セッションキャッシュにも保持する。
+            let shelf_id = format!("epub-{}", uuid::Uuid::new_v4());
+            let initial_progress = reading_progress_percent(start_index, count, 0, 0, 0);
+            let opened_now = now_millis();
+            let file_name_for_shelf = file.name();
+            upsert_bookshelf_in_storage(BookshelfItem {
+                id: shelf_id.clone(),
+                title: book_title,
+                author: book_author,
+                filename: file_name_for_shelf.clone(),
+                position_key: key.clone(),
+                favorite: false,
+                tags: Vec::new(),
+                progress_percent: initial_progress,
+                last_opened_at: opened_now,
+                added_at: opened_now,
+                chapter_count: count,
+                source_url: None,
+            });
+            // 既存 ID が position_key で一致した場合にも取得できるよう、既存 ID でもキャッシュする。
+            let resolved_shelf_id = crate::storage_bookshelf::load_bookshelf()
+                .into_iter()
+                .find(|item| item.position_key == key)
+                .map(|item| item.id)
+                .unwrap_or(shelf_id);
+            cache_bookshelf_epub(
+                &resolved_shelf_id,
+                file_name_for_shelf,
+                cached_bytes_for_shelf,
+            );
 
             let restored_history = load_history(&history_key(&file), count)
                 .map(|saved| {

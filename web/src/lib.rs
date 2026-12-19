@@ -10,6 +10,7 @@ use openrustbooks_core::init;
 use wasm_bindgen::prelude::*;
 
 mod ai;
+mod bookshelf;
 mod config;
 mod converter;
 mod editor;
@@ -40,6 +41,7 @@ mod reader_tap;
 mod reader_view;
 mod settings;
 mod storage;
+mod storage_bookshelf;
 #[cfg(any(target_arch = "wasm32", test))]
 mod storage_history;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -82,6 +84,9 @@ pub fn main() {
 /// Main application component
 #[component]
 fn App() -> impl IntoView {
+    #[cfg(target_arch = "wasm32")]
+    reader_settings::apply_saved_theme_classes();
+
     view! {
         <Router>
             <Routes fallback=|| view! { <p class="not-found">"ページが見つかりません"</p> }>

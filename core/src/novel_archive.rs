@@ -23,6 +23,21 @@ const EXPECTED_CSV_HEADERS: [&str; 5] = ["タイトル", "URL", "フォルダ", 
 /// カタログ CSV 入力の最大バイト数（16 MiB、fail-closed 上限）。
 pub const MAX_CATALOG_CSV_BYTES: usize = 16 * 1024 * 1024;
 
+/// WebNovelReader バックアップ JSON 入力の最大バイト数（16 MiB、fail-closed 上限）。
+pub const MAX_BACKUP_JSON_BYTES: usize = 16 * 1024 * 1024;
+
+/// WebNovelReader バックアップ ZIP 入力の最大バイト数（64 MiB、fail-closed 上限）。
+pub const MAX_BACKUP_ZIP_BYTES: usize = 64 * 1024 * 1024;
+
+/// 1 回のバックアップ取り込みで許容する最大作品数。
+pub const MAX_BACKUP_BOOKS: usize = 500;
+
+/// 1 作品あたりの最大章数。
+pub const MAX_BACKUP_CHAPTERS_PER_BOOK: usize = 5_000;
+
+/// UI 通知用に保持するエラー要約の最大件数。
+const MAX_BACKUP_ERRORS_REPORTED: usize = 20;
+
 /// 入れ子 ZIP 展開時の fail-closed 上限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchiveImportLimits {
@@ -85,8 +100,45 @@ pub enum NovelArchiveError {
     TotalTooLarge { max: u64 },
     #[error("取り込めるエピソード本文がありません")]
     EmptyEpisodes,
+    #[error("JSON のサイズが上限 ({max} bytes) を超えています")]
+    JsonTooLarge { max: usize },
+    #[error("ZIP のサイズが上限 ({max} bytes) を超えています")]
+    ZipTooLarge { max: usize },
+    #[error("JSON の解析に失敗しました: {0}")]
+    InvalidJson(String),
+    #[error("取り込み対象の作品数が上限 ({max}) を超えています: {actual}")]
+    TooManyBooks { actual: usize, max: usize },
     #[error("EPUB3 生成に失敗しました: {0}")]
     EpubBuild(#[from] WebNovelError),
+}
+
+/// WebNovelReader バックアップから取り込んだ 1 作品分のデータ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedBackupBook {
+    pub title: String,
+    pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub progress_percent: u8,
+    #[serde(default)]
+    pub chapter_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epub_bytes: Option<Vec<u8>>,
+}
+
+/// WebNovelReader バックアップ取り込み結果のサマリ。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupImportReport {
+    pub books: Vec<ImportedBackupBook>,
+    pub failed_count: usize,
+    pub errors: Vec<String>,
 }
 
 /// RFC 4180 互換の簡易 CSV レコードパーサ（BOM 除去・CRLF/LF・引用符・`""` エスケープ対応）。
@@ -487,6 +539,505 @@ pub fn build_archive_epub3_from_chapters(
     Ok(build_epub3_bytes(&meta, chapters)?)
 }
 
+fn push_bounded_error(errors: &mut Vec<String>, message: String) {
+    if errors.len() < MAX_BACKUP_ERRORS_REPORTED {
+        errors.push(message);
+    }
+}
+
+fn first_non_empty_str<'a>(
+    map: &'a serde_json::Map<String, Value>,
+    keys: &[&str],
+) -> Option<&'a str> {
+    for key in keys {
+        if let Some(val) = map.get(*key).and_then(Value::as_str) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+fn collect_backup_tags(map: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut tags = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && trimmed.chars().count() <= 64
+            && !tags.iter().any(|t| t == trimmed)
+        {
+            tags.push(trimmed.to_string());
+        }
+    };
+
+    if let Some(arr) = map.get("tags").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(tag) = item.as_str() {
+                push_unique(tag);
+            }
+        }
+    }
+    for key in ["folder", "category", "folderName"] {
+        if let Some(folder) = map.get(key).and_then(Value::as_str) {
+            push_unique(folder);
+        }
+    }
+    tags
+}
+
+fn extract_backup_progress(map: &serde_json::Map<String, Value>) -> u8 {
+    for key in [
+        "progressPercent",
+        "progress_percent",
+        "progress",
+        "readProgress",
+    ] {
+        if let Some(num) = map.get(key).and_then(Value::as_f64)
+            && num.is_finite()
+        {
+            let pct = if (0.0..=1.0).contains(&num) && num > 0.0 && num < 1.0 {
+                (num * 100.0).round()
+            } else {
+                num.round()
+            };
+            return pct.clamp(0.0, 100.0) as u8;
+        }
+    }
+    let page_count = map
+        .get("pageCount")
+        .or_else(|| map.get("page_count"))
+        .or_else(|| map.get("totalChapters"))
+        .and_then(Value::as_u64);
+    if let Some(total) = page_count
+        && total > 0
+    {
+        if let Some(unread) = map
+            .get("unreadCount")
+            .or_else(|| map.get("unread_count"))
+            .and_then(Value::as_u64)
+        {
+            let read = total.saturating_sub(unread.min(total));
+            return ((read * 100) / total).min(100) as u8;
+        }
+        if let Some(current) = map
+            .get("currentPage")
+            .or_else(|| map.get("currentChapter"))
+            .and_then(Value::as_u64)
+        {
+            return ((current.min(total) * 100) / total).min(100) as u8;
+        }
+    }
+    0
+}
+
+fn extract_backup_chapters(
+    map: &serde_json::Map<String, Value>,
+) -> Result<Vec<NovelChapter>, String> {
+    let list_opt = map
+        .get("chapters")
+        .or_else(|| map.get("episodes"))
+        .or_else(|| map.get("pages"))
+        .and_then(Value::as_array);
+
+    if let Some(items) = list_opt {
+        if items.len() > MAX_BACKUP_CHAPTERS_PER_BOOK {
+            return Err(format!(
+                "章数が上限 ({MAX_BACKUP_CHAPTERS_PER_BOOK}) を超えています"
+            ));
+        }
+        let mut chapters = Vec::new();
+        for (idx, item) in items.iter().enumerate() {
+            let fallback_title = format!("第{}話", idx + 1);
+            match item {
+                Value::String(text) => {
+                    let body = text.trim();
+                    if !body.is_empty() {
+                        chapters.push(NovelChapter {
+                            title: fallback_title,
+                            body_text: body.to_string(),
+                        });
+                    }
+                }
+                Value::Object(ch_map) => {
+                    let ch_title =
+                        first_non_empty_str(ch_map, &["title", "subtitle", "name", "heading"])
+                            .unwrap_or(&fallback_title)
+                            .to_string();
+                    let raw_body =
+                        first_non_empty_str(ch_map, &["body", "content", "text", "html"])
+                            .unwrap_or("");
+                    if raw_body.is_empty() {
+                        continue;
+                    }
+                    let body_text = if raw_body.contains('<') && raw_body.contains('>') {
+                        extract_episode_body_from_html(raw_body, Some("novel_metadata"))
+                    } else {
+                        raw_body.to_string()
+                    };
+                    if !body_text.trim().is_empty() {
+                        chapters.push(NovelChapter {
+                            title: ch_title,
+                            body_text,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Ok(chapters);
+    }
+
+    if let Some(raw_body) = first_non_empty_str(map, &["body", "content", "text"]) {
+        let body_text = if raw_body.contains('<') && raw_body.contains('>') {
+            extract_episode_body_from_html(raw_body, Some("novel_metadata"))
+        } else {
+            raw_body.to_string()
+        };
+        if !body_text.trim().is_empty() {
+            return Ok(vec![NovelChapter {
+                title: "第1話".to_string(),
+                body_text,
+            }]);
+        }
+    }
+
+    Ok(Vec::new())
+}
+
+fn parse_single_backup_book(
+    value: &Value,
+    direction: WritingDirection,
+) -> Result<ImportedBackupBook, String> {
+    let Some(map) = value.as_object() else {
+        return Err("作品エントリがオブジェクトではありません".to_string());
+    };
+    let Some(title) = first_non_empty_str(map, &["title", "name", "bookTitle"]) else {
+        return Err("タイトルが空の作品をスキップしました".to_string());
+    };
+    let author = first_non_empty_str(map, &["author", "writer", "creator"])
+        .unwrap_or("")
+        .to_string();
+    let source_url = first_non_empty_str(map, &["sourceUrl", "source_url", "url"])
+        .filter(|u| u.starts_with("https://"))
+        .map(ToOwned::to_owned);
+    let tags = collect_backup_tags(map);
+    let favorite = map
+        .get("favorite")
+        .or_else(|| map.get("isFavorite"))
+        .or_else(|| map.get("bookmarked"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let progress_percent = extract_backup_progress(map);
+    let chapters = extract_backup_chapters(map)?;
+    let chapter_count = if !chapters.is_empty() {
+        chapters.len()
+    } else {
+        map.get("pageCount")
+            .or_else(|| map.get("page_count"))
+            .or_else(|| map.get("chapterCount"))
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(0)
+    };
+    let epub_bytes = if chapters.is_empty() {
+        None
+    } else {
+        let bytes = build_archive_epub3_from_chapters(
+            title,
+            &author,
+            source_url.as_deref(),
+            &chapters,
+            direction,
+        )
+        .map_err(|_| "EPUB3 生成に失敗しました".to_string())?;
+        Some(bytes)
+    };
+
+    Ok(ImportedBackupBook {
+        title: title.to_string(),
+        author,
+        source_url,
+        tags,
+        favorite,
+        progress_percent,
+        chapter_count,
+        epub_bytes,
+    })
+}
+
+/// WebNovelReader 互換 JSON バックアップを解析し、書籍データと EPUB3 バイト列を返す。
+pub fn import_web_novel_backup_json(
+    raw: &str,
+    vertical: bool,
+) -> Result<BackupImportReport, NovelArchiveError> {
+    if raw.len() > MAX_BACKUP_JSON_BYTES {
+        return Err(NovelArchiveError::JsonTooLarge {
+            max: MAX_BACKUP_JSON_BYTES,
+        });
+    }
+    let parsed: Value = serde_json::from_str(raw)
+        .map_err(|_| NovelArchiveError::InvalidJson("JSON 構文が不正です".to_string()))?;
+
+    let items: Vec<&Value> = match &parsed {
+        Value::Array(arr) => arr.iter().collect(),
+        Value::Object(map) => {
+            if let Some(arr) = map
+                .get("novels")
+                .or_else(|| map.get("books"))
+                .or_else(|| map.get("items"))
+                .or_else(|| map.get("library"))
+                .and_then(Value::as_array)
+            {
+                arr.iter().collect()
+            } else if map.contains_key("title")
+                || map.contains_key("name")
+                || map.contains_key("bookTitle")
+            {
+                vec![&parsed]
+            } else {
+                return Err(NovelArchiveError::InvalidJson(
+                    "作品一覧（novels / books / items）が見つかりません".to_string(),
+                ));
+            }
+        }
+        _ => {
+            return Err(NovelArchiveError::InvalidJson(
+                "JSON のルートは配列またはオブジェクトである必要があります".to_string(),
+            ));
+        }
+    };
+
+    if items.len() > MAX_BACKUP_BOOKS {
+        return Err(NovelArchiveError::TooManyBooks {
+            actual: items.len(),
+            max: MAX_BACKUP_BOOKS,
+        });
+    }
+
+    let direction = if vertical {
+        WritingDirection::VerticalRtl
+    } else {
+        WritingDirection::HorizontalLtr
+    };
+
+    let mut report = BackupImportReport::default();
+    for item in items {
+        match parse_single_backup_book(item, direction) {
+            Ok(book) => report.books.push(book),
+            Err(reason) => {
+                report.failed_count += 1;
+                push_bounded_error(&mut report.errors, reason);
+            }
+        }
+    }
+
+    Ok(report)
+}
+
+/// WebNovelReader 互換 ZIP バックアップを解析し、書籍データと EPUB3 バイト列を返す。
+///
+/// 以下の ZIP 構造を自動判別して処理する（fail-closed 上限・パス脱出拒否を適用）:
+/// 1. 入れ子 ZIP / 数値エピソード形式（`1`, `2`, ...）
+/// 2. ZIP 内の `.json` バックアップファイル
+/// 3. ZIP 内のカタログ `.csv`（`タイトル,URL,フォルダ,ページ数,未読件数`）
+pub fn import_web_novel_backup_zip(
+    bytes: &[u8],
+    fallback_title: &str,
+    vertical: bool,
+) -> Result<BackupImportReport, NovelArchiveError> {
+    if bytes.len() > MAX_BACKUP_ZIP_BYTES {
+        return Err(NovelArchiveError::ZipTooLarge {
+            max: MAX_BACKUP_ZIP_BYTES,
+        });
+    }
+
+    let limits = ArchiveImportLimits::default();
+    let direction = if vertical {
+        WritingDirection::VerticalRtl
+    } else {
+        WritingDirection::HorizontalLtr
+    };
+
+    let mut archive =
+        ZipArchive::new(Cursor::new(bytes)).map_err(|e| NovelArchiveError::Zip(e.to_string()))?;
+    if archive.len() > limits.max_entries {
+        return Err(NovelArchiveError::TooManyEntries {
+            actual: archive.len(),
+            max: limits.max_entries,
+        });
+    }
+
+    let mut remaining_total = limits.max_total_bytes;
+    let mut json_payloads = Vec::new();
+    let mut csv_payloads = Vec::new();
+    let mut has_numeric_entry = false;
+
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| NovelArchiveError::Zip(format!("entry[{i}]: {e}")))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let raw_name = entry
+            .name()
+            .map_err(|e| NovelArchiveError::Zip(format!("entry[{i}]: {e}")))?;
+        let clean = validate_entry_path(&raw_name)?.to_string();
+        if clean.parse::<u32>().is_ok() {
+            has_numeric_entry = true;
+            continue;
+        }
+        let lower = clean.to_ascii_lowercase();
+        if lower.ends_with(".json") {
+            let data = read_bounded_bytes(
+                entry,
+                &clean,
+                limits.max_entry_bytes,
+                &mut remaining_total,
+                limits.max_total_bytes,
+            )?;
+            json_payloads.push((clean, data));
+        } else if lower.ends_with(".csv") {
+            let data = read_bounded_bytes(
+                entry,
+                &clean,
+                limits.max_entry_bytes,
+                &mut remaining_total,
+                limits.max_total_bytes,
+            )?;
+            csv_payloads.push((clean, data));
+        }
+    }
+
+    let mut report = BackupImportReport::default();
+
+    // 1. ZIP 内の JSON バックアップ
+    for (name, data) in json_payloads {
+        match std::str::from_utf8(&data) {
+            Ok(text) => match import_web_novel_backup_json(text, vertical) {
+                Ok(mut sub) => {
+                    if report.books.len() + sub.books.len() > MAX_BACKUP_BOOKS {
+                        return Err(NovelArchiveError::TooManyBooks {
+                            actual: report.books.len() + sub.books.len(),
+                            max: MAX_BACKUP_BOOKS,
+                        });
+                    }
+                    report.books.append(&mut sub.books);
+                    report.failed_count += sub.failed_count;
+                    for err in sub.errors {
+                        push_bounded_error(&mut report.errors, err);
+                    }
+                }
+                Err(err) => {
+                    report.failed_count += 1;
+                    push_bounded_error(&mut report.errors, format!("{name}: {err}"));
+                }
+            },
+            Err(_) => {
+                report.failed_count += 1;
+                push_bounded_error(
+                    &mut report.errors,
+                    format!("{name}: UTF-8 として読み取れません"),
+                );
+            }
+        }
+    }
+
+    // 2. ZIP 内のカタログ CSV
+    for (name, data) in csv_payloads {
+        match std::str::from_utf8(&data) {
+            Ok(text) => match parse_novel_catalog_csv(text) {
+                Ok(rows) => {
+                    if report.books.len() + rows.len() > MAX_BACKUP_BOOKS {
+                        return Err(NovelArchiveError::TooManyBooks {
+                            actual: report.books.len() + rows.len(),
+                            max: MAX_BACKUP_BOOKS,
+                        });
+                    }
+                    for row in rows {
+                        if row.title.trim().is_empty() {
+                            report.failed_count += 1;
+                            push_bounded_error(
+                                &mut report.errors,
+                                format!("{name}: タイトルが空の行をスキップしました"),
+                            );
+                            continue;
+                        }
+                        let tags = if row.folder.trim().is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![row.folder.trim().to_string()]
+                        };
+                        let progress_percent = if row.page_count > 0 {
+                            let read = row
+                                .page_count
+                                .saturating_sub(row.unread_count.min(row.page_count));
+                            ((u64::from(read) * 100) / u64::from(row.page_count)).min(100) as u8
+                        } else {
+                            0
+                        };
+                        let source_url = (!row.url.trim().is_empty()
+                            && row.url.trim().starts_with("https://"))
+                        .then(|| row.url.trim().to_string());
+                        report.books.push(ImportedBackupBook {
+                            title: row.title,
+                            author: String::new(),
+                            source_url,
+                            tags,
+                            favorite: false,
+                            progress_percent,
+                            chapter_count: row.page_count as usize,
+                            epub_bytes: None,
+                        });
+                    }
+                }
+                Err(err) => {
+                    report.failed_count += 1;
+                    push_bounded_error(&mut report.errors, format!("{name}: {err}"));
+                }
+            },
+            Err(_) => {
+                report.failed_count += 1;
+                push_bounded_error(
+                    &mut report.errors,
+                    format!("{name}: UTF-8 として読み取れません"),
+                );
+            }
+        }
+    }
+
+    // 3. 数値エピソード形式（WebNovelReader 単体作品 ZIP）
+    if has_numeric_entry {
+        let episodes = extract_nested_episode_zip(bytes, &limits, Some("novel_metadata"))?;
+        if !episodes.is_empty() {
+            let title = if fallback_title.trim().is_empty() {
+                "インポート小説"
+            } else {
+                fallback_title.trim()
+            };
+            let epub_bytes = build_archive_epub3_bytes(title, "", None, &episodes, direction)?;
+            report.books.push(ImportedBackupBook {
+                title: title.to_string(),
+                author: String::new(),
+                source_url: None,
+                tags: vec!["WebNovelReader".to_string()],
+                favorite: false,
+                progress_percent: 0,
+                chapter_count: episodes.len(),
+                epub_bytes: Some(epub_bytes),
+            });
+        }
+    }
+
+    if report.books.is_empty() && report.failed_count == 0 {
+        return Err(NovelArchiveError::EmptyEpisodes);
+    }
+
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,5 +1201,93 @@ mod tests {
             extract_nested_episode_zip(&dup, &ArchiveImportLimits::default(), None),
             Err(NovelArchiveError::DuplicateEpisode { episode: 1 })
         ));
+    }
+
+    #[test]
+    fn import_web_novel_backup_json_parses_novels_and_reports_partial_failures() {
+        let raw = r#"{
+            "novels": [
+                {
+                    "title": "星屑の旅路",
+                    "author": "山田太郎",
+                    "url": "https://example.com/star",
+                    "folder": "SF",
+                    "tags": ["長編", "SF"],
+                    "favorite": true,
+                    "progressPercent": 42,
+                    "chapters": [
+                        { "title": "プロローグ", "body": "｜宇宙《そら》への旅が始まった。" },
+                        { "title": "第一章", "body": "船は静かに出航した。" }
+                    ]
+                },
+                {
+                    "title": "   ",
+                    "author": "無効"
+                }
+            ]
+        }"#;
+        let report = import_web_novel_backup_json(raw, true).expect("parse backup json");
+        assert_eq!(report.books.len(), 1);
+        assert_eq!(report.failed_count, 1);
+        let book = &report.books[0];
+        assert_eq!(book.title, "星屑の旅路");
+        assert_eq!(book.author, "山田太郎");
+        assert_eq!(book.tags, vec!["長編".to_string(), "SF".to_string()]);
+        assert!(book.favorite);
+        assert_eq!(book.progress_percent, 42);
+        assert_eq!(book.chapter_count, 2);
+        let epub = book.epub_bytes.as_ref().expect("epub generated");
+        let reopened = EpubBook::open_owned(epub.clone()).expect("valid epub");
+        assert_eq!(reopened.chapters().len(), 2);
+    }
+
+    #[test]
+    fn import_web_novel_backup_json_rejects_oversized_or_invalid_root() {
+        assert!(matches!(
+            import_web_novel_backup_json("not json", false),
+            Err(NovelArchiveError::InvalidJson(_))
+        ));
+        assert!(matches!(
+            import_web_novel_backup_json("{}", false),
+            Err(NovelArchiveError::InvalidJson(_))
+        ));
+    }
+
+    #[test]
+    fn import_web_novel_backup_zip_handles_nested_episodes_and_json_and_csv() {
+        let inner1 = make_zip(&[(
+            "1",
+            r#"<html><body><div id="novel_metadata">{"content":"第一話本文"}</div></body></html>"#
+                .as_bytes(),
+        )]);
+        let ep_zip = make_zip(&[("/1", &inner1)]);
+        let report = import_web_novel_backup_zip(&ep_zip, "バックアップ作品", false)
+            .expect("zip episode import");
+        assert_eq!(report.books.len(), 1);
+        assert_eq!(report.books[0].title, "バックアップ作品");
+        assert!(report.books[0].epub_bytes.is_some());
+
+        let json_zip = make_zip(&[(
+            "backup.json",
+            r#"[{"title":"JSON作品","author":"著者A","chapters":[{"title":"1","body":"本文"}]}]"#
+                .as_bytes(),
+        )]);
+        let json_report =
+            import_web_novel_backup_zip(&json_zip, "ignored", false).expect("zip json import");
+        assert_eq!(json_report.books.len(), 1);
+        assert_eq!(json_report.books[0].title, "JSON作品");
+        assert!(json_report.books[0].epub_bytes.is_some());
+
+        let csv_zip = make_zip(&[(
+            "catalog.csv",
+            "タイトル,URL,フォルダ,ページ数,未読件数\nCSV作品,https://example.com/c,異世界,10,2\n"
+                .as_bytes(),
+        )]);
+        let csv_report =
+            import_web_novel_backup_zip(&csv_zip, "ignored", false).expect("zip csv import");
+        assert_eq!(csv_report.books.len(), 1);
+        assert_eq!(csv_report.books[0].title, "CSV作品");
+        assert_eq!(csv_report.books[0].tags, vec!["異世界".to_string()]);
+        assert_eq!(csv_report.books[0].progress_percent, 80);
     }
 }
