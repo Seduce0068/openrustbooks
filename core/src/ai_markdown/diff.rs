@@ -356,54 +356,35 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// Inline diff for small changes (word-level)
+/// Inline diff for small changes (character-level, merged into contiguous runs)
 pub fn inline_diff(old: &str, new: &str) -> Vec<InlineDiffSegment> {
     let diff = TextDiff::configure()
         .algorithm(Algorithm::Myers)
+        .timeout(std::time::Duration::from_millis(100))
         .diff_chars(old, new);
 
-    let mut segments = Vec::new();
+    let mut merged: Vec<InlineDiffSegment> = Vec::new();
 
     for op in diff.iter_all_changes() {
-        let tag = op.tag();
-        match tag {
-            similar::ChangeTag::Equal => {
-                for ch in op.value().chars() {
-                    segments.push(InlineDiffSegment {
-                        tag: DiffTagWrapper::Equal,
-                        content: ch.to_string(),
-                    });
-                }
-            }
-            similar::ChangeTag::Insert => {
-                for ch in op.value().chars() {
-                    segments.push(InlineDiffSegment {
-                        tag: DiffTagWrapper::Insert,
-                        content: ch.to_string(),
-                    });
-                }
-            }
-            similar::ChangeTag::Delete => {
-                for ch in op.value().chars() {
-                    segments.push(InlineDiffSegment {
-                        tag: DiffTagWrapper::Delete,
-                        content: ch.to_string(),
-                    });
-                }
-            }
-        }
-    }
-
-    // Merge adjacent segments with same tag
-    let mut merged: Vec<InlineDiffSegment> = Vec::new();
-    for seg in segments {
-        if let Some(last) = merged.last_mut()
-            && last.tag == seg.tag
-        {
-            last.content.push_str(&seg.content);
+        let value = op.value();
+        if value.is_empty() {
             continue;
         }
-        merged.push(seg);
+        let tag = match op.tag() {
+            similar::ChangeTag::Equal => DiffTagWrapper::Equal,
+            similar::ChangeTag::Insert => DiffTagWrapper::Insert,
+            similar::ChangeTag::Delete => DiffTagWrapper::Delete,
+        };
+        if let Some(last) = merged.last_mut()
+            && last.tag == tag
+        {
+            last.content.push_str(value);
+        } else {
+            merged.push(InlineDiffSegment {
+                tag,
+                content: value.to_string(),
+            });
+        }
     }
 
     merged
@@ -524,5 +505,44 @@ mod tests {
         assert_eq!(segs[0].content, "hello ");
         assert!(segs.iter().any(|s| s.tag == DiffTagWrapper::Delete));
         assert!(segs.iter().any(|s| s.tag == DiffTagWrapper::Insert));
+        // Adjacent segments must never share the same tag after merging.
+        for pair in segs.windows(2) {
+            assert_ne!(pair[0].tag, pair[1].tag);
+        }
+    }
+
+    #[test]
+    fn inline_diff_handles_empty_identical_and_multibyte_inputs() {
+        assert!(inline_diff("", "").is_empty());
+
+        let same = inline_diff("日本語テスト", "日本語テスト");
+        assert_eq!(same.len(), 1);
+        assert_eq!(same[0].tag, DiffTagWrapper::Equal);
+        assert_eq!(same[0].content, "日本語テスト");
+
+        let changed = inline_diff("第一章 始まり", "第二章 始まり");
+        let reconstructed_old: String = changed
+            .iter()
+            .filter(|s| s.tag != DiffTagWrapper::Insert)
+            .map(|s| s.content.as_str())
+            .collect();
+        let reconstructed_new: String = changed
+            .iter()
+            .filter(|s| s.tag != DiffTagWrapper::Delete)
+            .map(|s| s.content.as_str())
+            .collect();
+        assert_eq!(reconstructed_old, "第一章 始まり");
+        assert_eq!(reconstructed_new, "第二章 始まり");
+    }
+
+    #[test]
+    fn inline_diff_bounds_large_divergent_inputs() {
+        let old = "ab".repeat(4_000);
+        let new = "cd".repeat(4_000);
+        let segs = inline_diff(&old, &new);
+        assert!(!segs.is_empty());
+        for pair in segs.windows(2) {
+            assert_ne!(pair[0].tag, pair[1].tag);
+        }
     }
 }

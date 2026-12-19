@@ -11,28 +11,47 @@ use wasm_bindgen::prelude::*;
 /// ASCII の大文字小文字は無視する。空のクエリは一致なしとする。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn find_reader_search_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
-    let query_chars: Vec<char> = query.chars().collect();
-    if query_chars.is_empty() {
+    let pattern: Vec<char> = query.chars().map(|ch| ch.to_ascii_lowercase()).collect();
+    if pattern.is_empty() {
         return Vec::new();
     }
+    let m = pattern.len();
+    let mut lps = vec![0usize; m];
+    let mut prefix_len = 0usize;
+    let mut i = 1usize;
+    while i < m {
+        if pattern[i] == pattern[prefix_len] {
+            prefix_len += 1;
+            lps[i] = prefix_len;
+            i += 1;
+        } else if prefix_len > 0 {
+            prefix_len = lps[prefix_len - 1];
+        } else {
+            lps[i] = 0;
+            i += 1;
+        }
+    }
+
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut ranges = Vec::new();
-    let mut index = 0;
-    while index + query_chars.len() <= chars.len() {
-        let matched = chars[index..index + query_chars.len()]
-            .iter()
-            .zip(query_chars.iter())
-            .all(|((_, found), expected)| found.eq_ignore_ascii_case(expected));
-        if matched {
-            let start = chars[index].0;
-            let end = chars
-                .get(index + query_chars.len())
-                .map(|(offset, _)| *offset)
-                .unwrap_or(text.len());
-            ranges.push((start, end));
-            index += query_chars.len();
-        } else {
-            index += 1;
+    let mut matched = 0usize;
+    for (idx, &(_, ch)) in chars.iter().enumerate() {
+        let lower = ch.to_ascii_lowercase();
+        while matched > 0 && lower != pattern[matched] {
+            matched = lps[matched - 1];
+        }
+        if lower == pattern[matched] {
+            matched += 1;
+            if matched == m {
+                let start_char = idx + 1 - m;
+                let start = chars[start_char].0;
+                let end = chars
+                    .get(idx + 1)
+                    .map(|(offset, _)| *offset)
+                    .unwrap_or(text.len());
+                ranges.push((start, end));
+                matched = 0;
+            }
         }
     }
     ranges
@@ -110,26 +129,29 @@ pub(crate) fn clear_reader_search_highlights(document: &web_sys::Document) {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn collect_reader_text_nodes(node: &web_sys::Node, out: &mut Vec<web_sys::Text>) {
-    if node.node_type() == web_sys::Node::TEXT_NODE {
-        let Some(text) = node.dyn_ref::<web_sys::Text>() else {
-            return;
-        };
-        if text.data().is_empty() {
-            return;
-        }
-        if let Some(parent) = node.parent_element() {
-            let tag = parent.tag_name().to_ascii_uppercase();
-            if matches!(tag.as_str(), "SCRIPT" | "STYLE" | "NOSCRIPT" | "TEXTAREA") {
-                return;
+    let mut stack = vec![node.clone()];
+    while let Some(current) = stack.pop() {
+        if current.node_type() == web_sys::Node::TEXT_NODE {
+            let Some(text) = current.dyn_ref::<web_sys::Text>() else {
+                continue;
+            };
+            if text.data().is_empty() {
+                continue;
             }
+            if let Some(parent) = current.parent_element() {
+                let tag = parent.tag_name().to_ascii_uppercase();
+                if matches!(tag.as_str(), "SCRIPT" | "STYLE" | "NOSCRIPT" | "TEXTAREA") {
+                    continue;
+                }
+            }
+            out.push(text.clone());
+            continue;
         }
-        out.push(text.clone());
-        return;
-    }
-    let children = node.child_nodes();
-    for index in 0..children.length() {
-        if let Some(child) = children.item(index) {
-            collect_reader_text_nodes(&child, out);
+        let children = current.child_nodes();
+        for index in (0..children.length()).rev() {
+            if let Some(child) = children.item(index) {
+                stack.push(child);
+            }
         }
     }
 }
@@ -152,7 +174,12 @@ pub(crate) fn highlight_reader_search_text_node(
     let mut cursor = 0usize;
     let mut count = 0usize;
     for &(start, end) in ranges {
-        if start < cursor || start >= end || end > content.len() {
+        if start < cursor
+            || start >= end
+            || end > content.len()
+            || !content.is_char_boundary(start)
+            || !content.is_char_boundary(end)
+        {
             continue;
         }
         if start > cursor {
@@ -287,6 +314,22 @@ mod reader_search_and_tap_tests {
             vec![(0, 2), (2, 4)]
         );
         assert_eq!(find_reader_search_ranges("aaa", "aa"), vec![(0, 2)]);
+    }
+
+    #[test]
+    fn search_ranges_handle_kmp_fallback_and_adversarial_repetitive_input() {
+        assert_eq!(find_reader_search_ranges("aabaaab", "aaab"), vec![(3, 7)]);
+        assert_eq!(find_reader_search_ranges("AbAbAbAc", "abac"), vec![(4, 8)]);
+        // Worst-case O(N*M) input for naive sliding window completes in linear time with KMP.
+        let text = "a".repeat(40_000);
+        let query = format!("{}b", "a".repeat(2_000));
+        assert!(find_reader_search_ranges(&text, &query).is_empty());
+
+        let text_with_hit = format!("{text}b");
+        assert_eq!(
+            find_reader_search_ranges(&text_with_hit, &query),
+            vec![(38_000, 40_001)]
+        );
     }
 
     #[test]
