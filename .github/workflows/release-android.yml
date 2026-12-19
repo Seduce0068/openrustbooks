@@ -19,6 +19,12 @@ on:
         required: false
         default: false
         type: boolean
+  workflow_call:
+    inputs:
+      tag:
+        description: '公開するタグ（例: v0.2.0）'
+        required: true
+        type: string
 
 concurrency:
   group: release-android-${{ github.ref_name }}
@@ -323,7 +329,7 @@ jobs:
           EOF
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" android-release/app-universal-release.apk android-release/SHA256SUMS.txt --clobber
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$notes" --draft=false --prerelease=false --latest
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --draft=false --prerelease=false --latest
           else
             gh release create "$RELEASE_TAG" android-release/app-universal-release.apk android-release/SHA256SUMS.txt \
               --title "$RELEASE_TAG" --notes-file "$notes" --latest --verify-tag
