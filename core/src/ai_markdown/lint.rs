@@ -64,7 +64,12 @@ pub struct MarkdownLinter {
 fn build_rumdl_config(rule_config: &HashMap<String, serde_json::Value>) -> CoreResult<Config> {
     let mut config = Config::default();
 
-    for (id, value) in rule_config {
+    // HashMap の走査順は実行ごとに変動するため、ルール ID の昇順に揃えて
+    // 検証エラーの報告を決定的にする。
+    let mut sorted_rules: Vec<(&String, &serde_json::Value)> = rule_config.iter().collect();
+    sorted_rules.sort_by_key(|(id, _)| id.as_str());
+
+    for (id, value) in sorted_rules {
         // キーは大文字 MD + 3桁のみ許可
         let valid_id = id.len() == 5
             && id.starts_with("MD")
@@ -723,5 +728,21 @@ mod tests {
         assert_ne!(shared.fixed_content, DIRTY, "本文が修正されること");
         assert!(shared.fixes_applied > 0, "修正が 1 以上あること");
         assert!(shared.passed, "修正後に lint が通ること");
+    }
+
+    #[test]
+    fn build_rumdl_config_reports_invalid_rule_deterministically() {
+        let mut rule_config = HashMap::new();
+        rule_config.insert("ZZ999".to_string(), serde_json::json!({}));
+        rule_config.insert("AA001".to_string(), serde_json::json!({}));
+        rule_config.insert("MM050".to_string(), serde_json::json!({}));
+
+        for _ in 0..16 {
+            let err = build_rumdl_config(&rule_config).expect_err("invalid IDs must fail");
+            assert!(
+                err.to_string().contains("AA001"),
+                "expected deterministic earliest invalid rule ID AA001, got: {err}"
+            );
+        }
     }
 }
