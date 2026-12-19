@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Seduce0068/openrustbooks/compare/v0.3.0...v0.4.0) (2026-12-19)
+
+
+### Features
+
+* **core,web:** make WebNovelReader backup import size limit configurable ([#73](https://github.com/Seduce0068/openrustbooks/issues/73)) ([4c197fd](https://github.com/Seduce0068/openrustbooks/commit/4c197fd2f530e485eb1c95dadbd63b15c54ef4c4))
+
 ## [0.3.0](https://github.com/Seduce0068/openrustbooks/compare/v0.2.0...v0.3.0) (2026-12-19)
 
 
