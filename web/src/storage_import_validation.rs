@@ -28,8 +28,9 @@ pub(crate) const IMPORT_JSON_MAX_DEPTH: usize = 16;
 pub(crate) const IMPORT_JSON_MAX_NODES: usize = 20_000;
 
 /// `file.text()` の前に呼ぶ fail-closed なサイズ検査。
+/// NaN・無限大・負値も fail-closed として上限超過扱いにする。
 pub(crate) fn import_json_exceeds_limit(size: f64) -> bool {
-    size > IMPORT_JSON_MAX_BYTES
+    !size.is_finite() || !(0.0..=IMPORT_JSON_MAX_BYTES).contains(&size)
 }
 
 /// 構造走査中のコンテナ種別。トップレベルの positions / settings だけを
