@@ -91,26 +91,91 @@ pub trait TokenStream: Send + Unpin + 'static {
 pub enum ProviderKind {
     /// OpenAI (official hosted endpoint).
     OpenAi,
+    /// Google Gemini (OpenAI-compatible endpoint).
+    Gemini,
+    /// Anthropic Claude Messages API.
+    Anthropic,
+    /// OpenAI-compatible HTTPS endpoint (e.g. OpenRouter, DeepSeek).
+    OpenAiCompatible,
     /// Ollama (local loopback endpoint).
     Ollama,
+}
+
+impl ProviderKind {
+    /// Parse a provider name from `AiConfig.default_provider`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "openai" => Some(Self::OpenAi),
+            "gemini" => Some(Self::Gemini),
+            "anthropic" => Some(Self::Anthropic),
+            "openai-compatible" => Some(Self::OpenAiCompatible),
+            "ollama" => Some(Self::Ollama),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for ProviderKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::OpenAi => write!(f, "openai"),
+            Self::Gemini => write!(f, "gemini"),
+            Self::Anthropic => write!(f, "anthropic"),
+            Self::OpenAiCompatible => write!(f, "openai-compatible"),
             Self::Ollama => write!(f, "ollama"),
         }
     }
 }
 
-/// ハードコードされた既定ホストのみ許可する。
+fn is_disallowed_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+}
+
+fn is_disallowed_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    let first = ip.segments()[0];
+    let is_unique_local = (first & 0xfe00) == 0xfc00;
+    let is_link_local = (first & 0xffc0) == 0xfe80;
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_unique_local
+        || is_link_local
+        || ip.to_ipv4_mapped().is_some_and(is_disallowed_ipv4)
+}
+
+fn is_allowed_openai_compatible_host(parsed: &Url) -> bool {
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            let trimmed = domain.trim_end_matches('.');
+            if trimmed.is_empty() {
+                return false;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            lower != "localhost" && !lower.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => !is_disallowed_ipv4(ip),
+        Some(url::Host::Ipv6(ip)) => !is_disallowed_ipv6(ip),
+        None => false,
+    }
+}
+
+/// ハードコードされた既定ホストまたは厳格な HTTPS 条件のみ許可する。
 ///
 /// - OpenAI: scheme `https` + host `api.openai.com` + port なし/443
+/// - Gemini: scheme `https` + host `generativelanguage.googleapis.com` + port なし/443
+/// - Anthropic: scheme `https` + host `api.anthropic.com` + port なし/443
+/// - OpenAI 互換: scheme `https` + 非空ホスト（localhost / プライベート / リンクローカル / 未指定 IP を拒否）
 /// - Ollama: scheme `http` + loopback host（`localhost` / `127.0.0.1` / `[::1]`）+ port 11434
 ///
-/// path は互換性のため厳密に検査しない。userinfo は常に拒否する。
-/// カスタムエンドポイント（Azure OpenAI 等）の opt-in は将来課題（ADR）。
+/// path は互換性のため厳密に検査しない。userinfo / query / fragment は常に拒否する。
 /// エラーメッセージには host と理由のみを含め、userinfo を漏らさない。
 pub fn validate_base_url(url: &str, provider: ProviderKind) -> CoreResult<()> {
     let parsed = Url::parse(url)
@@ -138,6 +203,17 @@ pub fn validate_base_url(url: &str, provider: ProviderKind) -> CoreResult<()> {
                 && host.eq_ignore_ascii_case("api.openai.com")
                 && matches!(port, None | Some(443))
         }
+        ProviderKind::Gemini => {
+            parsed.scheme() == "https"
+                && host.eq_ignore_ascii_case("generativelanguage.googleapis.com")
+                && matches!(port, None | Some(443))
+        }
+        ProviderKind::Anthropic => {
+            parsed.scheme() == "https"
+                && host.eq_ignore_ascii_case("api.anthropic.com")
+                && matches!(port, None | Some(443))
+        }
+        ProviderKind::OpenAiCompatible => is_allowed_openai_compatible_host(&parsed),
         ProviderKind::Ollama => {
             parsed.scheme() == "http"
                 && port == Some(11434)
@@ -160,7 +236,31 @@ pub fn validate_base_url(url: &str, provider: ProviderKind) -> CoreResult<()> {
 pub async fn create_client(config: &AiConfig) -> CoreResult<Arc<dyn AiClient + Send + Sync>> {
     match config.default_provider.as_str() {
         "openai" => Ok(Arc::new(
-            OpenAiClient::new_with_timeout(&config.openai, config.timeout_secs).await?,
+            OpenAiClient::new_for_provider(
+                &config.openai,
+                config.timeout_secs,
+                ProviderKind::OpenAi,
+            )
+            .await?,
+        )),
+        "gemini" => Ok(Arc::new(
+            OpenAiClient::new_for_provider(
+                &config.openai,
+                config.timeout_secs,
+                ProviderKind::Gemini,
+            )
+            .await?,
+        )),
+        "anthropic" => Ok(Arc::new(
+            AnthropicClient::new(&config.openai, config.timeout_secs).await?,
+        )),
+        "openai-compatible" => Ok(Arc::new(
+            OpenAiClient::new_for_provider(
+                &config.openai,
+                config.timeout_secs,
+                ProviderKind::OpenAiCompatible,
+            )
+            .await?,
         )),
         "ollama" => Ok(Arc::new(
             OllamaClient::new(&config.ollama, config.timeout_secs).await?,
@@ -275,7 +375,15 @@ impl OpenAiClient {
     }
 
     pub async fn new_with_timeout(config: &OpenAiConfig, timeout_secs: u64) -> CoreResult<Self> {
-        validate_base_url(&config.base_url, ProviderKind::OpenAi)?;
+        Self::new_for_provider(config, timeout_secs, ProviderKind::OpenAi).await
+    }
+
+    pub async fn new_for_provider(
+        config: &OpenAiConfig,
+        timeout_secs: u64,
+        provider: ProviderKind,
+    ) -> CoreResult<Self> {
+        validate_base_url(&config.base_url, provider)?;
         Self::new_unchecked(config, timeout_secs)
     }
 
@@ -313,7 +421,7 @@ impl OpenAiClient {
             .map_err(|e| CoreError::ai_provider(e.to_string()))?;
 
         let client = Client::with_config(openai_config).with_http_client(http_client);
-        let tokenizer = bpe_for_model(&config.model)?;
+        let tokenizer = bpe_for_model(&config.model).unwrap_or_else(|_| cl100k_base_singleton());
 
         Ok(Self {
             client,
@@ -406,6 +514,195 @@ impl TokenStream for OpenAiTokenStream {
             }
         }
         Ok(None)
+    }
+}
+
+/// 非ストリーミング Anthropic 応答の最大バイト数（4 MiB）。
+const MAX_ANTHROPIC_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Anthropic Messages API version header.
+const ANTHROPIC_API_VERSION: &str = "2023-06-01";
+
+/// Anthropic レスポンスからテキストブロックを取り出す。
+///
+/// `content` 配列が欠落・空・テキストブロックが空文字の場合は固定文言で拒否する。
+fn anthropic_response_content(result: &serde_json::Value) -> CoreResult<String> {
+    let blocks = result["content"]
+        .as_array()
+        .ok_or_else(|| CoreError::ai_provider(EMPTY_AI_RESPONSE))?;
+    let mut text = String::new();
+    for block in blocks {
+        if block["type"].as_str() == Some("text")
+            && let Some(segment) = block["text"].as_str()
+        {
+            text.push_str(segment);
+        }
+    }
+    if text.is_empty() {
+        return Err(CoreError::ai_provider(EMPTY_AI_RESPONSE));
+    }
+    Ok(text)
+}
+
+/// Anthropic 応答本文を上限つきで読み取り JSON としてパースする。
+async fn read_anthropic_json_bounded(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> CoreResult<serde_json::Value> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return Err(CoreError::ai_provider(
+            "Anthropic response exceeds size limit",
+        ));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| CoreError::ai_provider("Failed to read Anthropic response"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(CoreError::ai_provider(
+                "Anthropic response exceeds size limit",
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf)
+        .map_err(|_| CoreError::ai_provider("Anthropic returned invalid JSON response"))
+}
+
+/// Anthropic Claude Messages API client
+pub struct AnthropicClient {
+    client: reqwest::Client,
+    base_url: String,
+    api_key: String,
+    model: String,
+    tokenizer: &'static CoreBPE,
+}
+
+impl AnthropicClient {
+    pub async fn new(config: &OpenAiConfig, timeout_secs: u64) -> CoreResult<Self> {
+        validate_base_url(&config.base_url, ProviderKind::Anthropic)?;
+        Self::new_unchecked(config, timeout_secs)
+    }
+
+    fn new_unchecked(config: &OpenAiConfig, timeout_secs: u64) -> CoreResult<Self> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(timeout_secs))
+            .build()
+            .map_err(|_| CoreError::ai_provider("Failed to initialize Anthropic HTTP client"))?;
+
+        Ok(Self {
+            client,
+            base_url: config.base_url.trim_end_matches('/').to_string(),
+            api_key: config.api_key.clone().unwrap_or_default(),
+            model: config.model.clone(),
+            tokenizer: cl100k_base_singleton(),
+        })
+    }
+}
+
+struct SingleChunkTokenStream {
+    chunk: Option<String>,
+}
+
+#[async_trait]
+impl TokenStream for SingleChunkTokenStream {
+    async fn next_token(&mut self) -> CoreResult<Option<String>> {
+        Ok(self.chunk.take())
+    }
+}
+
+#[async_trait]
+impl AiClient for AnthropicClient {
+    async fn complete(
+        &self,
+        prompt: &str,
+        max_tokens: usize,
+        _streaming: bool,
+    ) -> CoreResult<AiResponse> {
+        let api_key = reqwest::header::HeaderValue::from_str(&self.api_key)
+            .map_err(|_| CoreError::ai_provider("Anthropic API key is invalid"))?;
+        let request = serde_json::json!({
+            "model": self.model,
+            "max_tokens": u32::try_from(max_tokens).unwrap_or(u32::MAX),
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt,
+                }
+            ],
+        });
+
+        let response = self
+            .client
+            .post(format!("{}/messages", self.base_url))
+            .header("x-api-key", api_key)
+            .header("anthropic-version", ANTHROPIC_API_VERSION)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .json(&request)
+            .send()
+            .await
+            .map_err(|_| CoreError::ai_provider("Anthropic request failed"))?;
+
+        if response.status().is_redirection() {
+            return Err(CoreError::ai_provider(
+                "Anthropic endpoint returned a redirect, which is not allowed",
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(CoreError::ai_provider(format!(
+                "Anthropic API returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+
+        let result = read_anthropic_json_bounded(response, MAX_ANTHROPIC_RESPONSE_BYTES).await?;
+        let content = anthropic_response_content(&result)?;
+        let tokens_used = result["usage"]
+            .as_object()
+            .and_then(|usage| {
+                let input = usage
+                    .get("input_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let output = usage
+                    .get("output_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let total = input.saturating_add(output);
+                (total > 0).then(|| usize::try_from(total).unwrap_or(usize::MAX))
+            })
+            .unwrap_or_else(|| self.count_tokens(&content).unwrap_or(0));
+
+        Ok(AiResponse {
+            content,
+            tokens_used,
+            model: self.model.clone(),
+        })
+    }
+
+    async fn stream_complete(
+        &self,
+        prompt: &str,
+        max_tokens: usize,
+    ) -> CoreResult<Box<dyn TokenStream + Send>> {
+        let response = self.complete(prompt, max_tokens, false).await?;
+        Ok(Box::new(SingleChunkTokenStream {
+            chunk: Some(response.content),
+        }))
+    }
+
+    fn count_tokens(&self, text: &str) -> CoreResult<usize> {
+        Ok(self.tokenizer.encode_with_special_tokens(text).len())
+    }
+
+    fn model_name(&self) -> &str {
+        &self.model
     }
 }
 
@@ -1584,5 +1881,294 @@ mod tests {
         let huge = usize::MAX;
         let request = build_openai_request("hello", "gpt-4o-mini", huge, false).unwrap();
         assert_eq!(request.max_completion_tokens, Some(u32::MAX));
+    }
+
+    // ---- Gemini / Anthropic / OpenAI-compatible 検証テスト ----
+
+    #[test]
+    fn provider_kind_display_and_from_name_roundtrip() {
+        for (name, kind) in [
+            ("openai", ProviderKind::OpenAi),
+            ("gemini", ProviderKind::Gemini),
+            ("anthropic", ProviderKind::Anthropic),
+            ("openai-compatible", ProviderKind::OpenAiCompatible),
+            ("ollama", ProviderKind::Ollama),
+        ] {
+            assert_eq!(kind.to_string(), name);
+            assert_eq!(ProviderKind::from_name(name), Some(kind));
+        }
+        assert_eq!(ProviderKind::from_name("unknown"), None);
+    }
+
+    #[test]
+    fn gemini_url_validation() {
+        validate_base_url(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            ProviderKind::Gemini,
+        )
+        .unwrap();
+        validate_base_url(
+            "https://GENERATIVELANGUAGE.GOOGLEAPIS.COM:443/v1beta/openai",
+            ProviderKind::Gemini,
+        )
+        .unwrap();
+
+        let userinfo_url = format!(
+            "https://{}:{}@generativelanguage.googleapis.com/v1beta/openai",
+            "user", "pass"
+        );
+        for bad in [
+            "http://generativelanguage.googleapis.com/v1beta/openai",
+            "https://generativelanguage.googleapis.com:8443/v1beta/openai",
+            "https://api.openai.com/v1",
+            userinfo_url.as_str(),
+            "https://generativelanguage.googleapis.com/v1beta/openai?key=secret",
+            "https://generativelanguage.googleapis.com/v1beta/openai#frag",
+        ] {
+            assert!(
+                validate_base_url(bad, ProviderKind::Gemini).is_err(),
+                "expected reject for gemini url: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn anthropic_url_validation() {
+        validate_base_url("https://api.anthropic.com/v1", ProviderKind::Anthropic).unwrap();
+        validate_base_url("https://API.ANTHROPIC.COM:443/v1", ProviderKind::Anthropic).unwrap();
+
+        let userinfo_url = format!("https://{}:{}@api.anthropic.com/v1", "user", "pass");
+        for bad in [
+            "http://api.anthropic.com/v1",
+            "https://api.anthropic.com:8443/v1",
+            "https://api.openai.com/v1",
+            userinfo_url.as_str(),
+            "https://api.anthropic.com/v1?key=secret",
+            "https://api.anthropic.com/v1#frag",
+        ] {
+            assert!(
+                validate_base_url(bad, ProviderKind::Anthropic).is_err(),
+                "expected reject for anthropic url: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn openai_compatible_url_validation_allows_public_https_and_rejects_ssrf_targets() {
+        for good in [
+            "https://openrouter.ai/api/v1",
+            "https://api.deepseek.com/v1",
+            "https://api.groq.com/openai/v1",
+            "https://custom-gateway.example.com:8443/v1",
+            "https://8.8.8.8/v1",
+        ] {
+            validate_base_url(good, ProviderKind::OpenAiCompatible)
+                .unwrap_or_else(|e| panic!("expected allow for {good}: {e}"));
+        }
+
+        let userinfo_url = format!("https://{}:{}@openrouter.ai/api/v1", "user", "secret");
+        for bad in [
+            "http://openrouter.ai/api/v1",
+            "https://localhost/v1",
+            "https://LOCALHOST/v1",
+            "https://localhost./v1",
+            "https://sub.localhost/v1",
+            "https://127.0.0.1/v1",
+            "https://127.0.0.2:8443/v1",
+            "https://10.0.0.1/v1",
+            "https://192.168.1.1/v1",
+            "https://172.16.0.1/v1",
+            "https://172.31.255.255/v1",
+            "https://169.254.169.254/latest/meta-data",
+            "https://0.0.0.0/v1",
+            "https://[::1]/v1",
+            "https://[fc00::1]/v1",
+            "https://[fd12:3456::1]/v1",
+            "https://[fe80::1]/v1",
+            "https://[::]/v1",
+            "https://[::ffff:127.0.0.1]/v1",
+            "https://[::ffff:169.254.169.254]/v1",
+            userinfo_url.as_str(),
+            "https://openrouter.ai/api/v1?secret=1",
+            "https://openrouter.ai/api/v1#frag",
+        ] {
+            assert!(
+                validate_base_url(bad, ProviderKind::OpenAiCompatible).is_err(),
+                "expected reject for openai-compatible url: {bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn create_client_supports_gemini_anthropic_and_openai_compatible() {
+        let gemini = AiConfig {
+            default_provider: "gemini".to_string(),
+            openai: OpenAiConfig {
+                base_url: "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
+                api_key: Some("test-key".to_string()),
+                model: "gemini-2.5-flash".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let gemini_client = create_client(&gemini).await.unwrap();
+        assert_eq!(gemini_client.model_name(), "gemini-2.5-flash");
+        assert!(gemini_client.count_tokens("hello world").unwrap() > 0);
+
+        let anthropic = AiConfig {
+            default_provider: "anthropic".to_string(),
+            openai: OpenAiConfig {
+                base_url: "https://api.anthropic.com/v1".to_string(),
+                api_key: Some("sk-ant-test".to_string()),
+                model: "claude-sonnet-4-5".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let anthropic_client = create_client(&anthropic).await.unwrap();
+        assert_eq!(anthropic_client.model_name(), "claude-sonnet-4-5");
+        assert!(anthropic_client.count_tokens("hello world").unwrap() > 0);
+
+        let compat = AiConfig {
+            default_provider: "openai-compatible".to_string(),
+            openai: OpenAiConfig {
+                base_url: "https://openrouter.ai/api/v1".to_string(),
+                api_key: Some("sk-or-test".to_string()),
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let compat_client = create_client(&compat).await.unwrap();
+        assert_eq!(compat_client.model_name(), "openai/gpt-4o-mini");
+        assert!(compat_client.count_tokens("hello world").unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn anthropic_client_complete_and_stream_complete() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 4096];
+                let n = stream.read(&mut req_buf).await.unwrap();
+                captured.push(String::from_utf8_lossy(&req_buf[..n]).into_owned());
+                let body = r#"{"content":[{"type":"text","text":"Hello "},{"type":"thinking","text":"ignored"},{"type":"text","text":"Claude"}],"usage":{"input_tokens":10,"output_tokens":5}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+            captured
+        });
+
+        let config = OpenAiConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1/"),
+            api_key: Some("sk-ant-secret-key".to_string()),
+            model: "claude-sonnet-4-5".to_string(),
+            ..Default::default()
+        };
+        let client = AnthropicClient::new_unchecked(&config, 5).unwrap();
+
+        let response = client.complete("hi", 128, false).await.unwrap();
+        assert_eq!(response.content, "Hello Claude");
+        assert_eq!(response.tokens_used, 15);
+        assert_eq!(response.model, "claude-sonnet-4-5");
+
+        let mut token_stream = client.stream_complete("hi", 128).await.unwrap();
+        assert_eq!(
+            token_stream.next_token().await.unwrap().as_deref(),
+            Some("Hello Claude")
+        );
+        assert_eq!(token_stream.next_token().await.unwrap(), None);
+
+        let requests = server.await.unwrap();
+        let first_req = &requests[0];
+        assert!(
+            first_req.starts_with("POST /v1/messages "),
+            "unexpected path: {first_req}"
+        );
+        let lower = first_req.to_ascii_lowercase();
+        assert!(lower.contains("x-api-key: sk-ant-secret-key"));
+        assert!(lower.contains("anthropic-version: 2023-06-01"));
+    }
+
+    #[tokio::test]
+    async fn anthropic_client_rejects_redirects_and_hides_error_bodies() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            // 1st request: 302 redirect
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 2048];
+                let _ = stream.read(&mut req_buf).await;
+                let resp = "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+            // 2nd request: 401 with sensitive body
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 2048];
+                let _ = stream.read(&mut req_buf).await;
+                let body = r#"{"error":{"message":"RAW_SECRET_BODY_SHOULD_NOT_LEAK"}}"#;
+                let resp = format!(
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let secret_key = "sk-ant-DO-NOT-LEAK";
+        let config = OpenAiConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            api_key: Some(secret_key.to_string()),
+            model: "claude-sonnet-4-5".to_string(),
+            ..Default::default()
+        };
+        let client = AnthropicClient::new_unchecked(&config, 5).unwrap();
+
+        let redirect_err = client
+            .complete("hi", 32, false)
+            .await
+            .expect_err("redirect must be rejected");
+        assert!(redirect_err.to_string().contains("redirect"));
+
+        let auth_err = client
+            .complete("hi", 32, false)
+            .await
+            .expect_err("401 must fail");
+        let msg = auth_err.to_string();
+        assert!(msg.contains("HTTP 401"), "unexpected error: {msg}");
+        assert!(!msg.contains(secret_key), "API key leaked: {msg}");
+        assert!(
+            !msg.contains("RAW_SECRET_BODY_SHOULD_NOT_LEAK"),
+            "raw body leaked: {msg}"
+        );
+
+        let _ = server.await;
+    }
+
+    #[test]
+    fn anthropic_empty_content_is_rejected() {
+        for payload in [
+            serde_json::json!({}),
+            serde_json::json!({"content": []}),
+            serde_json::json!({"content": [{"type": "text", "text": ""}]}),
+            serde_json::json!({"content": [{"type": "thinking", "text": "only thinking"}]}),
+        ] {
+            let err = anthropic_response_content(&payload).unwrap_err();
+            assert_empty_response_error(&err);
+        }
     }
 }

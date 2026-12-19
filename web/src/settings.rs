@@ -1,8 +1,8 @@
 //! settings module (split from web/src/lib.rs).
 
 use crate::config::{
-    SettingsView, config_fetch_status_message, fetch_config, input_checked, input_value,
-    save_config, select_value, start_api_key_clear, start_api_key_save,
+    SettingsAiView, SettingsView, config_fetch_status_message, fetch_config, input_checked,
+    input_value, save_config, select_value, start_api_key_clear, start_api_key_save,
 };
 use crate::converter::split_rules;
 #[cfg(target_arch = "wasm32")]
@@ -11,6 +11,61 @@ use crate::reader_settings::{
 };
 // Shared crate-level imports used by this module.
 use leptos::prelude::*;
+
+/// Built-in default `(provider, base_url, model)` triples for remote AI providers.
+const PROVIDER_DEFAULTS: &[(&str, &str, &str)] = &[
+    ("openai", "https://api.openai.com/v1", "gpt-4o-mini"),
+    (
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-2.5-flash",
+    ),
+    (
+        "anthropic",
+        "https://api.anthropic.com/v1",
+        "claude-sonnet-4-5",
+    ),
+    (
+        "openai-compatible",
+        "https://openrouter.ai/api/v1",
+        "openai/gpt-4o-mini",
+    ),
+];
+
+fn default_provider_endpoint(provider: &str) -> Option<(&'static str, &'static str)> {
+    PROVIDER_DEFAULTS
+        .iter()
+        .find(|(name, _, _)| *name == provider)
+        .map(|(_, base_url, model)| (*base_url, *model))
+}
+
+fn is_empty_or_builtin_base_url(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.is_empty()
+        || PROVIDER_DEFAULTS
+            .iter()
+            .any(|(_, base_url, _)| *base_url == trimmed)
+}
+
+fn is_empty_or_builtin_model(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.is_empty()
+        || PROVIDER_DEFAULTS
+            .iter()
+            .any(|(_, _, model)| *model == trimmed)
+}
+
+fn apply_provider_change(ai: &mut SettingsAiView, next_provider: String) {
+    if let Some((default_url, default_model)) = default_provider_endpoint(&next_provider) {
+        if is_empty_or_builtin_base_url(&ai.openai.base_url) {
+            ai.openai.base_url = default_url.to_string();
+        }
+        if is_empty_or_builtin_model(&ai.openai.model) {
+            ai.openai.model = default_model.to_string();
+        }
+    }
+    ai.default_provider = next_provider;
+}
 
 /// Settings form component。
 ///
@@ -162,12 +217,12 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <p class="settings-notice">"言語・テーマ・ログレベル: 未配線（表示言語・UI テーマ・ログ出力へは反映されません。設定画面には現在値を表示します）"</p>
                 // ADR-0304: telemetry は未配線の死設定。DTO から除外したため
                 // 入力を置かず、固定文言で正直に表示する。
-                <p class="settings-notice">"テレメトリ: 未配線（送信機能は実装されていません）"</p>
+                <p class="settings-notice">"テレメトリ: なし（外部へのデータ送信機能は搭載していません）"</p>
                 // ADR-0222 / R6 A05 / ADR-0282: updater は未実装（plugin 未登録）のため、
                 // check_updates は editable トグルを置かず固定文言で正直に表示する。
                 // 値は DTO 往復のため view に残すが、desktop の merge_secrets() が
                 // 現在値を復元し JS 側の変更を無視する（ADR-0277）。
-                <p class="settings-notice">"更新確認: 未配線（updater は実装されていません）"</p>
+                <p class="settings-notice">"更新: GitHub Releases で配布（Android は Obtainium 対応／アプリ内自動更新は未実装）"</p>
             </section>
             <section>
                 <h3>"AI 設定"</h3>
@@ -193,14 +248,19 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                         }
                         if let Some(value) = select_value(&event) {
                             config.update(|slot| {
-                                if let Some(view) = slot { view.ai.default_provider = value; }
+                                if let Some(view) = slot {
+                                    apply_provider_change(&mut view.ai, value);
+                                }
                             });
                         }
                     }>
                     <option value="openai">"OpenAI"</option>
+                    <option value="gemini">"Google Gemini"</option>
+                    <option value="anthropic">"Anthropic (Claude)"</option>
+                    <option value="openai-compatible">"OpenAI 互換 (OpenRouter / DeepSeek 等)"</option>
                     <option value="ollama">"Ollama (Local)"</option>
                 </select>
-                <label for="settings-openai-base-url">"OpenAI ベース URL"</label>
+                <label for="settings-openai-base-url">"API ベース URL"</label>
                 <input id="settings-openai-base-url" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.openai.base_url).unwrap_or_default()
                     on:input=move |event| {
@@ -213,7 +273,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                             });
                         }
                     }/>
-                <label for="settings-openai-model">"OpenAI モデル"</label>
+                <label for="settings-openai-model">"API モデル"</label>
                 <input id="settings-openai-model" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.ai.openai.model).unwrap_or_default()
                     on:input=move |event| {
@@ -761,5 +821,61 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 "設定を再読み込み"
             </button>
         </form>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{SettingsOllamaView, SettingsOpenAiView};
+
+    fn sample_ai() -> SettingsAiView {
+        SettingsAiView {
+            enabled: true,
+            default_provider: "openai".to_string(),
+            openai: SettingsOpenAiView {
+                base_url: "https://api.openai.com/v1".to_string(),
+                has_api_key: false,
+                model: "gpt-4o-mini".to_string(),
+                organization: None,
+            },
+            ollama: SettingsOllamaView {
+                base_url: "http://localhost:11434".to_string(),
+                model: "llama3.1:8b".to_string(),
+            },
+            max_tokens_per_request: 4096,
+            timeout_secs: 60,
+            streaming: true,
+        }
+    }
+
+    #[test]
+    fn provider_change_autofills_builtin_defaults_and_preserves_custom_values() {
+        let mut ai = sample_ai();
+        apply_provider_change(&mut ai, "gemini".to_string());
+        assert_eq!(ai.default_provider, "gemini");
+        assert_eq!(
+            ai.openai.base_url,
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        );
+        assert_eq!(ai.openai.model, "gemini-2.5-flash");
+
+        apply_provider_change(&mut ai, "anthropic".to_string());
+        assert_eq!(ai.default_provider, "anthropic");
+        assert_eq!(ai.openai.base_url, "https://api.anthropic.com/v1");
+        assert_eq!(ai.openai.model, "claude-sonnet-4-5");
+
+        apply_provider_change(&mut ai, "openai-compatible".to_string());
+        assert_eq!(ai.default_provider, "openai-compatible");
+        assert_eq!(ai.openai.base_url, "https://openrouter.ai/api/v1");
+        assert_eq!(ai.openai.model, "openai/gpt-4o-mini");
+
+        // Custom values should not be overwritten on provider change.
+        ai.openai.base_url = "https://api.deepseek.com/v1".to_string();
+        ai.openai.model = "deepseek-chat".to_string();
+        apply_provider_change(&mut ai, "openai".to_string());
+        assert_eq!(ai.default_provider, "openai");
+        assert_eq!(ai.openai.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(ai.openai.model, "deepseek-chat");
     }
 }

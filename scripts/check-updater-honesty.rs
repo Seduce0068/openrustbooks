@@ -338,9 +338,9 @@ fn main() -> ExitCode {
     // --- web/src/*.rs ---
     let web_label = "web/src/*.rs";
     if let Some(web_rs) = read_web_sources(&root, &mut errors) {
-        if !web_rs.contains("更新確認: 未配線") {
+        if !web_rs.contains("アプリ内自動更新は未実装") {
             errors.push(format!(
-                "{} に固定文言『更新確認: 未配線』がありません",
+                "{} に固定文言『アプリ内自動更新は未実装』がありません",
                 web_label
             ));
         }

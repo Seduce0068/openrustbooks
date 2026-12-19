@@ -92,8 +92,10 @@ if conf_text is not None:
 WEB_SOURCES_LABEL = "web/src/*.rs"
 web_rs = read_web_sources()
 if web_rs is not None:
-    if "更新確認: 未配線" not in web_rs:
-        errors.append(f"{WEB_SOURCES_LABEL} に固定文言『更新確認: 未配線』がありません")
+    if "アプリ内自動更新は未実装" not in web_rs:
+        errors.append(
+            f"{WEB_SOURCES_LABEL} に固定文言『アプリ内自動更新は未実装』がありません"
+        )
     if 'id="settings-check-updates"' in web_rs:
         errors.append(
             f'{WEB_SOURCES_LABEL} に editable な id="settings-check-updates" が存在します'
