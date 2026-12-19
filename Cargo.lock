@@ -3796,7 +3796,7 @@ checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
 name = "openrustbooks-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -3838,7 +3838,7 @@ dependencies = [
 
 [[package]]
 name = "openrustbooks-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "directories",
@@ -3859,7 +3859,7 @@ dependencies = [
 
 [[package]]
 name = "openrustbooks-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
