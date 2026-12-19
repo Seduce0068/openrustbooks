@@ -685,11 +685,23 @@ fn config_with_api_key(current: &AppConfig, api_key: String) -> AppConfig {
     config
 }
 
-/// 保存・再初期化前に両プロバイダの base_url を検証する。
+/// 保存・再初期化前にプロバイダ種別と base_url を検証する。
 /// JS は AppConfig 全体を渡せるため、ホストの許可リストは core 側にハードコードする。
 fn validate_ai_base_urls(ai: &AiConfig) -> Result<(), String> {
-    validate_base_url(&ai.openai.base_url, ProviderKind::OpenAi).map_err(ipc_error)?;
-    validate_base_url(&ai.ollama.base_url, ProviderKind::Ollama).map_err(ipc_error)?;
+    let provider = ProviderKind::from_name(&ai.default_provider)
+        .ok_or_else(|| ipc_error(CoreError::validation("Unknown AI provider")))?;
+    match provider {
+        ProviderKind::OpenAi
+        | ProviderKind::Gemini
+        | ProviderKind::Anthropic
+        | ProviderKind::OpenAiCompatible => {
+            validate_base_url(&ai.openai.base_url, provider).map_err(ipc_error)?;
+            validate_base_url(&ai.ollama.base_url, ProviderKind::Ollama).map_err(ipc_error)?;
+        }
+        ProviderKind::Ollama => {
+            validate_base_url(&ai.ollama.base_url, ProviderKind::Ollama).map_err(ipc_error)?;
+        }
+    }
     Ok(())
 }
 
@@ -2454,5 +2466,80 @@ mod tests {
         assert_eq!(state.config_with_revision().1, expected + 1);
         // ADR-0277 / ADR-0304: general.theme の JS 書き換えは現在値へ復元される。
         assert_eq!(state.config().general.theme, current.general.theme);
+    }
+
+    #[test]
+    fn validate_ai_base_urls_accepts_all_five_providers() {
+        for (provider, openai_url) in [
+            ("openai", "https://api.openai.com/v1"),
+            (
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ),
+            ("anthropic", "https://api.anthropic.com/v1"),
+            ("openai-compatible", "https://openrouter.ai/api/v1"),
+            ("ollama", "https://openrouter.ai/api/v1"),
+        ] {
+            let ai = AiConfig {
+                default_provider: provider.to_string(),
+                openai: OpenAiConfig {
+                    base_url: openai_url.to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            validate_ai_base_urls(&ai).unwrap_or_else(|err| {
+                panic!("expected {provider} with {openai_url} to pass: {err}")
+            });
+        }
+    }
+
+    #[test]
+    fn validate_ai_base_urls_rejects_unknown_provider_and_mismatched_urls() {
+        let unknown = AiConfig {
+            default_provider: "custom-unknown".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_ai_base_urls(&unknown).is_err());
+
+        let bad_gemini = AiConfig {
+            default_provider: "gemini".to_string(),
+            openai: OpenAiConfig {
+                base_url: "https://api.openai.com/v1".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(validate_ai_base_urls(&bad_gemini).is_err());
+
+        let bad_anthropic = AiConfig {
+            default_provider: "anthropic".to_string(),
+            openai: OpenAiConfig {
+                base_url: "https://attacker.example/v1".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(validate_ai_base_urls(&bad_anthropic).is_err());
+
+        let bad_compat = AiConfig {
+            default_provider: "openai-compatible".to_string(),
+            openai: OpenAiConfig {
+                base_url: "https://127.0.0.1/v1".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(validate_ai_base_urls(&bad_compat).is_err());
+
+        let bad_ollama = AiConfig {
+            default_provider: "ollama".to_string(),
+            ollama: OllamaConfig {
+                base_url: "https://attacker.example:11434".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(validate_ai_base_urls(&bad_ollama).is_err());
     }
 }

@@ -127,7 +127,7 @@ describe('wdio: real Tauri WebView settings', () => {
     await expect(language).toBeDisplayed();
 
     const hasUpdaterNotice = await browser.execute(() =>
-      document.body.innerText.includes('更新確認: 未配線')
+      document.body.innerText.includes('アプリ内自動更新は未実装')
     );
     expect(hasUpdaterNotice).toBe(true);
 

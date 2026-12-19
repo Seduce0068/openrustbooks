@@ -4745,7 +4745,7 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         .some((el) => el.textContent.includes('ブラウザ版は表示のみです'));
       // ADR-0222 / ADR-0277: updater 未実装の固定文言が常時あり、editable input は無い。
       const updaterNotice = Array.from(form.querySelectorAll('.settings-notice'))
-        .some((el) => el.textContent.includes('更新確認: 未配線'));
+        .some((el) => el.textContent.includes('アプリ内自動更新は未実装'));
       const updaterInputAbsent = form.querySelector('#settings-check-updates') === null;
       return {
         mounted: true,
@@ -4895,7 +4895,7 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         # mock_config の check_updates=true と無関係に固定表示が出る点も同時に確認する。
         updater_notice = await cdp.evaluate(
             "Array.from(document.querySelectorAll('.settings-form .settings-notice'))"
-            ".some((el) => el.textContent.includes('更新確認: 未配線'))"
+            ".some((el) => el.textContent.includes('アプリ内自動更新は未実装'))"
         )
         updater_input_absent = await cdp.evaluate(
             "document.querySelector('#settings-check-updates') === null"
