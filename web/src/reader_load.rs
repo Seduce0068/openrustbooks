@@ -230,7 +230,7 @@ pub(crate) fn build_file_handlers(
         // 有効なファイルが選ばれた時点で世代を進め、この選択に対応する
         // 非同期タスクだけを残す（不正な選択で進行中のロードを破棄しない）。
         // gen は Rust 2024 の予約語のため load_gen という名前を使う。
-        load_generation.set(load_generation.get() + 1);
+        load_generation.set(load_generation.get().wrapping_add(1));
         let load_gen = load_generation.get();
         let key = position_key(&file);
         *position_key_state.borrow_mut() = Some(key.clone());

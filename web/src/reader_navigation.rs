@@ -58,6 +58,21 @@ pub(crate) fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
+/// フラグメント要素の座標からスクロール先の `scrollTop` を飽和加算で計算する。
+///
+/// 非有限の座標や差分が渡された場合は現在位置を維持し、`i32` 加算のオーバーフローを防ぐ。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn fragment_scroll_target(current: i32, content_top: f64, target_top: f64) -> i32 {
+    if !content_top.is_finite() || !target_top.is_finite() {
+        return current;
+    }
+    let delta = target_top - content_top;
+    if !delta.is_finite() {
+        return current;
+    }
+    current.saturating_add(delta as i32)
+}
+
 /// 章内のフラグメントへスクロールする。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn scroll_to_fragment(fragment: &str) {
@@ -82,8 +97,8 @@ pub(crate) fn scroll_to_fragment(fragment: &str) {
     if let Ok(Some(content)) = document.query_selector(".reader-content") {
         let content_rect = content.get_bounding_client_rect();
         let target_rect = element.get_bounding_client_rect();
-        let current = content.scroll_top();
-        let target = current + (target_rect.top() - content_rect.top()) as i32;
+        let target =
+            fragment_scroll_target(content.scroll_top(), content_rect.top(), target_rect.top());
         content.set_scroll_top(target);
         return;
     }
@@ -108,7 +123,7 @@ pub(crate) fn scroll_content_to_top() {
 
 #[cfg(test)]
 mod epub_link_safety_tests {
-    use super::{decode_fragment, has_external_scheme};
+    use super::{decode_fragment, fragment_scroll_target, has_external_scheme};
 
     #[test]
     fn scheme_detection_matches_core_rules() {
@@ -186,5 +201,16 @@ mod epub_link_safety_tests {
                 "復号結果が core と一致しません: {value}"
             );
         }
+    }
+
+    #[test]
+    fn fragment_scroll_target_saturates_and_guards_non_finite_coords() {
+        assert_eq!(fragment_scroll_target(100, 50.0, 175.0), 225);
+        assert_eq!(fragment_scroll_target(100, 150.0, 50.0), 0);
+        assert_eq!(fragment_scroll_target(i32::MAX - 5, 0.0, 100.0), i32::MAX);
+        assert_eq!(fragment_scroll_target(i32::MIN + 5, 100.0, 0.0), i32::MIN);
+        assert_eq!(fragment_scroll_target(42, f64::NAN, 10.0), 42);
+        assert_eq!(fragment_scroll_target(42, 10.0, f64::INFINITY), 42);
+        assert_eq!(fragment_scroll_target(42, -f64::MAX, f64::MAX), 42);
     }
 }

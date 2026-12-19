@@ -151,7 +151,12 @@ pub(crate) fn build_controls_handlers(
     let font_larger_action: Rc<dyn Fn()> = {
         let persist = Rc::clone(&persist_settings);
         Rc::new(move || {
-            set_font_scale.set((font_scale.get_untracked() + 1).min(FONT_SCALES.len() - 1));
+            set_font_scale.set(
+                font_scale
+                    .get_untracked()
+                    .saturating_add(1)
+                    .min(FONT_SCALES.len().saturating_sub(1)),
+            );
             persist();
         })
     };
