@@ -1,0 +1,47 @@
+# Conventional Commits から Release PR（Cargo.toml / Cargo.lock / CHANGELOG.md）を自動生成し、
+# Release PR マージ時に作成されたタグをそのまま release-android.yml（workflow_call）へ渡して
+# 署名付き Android APK と SHA256SUMS.txt を GitHub Releases へ自動公開する。
+name: Release Please
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    name: Release PR / タグ管理
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  release-android:
+    name: 署名付き Android APK 公開
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' && needs.release-please.outputs.tag_name != '' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-android.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+    secrets: inherit
