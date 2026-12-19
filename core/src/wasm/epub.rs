@@ -104,6 +104,21 @@ impl WasmEpubBook {
         self.inner.metadata().language.clone()
     }
 
+    /// EPUB のタイトル（`dc:title`）。不明なら `undefined`。
+    pub fn title(&self) -> Option<String> {
+        self.inner.metadata().title.clone()
+    }
+
+    /// EPUB の著者（`dc:creator` を読点結合）。不明なら `undefined`。
+    pub fn author(&self) -> Option<String> {
+        let creators = &self.inner.metadata().creators;
+        if creators.is_empty() {
+            None
+        } else {
+            Some(creators.join(" / "))
+        }
+    }
+
     /// 表紙画像の情報を JavaScript 値に変換して返す。無ければ空値。
     pub fn cover_image(&self) -> Result<JsValue, JsValue> {
         let cover = self.inner.cover_image().map_err(super::js_error)?;

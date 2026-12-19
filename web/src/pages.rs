@@ -1,6 +1,7 @@
 //! pages module (split from web/src/lib.rs).
 
 // Shared crate-level imports used by this module.
+use crate::bookshelf::Bookshelf;
 use crate::converter::WebNovelConverter;
 use crate::editor::{Editor, is_placeholder_doc_id};
 use crate::file_tree::{FileTree, is_uuid_id};
@@ -107,6 +108,7 @@ pub(crate) fn HomePage() -> impl IntoView {
             </header>
             <main class="app-main">
                 <InstallAppButton/>
+                <Bookshelf/>
                 <WebNovelConverter/>
                 <section class="document-browser">
                     <h2>"文書"</h2>

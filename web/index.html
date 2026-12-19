@@ -80,14 +80,17 @@
         :root {
             --target-size: 24px;
             --color-bg: #ffffff;
+            --color-surface: #f8fafc;
             --color-fg: #1a1a2e;
-            --color-muted: #6b7280;
-            --color-border: #e5e7eb;
+            --color-muted: #525d6d;
+            --color-border: #dce1e8;
             --color-primary: #2563eb;
             --color-primary-hover: #1d4ed8;
             --color-secondary: #f3f4f6;
             --color-secondary-hover: #e5e7eb;
             --color-danger: #dc2626;
+            --color-star: #b45309;
+            --color-progress-track: #e2e8f0;
             /* アクセント背景（primary / danger）上の文字色。dark では暗色へ上書き。 */
             --color-on-accent: #ffffff;
             --color-success: #16a34a;
@@ -116,6 +119,7 @@
         @media (prefers-color-scheme: dark) {
             :root {
                 --color-bg: #0f172a;
+                --color-surface: #162033;
                 --color-fg: #f1f5f9;
                 --color-muted: #94a3b8;
                 --color-border: #334155;
@@ -123,12 +127,15 @@
                 --color-primary-hover: #60a5fa;
                 --color-secondary: #1e293b;
                 --color-secondary-hover: #334155;
+                --color-star: #fbbf24;
+                --color-progress-track: #334155;
                 --color-on-accent: #0f172a;
             }
         }
 
         html.dark {
             --color-bg: #0f172a;
+            --color-surface: #162033;
             --color-fg: #f1f5f9;
             --color-muted: #94a3b8;
             --color-border: #334155;
@@ -136,7 +143,25 @@
             --color-primary-hover: #60a5fa;
             --color-secondary: #1e293b;
             --color-secondary-hover: #334155;
+            --color-star: #fbbf24;
+            --color-progress-track: #334155;
             --color-on-accent: #0f172a;
+        }
+
+        /* セピアテーマ（ライト／セピア／ダーク 3 テーマの一貫性） */
+        html.sepia:not(.dark) {
+            --color-bg: #f6eedc;
+            --color-surface: #fbf6ea;
+            --color-fg: #3b2f21;
+            --color-muted: #6b5a46;
+            --color-border: #d8cbb4;
+            --color-primary: #8a4f1d;
+            --color-primary-hover: #713f12;
+            --color-secondary: #ebe0c9;
+            --color-secondary-hover: #dfd1b4;
+            --color-star: #92400e;
+            --color-progress-track: #dfd1b4;
+            --color-on-accent: #fffdf8;
         }
 
         /* prefers-contrast: more では、平時に 3:1 / 4.5:1 を満たさない
@@ -168,8 +193,21 @@
             font-family: var(--font-sans);
             background: var(--color-bg);
             color: var(--color-fg);
-            line-height: 1.6;
+            accent-color: var(--color-primary);
+            line-height: 1.7;
             min-height: 100dvh;
+        }
+
+        .visually-hidden {
+            position: absolute !important;
+            clip-path: inset(50%) !important;
+            overflow: hidden !important;
+            width: 1px !important;
+            height: 1px !important;
+            margin: -1px !important;
+            padding: 0 !important;
+            border: 0 !important;
+            white-space: nowrap !important;
         }
 
         .app {
@@ -195,8 +233,10 @@
         }
 
         .app-header h1 {
-            font-size: 1.25rem;
-            font-weight: 600;
+            font-size: clamp(1.125rem, 1rem + 0.6vw, 1.375rem);
+            font-weight: 700;
+            letter-spacing: 0.01em;
+            font-feature-settings: "palt" 1;
             color: var(--color-primary);
         }
 
@@ -1025,8 +1065,10 @@
            作者指定の色はブラウザに上書きされるため、システムカラーを明示する。 */
         @media (forced-colors: active) {
             :root,
-            html.dark {
+            html.dark,
+            html.sepia:not(.dark) {
                 --color-bg: Canvas;
+                --color-surface: Canvas;
                 --color-fg: CanvasText;
                 --color-muted: GrayText;
                 --color-border: CanvasText;
@@ -1036,10 +1078,14 @@
                 --color-secondary-hover: Canvas;
                 --color-danger: LinkText;
                 --color-success: LinkText;
+                --color-star: Highlight;
             }
 
             /* 境界は背景色や影に依存せず、システムカラーの枠で示す。 */
             .btn,
+            .bookshelf-card,
+            .bookshelf-tag-chip,
+            .bookshelf-fav-btn,
             .reader-chapter-select,
             input,
             select {
@@ -1055,6 +1101,9 @@
 
             /* フォーカスリングが消えないよう、アウトラインを明示する。 */
             .btn:focus-visible,
+            .bookshelf-tag-chip:focus-visible,
+            .bookshelf-fav-btn:focus-visible,
+            .bookshelf-tag-remove:focus-visible,
             input:focus-visible,
             select:focus-visible,
             .reader-content:focus-visible {
@@ -1236,6 +1285,400 @@
             min-inline-size: 0;
             color: var(--color-muted);
             font-size: 0.875rem;
+        }
+
+        /* 本棚（ライブラリ）UI: Container Queries + 日本語タイポグラフィ + 3テーマ対応 */
+        .bookshelf {
+            margin-bottom: var(--spacing-xl);
+            padding: var(--spacing-lg);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-md);
+            background: var(--color-surface);
+        }
+
+        .bookshelf-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: var(--spacing-sm) var(--spacing-md);
+            margin-bottom: var(--spacing-md);
+        }
+
+        .bookshelf-title-group {
+            display: flex;
+            align-items: baseline;
+            gap: var(--spacing-sm);
+            min-inline-size: 0;
+        }
+
+        .bookshelf-header h2 {
+            font-size: clamp(1.25rem, 1.1rem + 0.75vw, 1.625rem);
+            font-weight: 700;
+            font-feature-settings: "palt" 1;
+            line-height: 1.3;
+        }
+
+        .bookshelf-count {
+            font-size: 0.875rem;
+            color: var(--color-muted);
+            padding: 0.125rem 0.5rem;
+            border-radius: 999px;
+            background: var(--color-secondary);
+        }
+
+        .bookshelf-header-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-sm);
+        }
+
+        .bookshelf-view-toggle {
+            display: inline-flex;
+            gap: var(--spacing-xs);
+        }
+
+        .bookshelf-view-toggle .btn[aria-pressed="true"],
+        .bookshelf-fav-filter[aria-pressed="true"],
+        .bookshelf-tag-chip[aria-pressed="true"] {
+            background: var(--color-primary);
+            color: var(--color-on-accent);
+            border-color: var(--color-primary);
+        }
+
+        .bookshelf-import-label {
+            justify-content: center;
+            white-space: nowrap;
+        }
+
+        .bookshelf-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-sm);
+            margin-bottom: var(--spacing-md);
+        }
+
+        .bookshelf-search-wrap {
+            flex: 1 1 14rem;
+            min-inline-size: 0;
+        }
+
+        .bookshelf-search-input {
+            width: 100%;
+            padding: var(--spacing-xs) var(--spacing-md);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-bg);
+            color: var(--color-fg);
+            font: inherit;
+            font-size: 0.9375rem;
+        }
+
+        .bookshelf-sort-label {
+            display: inline-flex;
+            align-items: center;
+            gap: var(--spacing-xs);
+            font-size: 0.875rem;
+            color: var(--color-muted);
+        }
+
+        .bookshelf-sort-select {
+            padding: var(--spacing-xs) var(--spacing-sm);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-bg);
+            color: var(--color-fg);
+            font: inherit;
+            font-size: 0.875rem;
+        }
+
+        .bookshelf-tags-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-xs);
+            margin-bottom: var(--spacing-md);
+        }
+
+        .bookshelf-tag-chip {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.25rem 0.75rem;
+            border: 1px solid var(--color-border);
+            border-radius: 999px;
+            background: var(--color-bg);
+            color: var(--color-fg);
+            font-family: var(--font-sans);
+            font-size: 0.8125rem;
+            cursor: pointer;
+            transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+        }
+
+        .bookshelf-tag-chip:hover {
+            border-color: var(--color-primary);
+        }
+
+        .bookshelf-status {
+            min-block-size: 1.4em;
+            margin-bottom: var(--spacing-sm);
+            font-size: 0.875rem;
+            color: var(--color-muted);
+        }
+
+        .bookshelf-empty {
+            padding: var(--spacing-lg);
+            border: 1px dashed var(--color-border);
+            border-radius: var(--radius-md);
+            background: var(--color-bg);
+            color: var(--color-muted);
+            text-align: center;
+            line-height: 1.7;
+        }
+
+        /* Container Queries による本棚グリッド＆カード適応 */
+        .bookshelf-grid-shell {
+            container: bookshelf / inline-size;
+        }
+
+        .bookshelf-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: var(--spacing-md);
+        }
+
+        @container bookshelf (inline-size >= 34rem) {
+            .bookshelf-grid-shell[data-view="card"] .bookshelf-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @container bookshelf (inline-size >= 56rem) {
+            .bookshelf-grid-shell[data-view="card"] .bookshelf-grid {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+        }
+
+        .bookshelf-card {
+            container-type: inline-size;
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-sm);
+            padding: var(--spacing-md);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-md);
+            background: var(--color-bg);
+            box-shadow: var(--shadow-sm);
+            min-inline-size: 0;
+        }
+
+        .bookshelf-card[data-favorite="true"] {
+            border-color: var(--color-star);
+        }
+
+        .bookshelf-card-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: var(--spacing-sm);
+        }
+
+        .bookshelf-card-title {
+            font-size: 1.0625rem;
+            font-weight: 700;
+            line-height: 1.45;
+            font-feature-settings: "palt" 1;
+            min-inline-size: 0;
+        }
+
+        .bookshelf-fav-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-secondary);
+            color: var(--color-muted);
+            font-size: 1.125rem;
+            line-height: 1;
+            padding: var(--spacing-xs);
+            cursor: pointer;
+        }
+
+        .bookshelf-fav-btn[aria-pressed="true"] {
+            color: var(--color-star);
+            border-color: var(--color-star);
+            background: var(--color-bg);
+        }
+
+        .bookshelf-card-body {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-xs);
+            flex: 1;
+            min-inline-size: 0;
+        }
+
+        .bookshelf-author {
+            font-size: 0.875rem;
+            color: var(--color-muted);
+        }
+
+        .bookshelf-progress-row {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-sm);
+            margin-top: var(--spacing-xs);
+        }
+
+        .bookshelf-progress {
+            flex: 1;
+            inline-size: 100%;
+            block-size: 0.5rem;
+            min-block-size: 0.5rem;
+            min-inline-size: 0;
+            accent-color: var(--color-primary);
+        }
+
+        @supports not (accent-color: auto) {
+            .bookshelf-progress {
+                -webkit-appearance: none;
+                -moz-appearance: none;
+                appearance: none;
+                border: none;
+                border-radius: 999px;
+                background: var(--color-progress-track);
+            }
+
+            .bookshelf-progress::-webkit-progress-bar {
+                background: var(--color-progress-track);
+                border-radius: 999px;
+            }
+
+            .bookshelf-progress::-webkit-progress-value {
+                background: var(--color-primary);
+                border-radius: 999px;
+            }
+
+            .bookshelf-progress::-moz-progress-bar {
+                background: var(--color-primary);
+                border-radius: 999px;
+            }
+        }
+
+        .bookshelf-progress-label {
+            font-size: 0.8125rem;
+            font-variant-numeric: tabular-nums;
+            color: var(--color-muted);
+            white-space: nowrap;
+        }
+
+        .bookshelf-meta {
+            font-size: 0.8125rem;
+            color: var(--color-muted);
+        }
+
+        .bookshelf-card-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-xs);
+            margin-top: var(--spacing-xs);
+        }
+
+        .bookshelf-tag-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            padding: 0.125rem 0.5rem;
+            border: 1px solid var(--color-border);
+            border-radius: 999px;
+            background: var(--color-secondary);
+            font-size: 0.75rem;
+            color: var(--color-fg);
+        }
+
+        .bookshelf-tag-remove {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 0;
+            background: transparent;
+            color: var(--color-muted);
+            cursor: pointer;
+            padding: 0 0.25rem;
+            font-size: 0.875rem;
+            line-height: 1;
+        }
+
+        .bookshelf-tag-form {
+            display: flex;
+            gap: var(--spacing-xs);
+            margin-top: var(--spacing-xs);
+        }
+
+        .bookshelf-tag-input {
+            flex: 1;
+            min-inline-size: 0;
+            padding: 0.25rem 0.5rem;
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-bg);
+            color: var(--color-fg);
+            font: inherit;
+            font-size: 0.8125rem;
+        }
+
+        .bookshelf-tag-add-btn {
+            padding: 0.25rem 0.625rem;
+            font-size: 0.8125rem;
+        }
+
+        .bookshelf-card-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-sm);
+            margin-top: auto;
+            padding-top: var(--spacing-sm);
+            border-top: 1px solid var(--color-border);
+        }
+
+        .bookshelf-card-actions .btn-primary {
+            flex: 1 1 auto;
+            justify-content: center;
+        }
+
+        /* リスト表示のワイドコンテナ適応 */
+        @container bookshelf (inline-size >= 42rem) {
+            .bookshelf-grid-shell[data-view="list"] .bookshelf-card {
+                display: grid;
+                grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) auto;
+                align-items: center;
+                gap: var(--spacing-md);
+            }
+
+            .bookshelf-grid-shell[data-view="list"] .bookshelf-card-actions {
+                margin-top: 0;
+                padding-top: 0;
+                border-top: none;
+                flex-direction: column;
+                min-inline-size: 9rem;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .bookshelf {
+                padding: var(--spacing-md);
+            }
+
+            .bookshelf-header-actions,
+            .bookshelf-controls {
+                width: 100%;
+            }
+
+            .bookshelf-import-label {
+                width: 100%;
+            }
         }
     </style>
 </head>

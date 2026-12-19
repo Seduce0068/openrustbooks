@@ -1,0 +1,785 @@
+//! Bookshelf (library) metadata persistence, filtering, sorting, and in-memory EPUB cache.
+
+#[cfg(target_arch = "wasm32")]
+use crate::errors::{SaveErrorTarget, report_save_failure};
+#[cfg(target_arch = "wasm32")]
+use crate::storage::{POSITION_KEY_PREFIX, SavedPosition, now_millis};
+
+/// 本棚メタデータを保存する localStorage キー。
+#[cfg(target_arch = "wasm32")]
+pub(crate) const BOOKSHELF_KEY: &str = "openrustbooks:bookshelf";
+
+/// 本棚の表示モード（カード／リスト）を保存する localStorage キー。
+#[cfg(target_arch = "wasm32")]
+const BOOKSHELF_VIEW_MODE_KEY: &str = "openrustbooks:bookshelf:viewMode";
+
+/// 本棚に保持する最大アイテム数（localStorage 容量保護）。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const MAX_BOOKSHELF_ITEMS: usize = 500;
+
+/// 本棚 JSON の最大バイト数（1 MiB）。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const MAX_BOOKSHELF_BYTES: usize = 1024 * 1024;
+
+/// 1 冊あたりに付与できる最大タグ数。
+pub(crate) const MAX_TAGS_PER_BOOK: usize = 20;
+
+/// 1 タグの最大文字数。
+pub(crate) const MAX_TAG_CHARS: usize = 40;
+
+/// セッション内 EPUB キャッシュの合計サイズ上限（64 MiB）。
+#[cfg(target_arch = "wasm32")]
+const MAX_CACHED_EPUB_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+/// 本棚 1 冊分の永続メタデータ。
+///
+/// 既存データ読込時の後方互換を保つため、拡張フィールドにはすべて `#[serde(default)]` を付与する。
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
+pub(crate) struct BookshelfItem {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) title: String,
+    #[serde(default)]
+    pub(crate) author: String,
+    #[serde(default)]
+    pub(crate) filename: String,
+    #[serde(rename = "positionKey", default)]
+    pub(crate) position_key: String,
+    #[serde(default)]
+    pub(crate) favorite: bool,
+    #[serde(default)]
+    pub(crate) tags: Vec<String>,
+    #[serde(rename = "progressPercent", default)]
+    pub(crate) progress_percent: u8,
+    #[serde(rename = "lastOpenedAt", default)]
+    pub(crate) last_opened_at: f64,
+    #[serde(rename = "addedAt", default)]
+    pub(crate) added_at: f64,
+    #[serde(rename = "chapterCount", default)]
+    pub(crate) chapter_count: usize,
+    #[serde(rename = "sourceUrl", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_url: Option<String>,
+}
+
+/// 本棚の並び順。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BookshelfSortOrder {
+    Recent,
+    FavoriteFirst,
+    TitleAsc,
+    AddedDesc,
+}
+
+impl BookshelfSortOrder {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::FavoriteFirst => "favorite",
+            Self::TitleAsc => "title",
+            Self::AddedDesc => "added",
+        }
+    }
+
+    pub(crate) fn from_str(value: &str) -> Self {
+        match value {
+            "favorite" => Self::FavoriteFirst,
+            "title" => Self::TitleAsc,
+            "added" => Self::AddedDesc,
+            _ => Self::Recent,
+        }
+    }
+}
+
+/// 本棚の表示モード。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BookshelfViewMode {
+    Card,
+    List,
+}
+
+impl BookshelfViewMode {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Card => "card",
+            Self::List => "list",
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn from_str(value: &str) -> Self {
+        match value {
+            "list" => Self::List,
+            _ => Self::Card,
+        }
+    }
+}
+
+/// タグ文字列を正規化する（前後空白除去・空文字拒否・最大文字数制限）。
+pub(crate) fn normalize_tag(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let limited: String = trimmed.chars().take(MAX_TAG_CHARS).collect();
+    if limited.is_empty() {
+        None
+    } else {
+        Some(limited)
+    }
+}
+
+/// アイテムを正規化する（進捗率 0..=100、非有限タイムスタンプ補正、タグ重複除去）。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn normalize_bookshelf_item(mut item: BookshelfItem) -> BookshelfItem {
+    item.title = item.title.trim().to_string();
+    item.author = item.author.trim().to_string();
+    item.filename = item.filename.trim().to_string();
+    if item.title.is_empty() {
+        item.title = if !item.filename.is_empty() {
+            strip_extension(&item.filename)
+        } else {
+            "無題の書籍".to_string()
+        };
+    }
+    item.progress_percent = item.progress_percent.min(100);
+    if !item.last_opened_at.is_finite() || item.last_opened_at < 0.0 {
+        item.last_opened_at = 0.0;
+    }
+    if !item.added_at.is_finite() || item.added_at < 0.0 {
+        item.added_at = 0.0;
+    }
+    let mut unique_tags = Vec::new();
+    for raw_tag in item.tags {
+        if unique_tags.len() >= MAX_TAGS_PER_BOOK {
+            break;
+        }
+        if let Some(tag) = normalize_tag(&raw_tag)
+            && !unique_tags.iter().any(|existing| existing == &tag)
+        {
+            unique_tags.push(tag);
+        }
+    }
+    item.tags = unique_tags;
+    item.source_url = item
+        .source_url
+        .map(|u| u.trim().to_string())
+        .filter(|u| u.starts_with("https://"));
+    item
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn strip_extension(filename: &str) -> String {
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s).trim();
+    if stem.is_empty() {
+        base.to_string()
+    } else {
+        stem.to_string()
+    }
+}
+
+/// `openrustbooks:position:<name>:<size>:<mtime>` からファイル名を取り出す。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn filename_from_position_key(key: &str) -> Option<String> {
+    let rest = key.strip_prefix("openrustbooks:position:")?;
+    // 末尾の `:<size>:<mtime>` を 2 回後ろから分割してファイル名を復元する。
+    let (without_mtime, _mtime) = rest.rsplit_once(':')?;
+    let (filename, _size) = without_mtime.rsplit_once(':')?;
+    let trimmed = filename.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// JSON 文字列から本棚一覧を安全に復元する（後方互換・上限付き）。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn parse_bookshelf_json(raw: &str) -> Vec<BookshelfItem> {
+    if raw.len() > MAX_BOOKSHELF_BYTES {
+        return Vec::new();
+    }
+    let Ok(items) = serde_json::from_str::<Vec<BookshelfItem>>(raw) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter(|item| !item.id.trim().is_empty())
+        .take(MAX_BOOKSHELF_ITEMS)
+        .map(normalize_bookshelf_item)
+        .collect()
+}
+
+/// アイテムにタグを追加する。追加できたら `true`。
+pub(crate) fn add_tag_to_item(item: &mut BookshelfItem, raw_tag: &str) -> bool {
+    if item.tags.len() >= MAX_TAGS_PER_BOOK {
+        return false;
+    }
+    let Some(tag) = normalize_tag(raw_tag) else {
+        return false;
+    };
+    if item.tags.iter().any(|existing| existing == &tag) {
+        return false;
+    }
+    item.tags.push(tag);
+    true
+}
+
+/// アイテムからタグを削除する。削除できたら `true`。
+pub(crate) fn remove_tag_from_item(item: &mut BookshelfItem, tag: &str) -> bool {
+    let before = item.tags.len();
+    item.tags.retain(|existing| existing != tag);
+    item.tags.len() != before
+}
+
+/// 全アイテムのタグ一覧を重複なし・昇順で収集する。
+pub(crate) fn collect_all_tags(items: &[BookshelfItem]) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for item in items {
+        for tag in &item.tags {
+            if !tags.iter().any(|existing| existing == tag) {
+                tags.push(tag.clone());
+            }
+        }
+    }
+    tags.sort();
+    tags
+}
+
+/// 既存リストへ本棚アイテムを追加またはマージ更新する。
+///
+/// 同一 `id` または同一 `position_key`（非空）のアイテムがあれば、既存の
+/// `favorite` / `tags` / `added_at` を保持しつつタイトル・著者・進捗・最終閲覧日時を更新する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: BookshelfItem) {
+    let incoming = normalize_bookshelf_item(incoming);
+    let existing_idx = items.iter().position(|item| {
+        item.id == incoming.id
+            || (!incoming.position_key.is_empty() && item.position_key == incoming.position_key)
+    });
+
+    if let Some(idx) = existing_idx {
+        let existing = &mut items[idx];
+        if !incoming.title.is_empty() && incoming.title != "無題の書籍" {
+            existing.title = incoming.title;
+        }
+        if !incoming.author.is_empty() {
+            existing.author = incoming.author;
+        }
+        if !incoming.filename.is_empty() {
+            existing.filename = incoming.filename;
+        }
+        if !incoming.position_key.is_empty() {
+            existing.position_key = incoming.position_key;
+        }
+        if incoming.favorite {
+            existing.favorite = true;
+        }
+        for tag in incoming.tags {
+            add_tag_to_item(existing, &tag);
+        }
+        if incoming.progress_percent > 0 || existing.progress_percent == 0 {
+            existing.progress_percent = incoming.progress_percent;
+        }
+        if incoming.last_opened_at > existing.last_opened_at {
+            existing.last_opened_at = incoming.last_opened_at;
+        }
+        if existing.added_at <= 0.0 && incoming.added_at > 0.0 {
+            existing.added_at = incoming.added_at;
+        }
+        if incoming.chapter_count > 0 {
+            existing.chapter_count = incoming.chapter_count;
+        }
+        if incoming.source_url.is_some() {
+            existing.source_url = incoming.source_url;
+        }
+    } else {
+        if items.len() >= MAX_BOOKSHELF_ITEMS {
+            // 上限超過時はお気に入り以外の最も古いアイテムを 1 件削除する。
+            if let Some(evict_idx) = items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| !item.favorite)
+                .min_by(|(_, a), (_, b)| {
+                    a.last_opened_at
+                        .total_cmp(&b.last_opened_at)
+                        .then_with(|| a.added_at.total_cmp(&b.added_at))
+                })
+                .map(|(i, _)| i)
+            {
+                items.remove(evict_idx);
+            } else {
+                return;
+            }
+        }
+        items.push(incoming);
+    }
+}
+
+/// 検索クエリ・お気に入り・タグ・ソート順で本棚一覧を絞り込み＆並べ替える。
+pub(crate) fn filter_and_sort_bookshelf(
+    items: &[BookshelfItem],
+    query: &str,
+    favorites_only: bool,
+    tag_filter: Option<&str>,
+    sort: BookshelfSortOrder,
+) -> Vec<BookshelfItem> {
+    let normalized_query = query.trim().to_lowercase();
+    let tag_filter = tag_filter.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut filtered: Vec<BookshelfItem> = items
+        .iter()
+        .filter(|item| {
+            if favorites_only && !item.favorite {
+                return false;
+            }
+            if let Some(tag) = tag_filter
+                && !item.tags.iter().any(|t| t == tag)
+            {
+                return false;
+            }
+            if !normalized_query.is_empty() {
+                let title_match = item.title.to_lowercase().contains(&normalized_query);
+                let author_match = item.author.to_lowercase().contains(&normalized_query);
+                let tag_match = item
+                    .tags
+                    .iter()
+                    .any(|t| t.to_lowercase().contains(&normalized_query));
+                if !title_match && !author_match && !tag_match {
+                    return false;
+                }
+            }
+            true
+        })
+        .cloned()
+        .collect();
+
+    filtered.sort_by(|a, b| match sort {
+        BookshelfSortOrder::Recent => b
+            .last_opened_at
+            .total_cmp(&a.last_opened_at)
+            .then_with(|| b.added_at.total_cmp(&a.added_at))
+            .then_with(|| a.title.cmp(&b.title)),
+        BookshelfSortOrder::FavoriteFirst => b
+            .favorite
+            .cmp(&a.favorite)
+            .then_with(|| b.last_opened_at.total_cmp(&a.last_opened_at))
+            .then_with(|| a.title.cmp(&b.title)),
+        BookshelfSortOrder::TitleAsc => a
+            .title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id)),
+        BookshelfSortOrder::AddedDesc => b
+            .added_at
+            .total_cmp(&a.added_at)
+            .then_with(|| a.title.cmp(&b.title)),
+    });
+
+    filtered
+}
+
+/// 本棚一覧を localStorage から読み込む。既存の読書位置（`openrustbooks:position:*`）も自動反映する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load_bookshelf() -> Vec<BookshelfItem> {
+    let Some(window) = web_sys::window() else {
+        return Vec::new();
+    };
+    let Ok(Some(storage)) = window.local_storage() else {
+        return Vec::new();
+    };
+    let mut items = storage
+        .get_item(BOOKSHELF_KEY)
+        .ok()
+        .flatten()
+        .map(|raw| parse_bookshelf_json(&raw))
+        .unwrap_or_default();
+
+    // 既存の読書位置キーから未登録の書籍を自動反映する。
+    let Ok(length) = storage.length() else {
+        return items;
+    };
+    let mut changed = false;
+    for index in 0..length {
+        let Ok(Some(key)) = storage.key(index) else {
+            continue;
+        };
+        if !key.starts_with(POSITION_KEY_PREFIX) {
+            continue;
+        }
+        if items.iter().any(|item| item.position_key == key) {
+            continue;
+        }
+        let Some(filename) = filename_from_position_key(&key) else {
+            continue;
+        };
+        let saved_at = storage
+            .get_item(&key)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<SavedPosition>(&raw).ok())
+            .map(|pos| pos.saved_at)
+            .unwrap_or(0.0);
+        let title = strip_extension(&filename);
+        let id = format!("pos-{}", uuid::Uuid::new_v4());
+        upsert_bookshelf_item(
+            &mut items,
+            BookshelfItem {
+                id,
+                title,
+                author: String::new(),
+                filename,
+                position_key: key,
+                favorite: false,
+                tags: Vec::new(),
+                progress_percent: 0,
+                last_opened_at: saved_at,
+                added_at: if saved_at > 0.0 {
+                    saved_at
+                } else {
+                    now_millis()
+                },
+                chapter_count: 0,
+                source_url: None,
+            },
+        );
+        changed = true;
+    }
+
+    if changed {
+        let _ = save_bookshelf(&items);
+    }
+    items
+}
+
+/// 本棚一覧を localStorage へ保存する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn save_bookshelf(items: &[BookshelfItem]) -> bool {
+    let Some(window) = web_sys::window() else {
+        report_save_failure("本棚", SaveErrorTarget::Reader);
+        return false;
+    };
+    let Ok(Some(storage)) = window.local_storage() else {
+        report_save_failure("本棚", SaveErrorTarget::Reader);
+        return false;
+    };
+    let Ok(raw) = serde_json::to_string(items) else {
+        return false;
+    };
+    if raw.len() > MAX_BOOKSHELF_BYTES {
+        report_save_failure("本棚", SaveErrorTarget::Reader);
+        return false;
+    }
+    if storage.set_item(BOOKSHELF_KEY, &raw).is_err() {
+        report_save_failure("本棚", SaveErrorTarget::Reader);
+        return false;
+    }
+    true
+}
+
+/// 本棚アイテムを localStorage へ追加・更新する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn upsert_bookshelf_in_storage(item: BookshelfItem) {
+    let mut items = load_bookshelf();
+    upsert_bookshelf_item(&mut items, item);
+    let _ = save_bookshelf(&items);
+}
+
+/// 読書位置キーに一致する本棚アイテムの進捗率・最終閲覧日時を更新する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn update_bookshelf_progress_by_position_key(pos_key: &str, progress_percent: u8) {
+    if pos_key.is_empty() {
+        return;
+    }
+    let mut items = load_bookshelf();
+    let mut updated = false;
+    let now = now_millis();
+    for item in &mut items {
+        if item.position_key == pos_key {
+            item.progress_percent = progress_percent.min(100);
+            item.last_opened_at = now;
+            updated = true;
+        }
+    }
+    if updated {
+        let _ = save_bookshelf(&items);
+    }
+}
+
+/// 表示モードを読み込む。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load_bookshelf_view_mode() -> BookshelfViewMode {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(BOOKSHELF_VIEW_MODE_KEY).ok().flatten())
+        .map(|raw| BookshelfViewMode::from_str(&raw))
+        .unwrap_or(BookshelfViewMode::Card)
+}
+
+/// 表示モードを保存する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn save_bookshelf_view_mode(mode: BookshelfViewMode) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item(BOOKSHELF_VIEW_MODE_KEY, mode.as_str());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct CachedEpubEntry {
+    filename: String,
+    bytes: Vec<u8>,
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static BOOKSHELF_EPUB_CACHE: std::cell::RefCell<std::collections::HashMap<String, CachedEpubEntry>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// インポート済み・閲覧済みの EPUB バイト列をセッション内メモリへ保持する（上限 64 MiB）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn cache_bookshelf_epub(id: &str, filename: String, bytes: Vec<u8>) {
+    if bytes.is_empty() || bytes.len() > MAX_CACHED_EPUB_TOTAL_BYTES {
+        return;
+    }
+    BOOKSHELF_EPUB_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        let current_total: usize = map.values().map(|e| e.bytes.len()).sum();
+        if current_total + bytes.len() > MAX_CACHED_EPUB_TOTAL_BYTES {
+            map.clear();
+        }
+        map.insert(id.to_string(), CachedEpubEntry { filename, bytes });
+    });
+}
+
+/// セッション内メモリに保持された EPUB バイト列を取得する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn get_cached_bookshelf_epub(id: &str) -> Option<(String, Vec<u8>)> {
+    BOOKSHELF_EPUB_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .get(id)
+            .map(|entry| (entry.filename.clone(), entry.bytes.clone()))
+    })
+}
+
+/// セッション内キャッシュに EPUB が存在するか確認する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn has_cached_bookshelf_epub(id: &str) -> bool {
+    BOOKSHELF_EPUB_CACHE.with(|cache| cache.borrow().contains_key(id))
+}
+
+/// セッション内キャッシュから指定書籍を削除する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn remove_cached_bookshelf_epub(id: &str) {
+    BOOKSHELF_EPUB_CACHE.with(|cache| {
+        cache.borrow_mut().remove(id);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn load_bookshelf() -> Vec<BookshelfItem> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn save_bookshelf(_items: &[BookshelfItem]) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn load_bookshelf_view_mode() -> BookshelfViewMode {
+    BookshelfViewMode::Card
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn save_bookshelf_view_mode(_mode: BookshelfViewMode) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn cache_bookshelf_epub(_id: &str, _filename: String, _bytes: Vec<u8>) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn get_cached_bookshelf_epub(_id: &str) -> Option<(String, Vec<u8>)> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn has_cached_bookshelf_epub(_id: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn remove_cached_bookshelf_epub(_id: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_bookshelf_json_is_backward_compatible_with_minimal_legacy_items() {
+        let raw = r#"[{"id":"book-1","title":"旧データ本"}]"#;
+        let items = parse_bookshelf_json(raw);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "book-1");
+        assert_eq!(items[0].title, "旧データ本");
+        assert!(!items[0].favorite);
+        assert!(items[0].tags.is_empty());
+        assert_eq!(items[0].progress_percent, 0);
+        assert_eq!(items[0].last_opened_at, 0.0);
+        assert_eq!(items[0].added_at, 0.0);
+    }
+
+    #[test]
+    fn filter_and_sort_bookshelf_supports_query_favorite_tag_and_sort_orders() {
+        let items = vec![
+            BookshelfItem {
+                id: "1".into(),
+                title: "銀河鉄道".into(),
+                author: "宮沢賢治".into(),
+                filename: "ginga.epub".into(),
+                position_key: String::new(),
+                favorite: false,
+                tags: vec!["文学".into()],
+                progress_percent: 30,
+                last_opened_at: 2000.0,
+                added_at: 1000.0,
+                chapter_count: 10,
+                source_url: None,
+            },
+            BookshelfItem {
+                id: "2".into(),
+                title: "吾輩は猫である".into(),
+                author: "夏目漱石".into(),
+                filename: "neko.epub".into(),
+                position_key: String::new(),
+                favorite: true,
+                tags: vec!["文学".into(), "お気に入り棚".into()],
+                progress_percent: 75,
+                last_opened_at: 1000.0,
+                added_at: 3000.0,
+                chapter_count: 11,
+                source_url: None,
+            },
+        ];
+
+        let recent = filter_and_sort_bookshelf(&items, "", false, None, BookshelfSortOrder::Recent);
+        assert_eq!(recent[0].id, "1");
+
+        let fav_first =
+            filter_and_sort_bookshelf(&items, "", false, None, BookshelfSortOrder::FavoriteFirst);
+        assert_eq!(fav_first[0].id, "2");
+
+        let fav_only =
+            filter_and_sort_bookshelf(&items, "", true, None, BookshelfSortOrder::Recent);
+        assert_eq!(fav_only.len(), 1);
+        assert_eq!(fav_only[0].id, "2");
+
+        let by_author =
+            filter_and_sort_bookshelf(&items, "夏目", false, None, BookshelfSortOrder::Recent);
+        assert_eq!(by_author.len(), 1);
+        assert_eq!(by_author[0].id, "2");
+
+        let by_tag = filter_and_sort_bookshelf(
+            &items,
+            "",
+            false,
+            Some("お気に入り棚"),
+            BookshelfSortOrder::Recent,
+        );
+        assert_eq!(by_tag.len(), 1);
+        assert_eq!(by_tag[0].id, "2");
+
+        let added =
+            filter_and_sort_bookshelf(&items, "", false, None, BookshelfSortOrder::AddedDesc);
+        assert_eq!(added[0].id, "2");
+    }
+
+    #[test]
+    fn upsert_bookshelf_item_preserves_favorite_and_tags_on_update() {
+        let mut items = vec![BookshelfItem {
+            id: "b1".into(),
+            title: "テスト本".into(),
+            author: "著者".into(),
+            filename: "test.epub".into(),
+            position_key: "openrustbooks:position:test.epub:100:1".into(),
+            favorite: true,
+            tags: vec!["SF".into()],
+            progress_percent: 20,
+            last_opened_at: 1000.0,
+            added_at: 500.0,
+            chapter_count: 5,
+            source_url: None,
+        }];
+
+        upsert_bookshelf_item(
+            &mut items,
+            BookshelfItem {
+                id: "b2".into(),
+                title: "テスト本（改題）".into(),
+                author: String::new(),
+                filename: "test.epub".into(),
+                position_key: "openrustbooks:position:test.epub:100:1".into(),
+                favorite: false,
+                tags: vec!["長編".into()],
+                progress_percent: 60,
+                last_opened_at: 2000.0,
+                added_at: 2000.0,
+                chapter_count: 5,
+                source_url: None,
+            },
+        );
+
+        assert_eq!(items.len(), 1);
+        assert!(items[0].favorite);
+        assert_eq!(items[0].tags, vec!["SF".to_string(), "長編".to_string()]);
+        assert_eq!(items[0].progress_percent, 60);
+        assert_eq!(items[0].added_at, 500.0);
+        assert_eq!(items[0].last_opened_at, 2000.0);
+    }
+
+    #[test]
+    fn filename_from_position_key_extracts_name() {
+        assert_eq!(
+            filename_from_position_key("openrustbooks:position:my:book.epub:1234:1700000000"),
+            Some("my:book.epub".to_string())
+        );
+        assert_eq!(filename_from_position_key("other:key"), None);
+    }
+
+    #[test]
+    fn tag_add_and_remove_work_and_deduplicate() {
+        let mut item = normalize_bookshelf_item(BookshelfItem {
+            id: "x".into(),
+            title: "本".into(),
+            author: String::new(),
+            filename: String::new(),
+            position_key: String::new(),
+            favorite: false,
+            tags: Vec::new(),
+            progress_percent: 150,
+            last_opened_at: f64::NAN,
+            added_at: -1.0,
+            chapter_count: 0,
+            source_url: Some("javascript:alert(1)".into()),
+        });
+        assert_eq!(item.progress_percent, 100);
+        assert_eq!(item.last_opened_at, 0.0);
+        assert_eq!(item.added_at, 0.0);
+        assert!(item.source_url.is_none());
+
+        assert!(add_tag_to_item(&mut item, "  異世界 "));
+        assert!(!add_tag_to_item(&mut item, "異世界"));
+        assert!(!add_tag_to_item(&mut item, "   "));
+        assert!(remove_tag_from_item(&mut item, "異世界"));
+        assert!(!remove_tag_from_item(&mut item, "異世界"));
+    }
+}

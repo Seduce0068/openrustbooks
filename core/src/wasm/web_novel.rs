@@ -90,3 +90,25 @@ pub fn build_web_novel_epub3_auto_chapters_wasm(
     };
     build_epub3_bytes(&metadata, &chapters).map_err(|error| JsValue::from_str(&error.to_string()))
 }
+
+/// WebNovelReader バックアップ JSON を解析し、書籍データと EPUB3 バイト列を返す。
+#[wasm_bindgen]
+pub fn import_web_novel_backup_json_wasm(raw: &str, vertical: bool) -> Result<JsValue, JsValue> {
+    let report = crate::novel_archive::import_web_novel_backup_json(raw, vertical)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_wasm_bindgen::to_value(&report)
+        .map_err(|_| JsValue::from_str(super::SERIALIZATION_FAILED_MESSAGE))
+}
+
+/// WebNovelReader バックアップ ZIP を解析し、書籍データと EPUB3 バイト列を返す。
+#[wasm_bindgen]
+pub fn import_web_novel_backup_zip_wasm(
+    bytes: &[u8],
+    fallback_title: &str,
+    vertical: bool,
+) -> Result<JsValue, JsValue> {
+    let report = crate::novel_archive::import_web_novel_backup_zip(bytes, fallback_title, vertical)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_wasm_bindgen::to_value(&report)
+        .map_err(|_| JsValue::from_str(super::SERIALIZATION_FAILED_MESSAGE))
+}

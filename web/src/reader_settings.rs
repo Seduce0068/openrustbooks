@@ -368,6 +368,38 @@ pub(crate) fn apply_dark_class(dark: bool) {
     }
 }
 
+/// `<html>` に sepia クラスを付け外しする（ダーク有効時はダークを優先）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn apply_sepia_class(sepia: bool, dark: bool) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let Some(element) = document.document_element() else {
+        return;
+    };
+    if sepia && !dark {
+        let _ = element.class_list().add_1("sepia");
+    } else {
+        let _ = element.class_list().remove_1("sepia");
+    }
+}
+
+/// 保存済みの表示設定からアプリ全体のテーマクラス（dark / sepia）を初期適用する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn apply_saved_theme_classes() {
+    let settings = load_settings();
+    let dark = if settings.follow_system {
+        system_prefers_dark()
+    } else {
+        settings.dark
+    };
+    apply_dark_class(dark);
+    apply_sepia_class(settings.sepia, dark);
+}
+
 /// OS の prefers-color-scheme: dark を検知する。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn system_prefers_dark() -> bool {
