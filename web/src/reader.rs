@@ -77,13 +77,31 @@ pub(crate) fn empty_epub_reader_guidance() -> &'static str {
     "この EPUB には読み込み可能な章がありません（0 話）。本棚側から同じバックアップを再取り込みするか、別の EPUB ファイルを選択してください。"
 }
 
+/// リーダー見出しへ表示する作品タイトル。空・空白のみは固定文言へフォールバックする。
+pub(crate) fn display_reader_title(title: Option<&str>) -> String {
+    title
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("リーダー")
+        .to_string()
+}
+
+/// 本棚キャッシュにある作品タイトルを解決する。未知の ID は「リーダー」にする。
+pub(crate) fn reader_title_for_doc(doc_id: &str) -> String {
+    let cached_title = crate::storage_bookshelf::load_bookshelf()
+        .into_iter()
+        .find(|item| item.id == doc_id)
+        .map(|item| item.title);
+    display_reader_title(cached_title.as_deref())
+}
+
 /// Reader component
 #[cfg(target_arch = "wasm32")]
 #[component]
-pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
+pub(crate) fn Reader(doc_id: Signal<String>, set_book_title: WriteSignal<String>) -> impl IntoView {
     use js_sys::Uint8Array;
 
-    let signals = ReaderSignals::new();
+    let signals = ReaderSignals::new(set_book_title);
     let runtime = ReaderRuntime::new();
     init_reader_effects(&signals, &runtime);
 
@@ -230,7 +248,8 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
 /// ネイティブの型検査用 Reader。実際のファイル読込は Wasm ターゲット専用。
 #[cfg(not(target_arch = "wasm32"))]
 #[component]
-pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
+pub(crate) fn Reader(doc_id: Signal<String>, set_book_title: WriteSignal<String>) -> impl IntoView {
+    let _ = set_book_title;
     view! {
         <div class="reader-container" data-doc-id=move || doc_id.get()>
             <p>"EPUB reading is available in the browser build."</p>
@@ -240,7 +259,10 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use super::{bookshelf_reader_guidance, empty_epub_reader_guidance};
+    use super::{
+        bookshelf_reader_guidance, display_reader_title, empty_epub_reader_guidance,
+        reader_title_for_doc,
+    };
 
     #[test]
     fn bookshelf_reader_guidance_explains_reimport_or_epub_selection() {
@@ -261,5 +283,18 @@ mod tests {
         assert!(message.contains("0 話"));
         assert!(message.contains("再取り込み"));
         assert!(message.contains("EPUB"));
+    }
+
+    #[test]
+    fn display_reader_title_uses_fallback_only_for_blank_titles() {
+        assert_eq!(display_reader_title(Some("合成作品")), "合成作品");
+        assert_eq!(display_reader_title(Some("  合成作品  ")), "合成作品");
+        assert_eq!(display_reader_title(Some("   ")), "リーダー");
+        assert_eq!(display_reader_title(None), "リーダー");
+    }
+
+    #[test]
+    fn reader_title_for_doc_returns_fallback_for_unknown_id() {
+        assert_eq!(reader_title_for_doc("wnr-synthetic-unknown"), "リーダー");
     }
 }

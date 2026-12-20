@@ -5,7 +5,9 @@ use leptos_router::hooks::use_navigate;
 
 #[cfg(target_arch = "wasm32")]
 use crate::config::is_tauri_runtime;
-use crate::converter::{event_input_value, set_pending_local_epub_with_position_key};
+use crate::converter::{
+    WebNovelConverter, event_input_value, set_pending_local_epub_with_position_key,
+};
 #[cfg(target_arch = "wasm32")]
 use crate::converter::{local_file_title, web_novel_filename};
 use crate::storage_bookshelf::{
@@ -1143,7 +1145,9 @@ struct DeletedBookUndo {
 #[component]
 pub(crate) fn Bookshelf() -> impl IntoView {
     let navigate = use_navigate();
-    let (items, set_items) = signal(load_bookshelf());
+    let initial_items = load_bookshelf();
+    let (import_open, set_import_open) = signal(initial_items.is_empty());
+    let (items, set_items) = signal(initial_items);
     let (view_mode, set_view_mode) = signal(load_bookshelf_view_mode());
     let initial_import_limit = load_backup_import_limit();
     let (import_limit, set_import_limit) = signal(initial_import_limit);
@@ -1501,37 +1505,24 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                 </div>
 
                 <div class="bookshelf-header-actions">
-                    <div class="bookshelf-view-toggle" role="group" aria-label="表示切替">
-                        <button
-                            id="bookshelf-view-card"
-                            type="button"
-                            class="btn btn-secondary"
-                            aria-pressed=move || {
-                                if view_mode.get() == BookshelfViewMode::Card { "true" } else { "false" }
-                            }
-                            on:click=move |_| {
-                                set_view_mode.set(BookshelfViewMode::Card);
-                                save_bookshelf_view_mode(BookshelfViewMode::Card);
-                            }
-                        >
-                            "カード"
-                        </button>
-                        <button
-                            id="bookshelf-view-list"
-                            type="button"
-                            class="btn btn-secondary"
-                            aria-pressed=move || {
-                                if view_mode.get() == BookshelfViewMode::List { "true" } else { "false" }
-                            }
-                            on:click=move |_| {
-                                set_view_mode.set(BookshelfViewMode::List);
-                                save_bookshelf_view_mode(BookshelfViewMode::List);
-                            }
-                        >
-                            "リスト"
-                        </button>
-                    </div>
+                    <button
+                        id="bookshelf-import-toggle"
+                        type="button"
+                        class="btn btn-primary bookshelf-import-toggle"
+                        aria-controls="bookshelf-import-panel"
+                        aria-expanded=move || if import_open.get() { "true" } else { "false" }
+                        on:click=move |_| set_import_open.set(!import_open.get_untracked())
+                    >
+                        "+ 取り込み・追加"
+                    </button>
+                </div>
+            </div>
 
+            <div
+                id="bookshelf-import-panel"
+                class="bookshelf-import-panel"
+                hidden=move || !import_open.get()
+            >
                     <div class="bookshelf-import-controls">
                         <label class="bookshelf-import-limit-label" for="bookshelf-import-limit">
                             <span>"取り込み上限"</span>
@@ -1638,8 +1629,6 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                             />
                         </label>
                     </div>
-                </div>
-            </div>
 
             <Show when=move || import_limit.get().needs_memory_warning()>
                 <p
@@ -1649,49 +1638,6 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                 >
                     "注意: 256 MiB 以上または「制限なし」を選択中は、端末メモリや WASM / WebView の上限を超えるファイルで読み込みが失敗する場合があります。"
                 </p>
-            </Show>
-
-            <p
-                id="bookshelf-status"
-                class="bookshelf-status"
-                role="status"
-                aria-live="polite"
-                data-state=move || status.get().kind.as_data_state()
-            >
-                {move || status.get().message}
-            </p>
-
-            <Show when=move || undo_entry.get().is_some()>
-                <div id="bookshelf-undo" class="bookshelf-undo" role="group" aria-label="削除の取り消し">
-                    <span class="bookshelf-undo-text">
-                        {move || {
-                            undo_entry
-                                .get()
-                                .map(|entry| {
-                                    format!("「{}」を本棚から削除しました。", entry.item.title)
-                                })
-                                .unwrap_or_default()
-                        }}
-                    </span>
-                    <div class="bookshelf-undo-actions">
-                        <button
-                            id="bookshelf-undo-button"
-                            type="button"
-                            class="btn btn-primary"
-                            on:click=undo_delete
-                        >
-                            "元に戻す"
-                        </button>
-                        <button
-                            id="bookshelf-undo-dismiss"
-                            type="button"
-                            class="btn btn-secondary"
-                            on:click=move |_| set_undo_entry.set(None)
-                        >
-                            "閉じる"
-                        </button>
-                    </div>
-                </div>
             </Show>
 
             <form
@@ -1754,8 +1700,84 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                     {move || if url_busy.get() { "取得中…" } else { "URL 登録・取得" }}
                 </button>
             </form>
+                <WebNovelConverter/>
+            </div>
+
+            <p
+                id="bookshelf-status"
+                class="bookshelf-status"
+                role="status"
+                aria-live="polite"
+                data-state=move || status.get().kind.as_data_state()
+            >
+                {move || status.get().message}
+            </p>
+
+            <Show when=move || undo_entry.get().is_some()>
+                <div id="bookshelf-undo" class="bookshelf-undo" role="group" aria-label="削除の取り消し">
+                    <span class="bookshelf-undo-text">
+                        {move || {
+                            undo_entry
+                                .get()
+                                .map(|entry| {
+                                    format!("「{}」を本棚から削除しました。", entry.item.title)
+                                })
+                                .unwrap_or_default()
+                        }}
+                    </span>
+                    <div class="bookshelf-undo-actions">
+                        <button
+                            id="bookshelf-undo-button"
+                            type="button"
+                            class="btn btn-primary"
+                            on:click=undo_delete
+                        >
+                            "元に戻す"
+                        </button>
+                        <button
+                            id="bookshelf-undo-dismiss"
+                            type="button"
+                            class="btn btn-secondary"
+                            on:click=move |_| set_undo_entry.set(None)
+                        >
+                            "閉じる"
+                        </button>
+                    </div>
+                </div>
+            </Show>
 
             <div class="bookshelf-controls">
+                <div class="bookshelf-view-toggle" role="group" aria-label="表示切替">
+                    <button
+                        id="bookshelf-view-card"
+                        type="button"
+                        class="btn btn-secondary"
+                        aria-pressed=move || {
+                            if view_mode.get() == BookshelfViewMode::Card { "true" } else { "false" }
+                        }
+                        on:click=move |_| {
+                            set_view_mode.set(BookshelfViewMode::Card);
+                            save_bookshelf_view_mode(BookshelfViewMode::Card);
+                        }
+                    >
+                        "カード"
+                    </button>
+                    <button
+                        id="bookshelf-view-list"
+                        type="button"
+                        class="btn btn-secondary"
+                        aria-pressed=move || {
+                            if view_mode.get() == BookshelfViewMode::List { "true" } else { "false" }
+                        }
+                        on:click=move |_| {
+                            set_view_mode.set(BookshelfViewMode::List);
+                            save_bookshelf_view_mode(BookshelfViewMode::List);
+                        }
+                    >
+                        "リスト"
+                    </button>
+                </div>
+
                 <div class="bookshelf-search-wrap">
                     <label class="visually-hidden" for="bookshelf-search">"本棚を検索"</label>
                     <input

@@ -45,6 +45,7 @@ pub(crate) struct ReaderSignals {
     pub(crate) set_content: WriteSignal<String>,
     pub(crate) status: ReadSignal<String>,
     pub(crate) set_status: WriteSignal<String>,
+    pub(crate) set_book_title: WriteSignal<String>,
     pub(crate) cover_url: ReadSignal<Option<String>>,
     pub(crate) set_cover_url: WriteSignal<Option<String>>,
     pub(crate) content_lang: ReadSignal<Option<String>>,
@@ -98,7 +99,7 @@ pub(crate) struct ReaderSignals {
 }
 
 impl ReaderSignals {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(set_book_title: WriteSignal<String>) -> Self {
         let history_state = signal((0_usize, 0_usize));
         let delete_target = signal(String::new());
         let history_entries = signal(Vec::<HistoryEntryView>::new());
@@ -179,6 +180,7 @@ impl ReaderSignals {
             set_content: content.1,
             status: status.0,
             set_status: status.1,
+            set_book_title,
             cover_url: cover_url.0,
             set_cover_url: cover_url.1,
             content_lang: content_lang.0,
