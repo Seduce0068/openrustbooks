@@ -23,7 +23,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 anyhow = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
-uuid = { version = "1.29", features = ["serde", "v4"] }
 comrak = { version = "0.59", default-features = false }
 async-openai = { version = "0.42", features = ["chat-completion"] }
 tiktoken-rs = "0.12"
