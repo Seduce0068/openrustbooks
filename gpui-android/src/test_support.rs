@@ -23,6 +23,13 @@ pub(crate) fn three_chapter_epub_bytes() -> Vec<u8> {
     ])
 }
 
+pub(crate) fn search_epub_bytes() -> Vec<u8> {
+    epub_bytes(&[
+        ("第一章", "Alpha beta alpha"),
+        ("第二章", "ALPHA Ärger ärger"),
+    ])
+}
+
 fn epub_bytes(chapters: &[(&str, &str)]) -> Vec<u8> {
     let manifest = chapters
         .iter()

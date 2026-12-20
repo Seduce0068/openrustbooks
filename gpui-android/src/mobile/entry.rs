@@ -21,8 +21,8 @@ pub fn run_android_host(app: android_activity::AndroidApp) -> Result<(), Android
 
 /// Shared-library entry point loaded by `android-activity`.
 ///
-/// The M2 host validates the contract and boots the `gpui-pre-mobile` platform;
-/// the GPUI bookshelf/reader view is rendered in M3.
+/// The host validates the contract and boots the `gpui-pre-mobile` platform.
+/// Concrete GPUI view rendering remains an M4 evaluation item.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {

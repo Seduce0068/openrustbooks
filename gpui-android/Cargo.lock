@@ -3579,7 +3579,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openrustbooks-core"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -3623,6 +3623,8 @@ dependencies = [
  "android-activity",
  "gpui-pre-mobile",
  "openrustbooks-core",
+ "serde",
+ "serde_json",
  "zip",
 ]
 

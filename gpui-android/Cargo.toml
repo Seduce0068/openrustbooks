@@ -6,7 +6,7 @@ rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 authors = ["openrustbooks contributors"]
 repository = "https://github.com/Seduce0068/openrustbooks"
-description = "GPUI Android host scaffold for openrustbooks (standalone workspace, M2)"
+description = "GPUI Android host scaffold for openrustbooks (standalone workspace, M3)"
 
 # Standalone workspace on purpose: the root workspace keeps the Tauri 2 Android
 # app (com.openrustbooks.app), web and desktop gates untouched. See ADR-0372.
@@ -19,6 +19,8 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 openrustbooks-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
