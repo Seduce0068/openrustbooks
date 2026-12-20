@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2](https://github.com/Seduce0068/openrustbooks/compare/v0.4.1...v0.4.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **web,core:** resolve dogfood batch 1 integrity and UX issues ([#77](https://github.com/Seduce0068/openrustbooks/issues/77)) ([25aba58](https://github.com/Seduce0068/openrustbooks/commit/25aba588febf990798cfb636dfbb5d7dd1267909))
+* **web:** dogfood batch 2 accessibility and UX improvements (H5/M6/M3/M4/M5/L1) ([#79](https://github.com/Seduce0068/openrustbooks/issues/79)) ([66e1981](https://github.com/Seduce0068/openrustbooks/commit/66e19817d1c93d28560c22c60a154738a7f0bb5d))
+* **web:** persist EPUB in IndexedDB and add chunked backup import progress (H3/H1) ([#80](https://github.com/Seduce0068/openrustbooks/issues/80)) ([8fd041f](https://github.com/Seduce0068/openrustbooks/commit/8fd041fde5c99dbce912e382ccc1f58ded8a1306))
+
 ## [0.4.1](https://github.com/Seduce0068/openrustbooks/compare/v0.4.0...v0.4.1) (2026-12-19)
 
 
