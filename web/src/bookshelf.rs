@@ -10,15 +10,17 @@ use crate::storage_bookshelf::{
     BackupImportLimit, BookshelfItem, BookshelfSortOrder, BookshelfViewMode, add_tag_to_item,
     assign_stable_position_key_if_missing, bookshelf_page_bounds, bookshelf_page_count,
     bookshelf_position_key, cache_bookshelf_epub, clamp_bookshelf_page, collect_all_tags,
-    filter_and_sort_bookshelf, get_cached_bookshelf_epub, has_cached_bookshelf_epub,
+    filter_and_sort_bookshelf, get_cached_bookshelf_epub, has_bookshelf_epub_available,
     load_backup_import_limit, load_bookshelf, load_bookshelf_view_mode,
     remove_cached_bookshelf_epub, remove_tag_from_item, save_backup_import_limit, save_bookshelf,
     save_bookshelf_view_mode, validate_web_novel_url_input,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::storage_bookshelf::{
-    BookshelfUpsertOutcome, bookmark_title_from_url, find_bookshelf_match_index,
-    stable_url_source_key, upsert_bookshelf_item_with_outcome,
+    BookshelfUpsertOutcome, bookmark_title_from_url, delete_bookshelf_epub,
+    find_bookshelf_match_index, load_bookshelf_epub, load_persisted_bookshelf_epub_ids,
+    persist_bookshelf_epub, replace_persisted_bookshelf_epub_ids, stable_url_source_key,
+    unmark_persisted_bookshelf_epub_id, upsert_bookshelf_item_with_outcome,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -149,6 +151,19 @@ pub(crate) fn format_backup_too_large_message(limit_mib: u32) -> String {
     )
 }
 
+/// バックアップ取り込み中の進捗表示を組み立てる。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn format_import_progress_message(
+    processed: usize,
+    total: usize,
+    warning: Option<&str>,
+) -> String {
+    match warning.map(str::trim).filter(|message| !message.is_empty()) {
+        Some(warning) => format!("取込中: {processed} / {total} 冊…（{warning}）"),
+        None => format!("取込中: {processed} / {total} 冊…"),
+    }
+}
+
 /// URL 入力検証エラーを Warning ステータスへ変換する。
 pub(crate) fn url_input_error_status(message: impl Into<String>) -> BookshelfStatus {
     BookshelfStatus::warning(message)
@@ -208,10 +223,7 @@ fn handle_backup_file_selection(
     set_status: WriteSignal<BookshelfStatus>,
 ) {
     use js_sys::Uint8Array;
-    use openrustbooks_core::novel_archive::BackupImportReport;
-    use openrustbooks_core::wasm::{
-        import_web_novel_backup_json_with_limit_wasm, import_web_novel_backup_zip_with_limit_wasm,
-    };
+    use openrustbooks_core::novel_archive::BackupImportSession;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
 
@@ -298,61 +310,67 @@ fn handle_backup_file_selection(
         yield_to_browser_paint().await;
 
         let vertical = crate::reader_settings::load_settings().vertical;
-        let max_bytes_js = max_bytes.map(|b| b as f64);
-        let wasm_result = if is_json {
-            match std::str::from_utf8(&bytes) {
-                Ok(text) => {
-                    import_web_novel_backup_json_with_limit_wasm(text, vertical, max_bytes_js)
-                }
-                Err(_) => {
-                    set_status.set(BookshelfStatus::error(
-                        "JSON ファイルを UTF-8 として読み取れませんでした。",
-                    ));
-                    return;
-                }
-            }
+        let session_result: Result<BackupImportSession, String> = if is_json {
+            let result = match std::str::from_utf8(&bytes) {
+                Ok(text) => BackupImportSession::from_json_str(text, vertical, max_bytes)
+                    .map_err(|err| err.to_string()),
+                Err(_) => Err("JSON ファイルを UTF-8 として読み取れませんでした。".to_string()),
+            };
+            drop(bytes);
+            result
         } else {
             let fallback_title = local_file_title(&filename);
-            import_web_novel_backup_zip_with_limit_wasm(
-                &bytes,
-                &fallback_title,
-                vertical,
-                max_bytes_js,
-            )
+            BackupImportSession::from_zip_bytes(bytes, &fallback_title, vertical, max_bytes)
+                .map_err(|err| err.to_string())
         };
 
-        let js_report = match wasm_result {
-            Ok(val) => val,
-            Err(err) => {
-                let reason = err
-                    .as_string()
-                    .unwrap_or_else(|| "バックアップの解析に失敗しました".to_string());
-                set_status.set(BookshelfStatus::error(format!(
-                    "インポートに失敗しました: {reason}"
-                )));
+        let mut session = match session_result {
+            Ok(session) => session,
+            Err(reason) => {
+                if reason == "JSON ファイルを UTF-8 として読み取れませんでした。"
+                {
+                    set_status.set(BookshelfStatus::error(reason));
+                } else {
+                    set_status.set(BookshelfStatus::error(format!(
+                        "インポートに失敗しました: {reason}"
+                    )));
+                }
                 return;
             }
         };
-
-        let report: BackupImportReport = match serde_wasm_bindgen::from_value(js_report) {
-            Ok(parsed) => parsed,
-            Err(_) => {
-                set_status.set(BookshelfStatus::error(
-                    "インポート結果の変換に失敗しました。",
-                ));
-                return;
-            }
-        };
+        let total_books = session.total_books();
 
         let now = now_millis();
         let mut current = items.get_untracked();
-        let failed_count = report.failed_count;
-        let first_error = report.errors.first().cloned();
         let mut added = 0usize;
         let mut updated = 0usize;
         let mut duplicate_or_skipped = 0usize;
         let mut cached_any = false;
-        for book in report.books {
+        let mut persistence_warning: Option<String> = None;
+
+        set_status.set(BookshelfStatus::busy(format_import_progress_message(
+            0,
+            total_books,
+            persistence_warning.as_deref(),
+        )));
+
+        loop {
+            yield_to_browser_paint().await;
+            let book = match session.next_book() {
+                Ok(Some(book)) => book,
+                Ok(None) => break,
+                Err(err) => {
+                    if added > 0 || updated > 0 {
+                        let _ = save_bookshelf(&current);
+                        set_items.set(current);
+                    }
+                    set_status.set(BookshelfStatus::error(format!(
+                        "インポートに失敗しました: {err}"
+                    )));
+                    return;
+                }
+            };
+            let processed = session.processed_books();
             let generated_id = format!("wnr-{}", uuid::Uuid::new_v4());
             let epub_filename = web_novel_filename(&book.title);
             let mut incoming = BookshelfItem {
@@ -375,14 +393,29 @@ fn handle_backup_file_selection(
                 .unwrap_or(generated_id);
             incoming.id = resolved_id.clone();
             if let Some(epub_bytes) = book.epub_bytes {
-                cache_bookshelf_epub(&resolved_id, epub_filename, epub_bytes);
-                cached_any = true;
+                if !epub_bytes.is_empty() {
+                    match persist_bookshelf_epub(&resolved_id, &epub_bytes).await {
+                        Ok(()) => {}
+                        Err(err) => {
+                            cache_bookshelf_epub(&resolved_id, epub_filename, epub_bytes);
+                            cached_any = true;
+                            if persistence_warning.is_none() {
+                                persistence_warning = Some(err.user_message().to_string());
+                            }
+                        }
+                    }
+                }
             }
             match upsert_bookshelf_item_with_outcome(&mut current, incoming) {
                 BookshelfUpsertOutcome::Inserted => added += 1,
                 BookshelfUpsertOutcome::Updated => updated += 1,
                 BookshelfUpsertOutcome::DuplicateOrSkipped => duplicate_or_skipped += 1,
             }
+            set_status.set(BookshelfStatus::busy(format_import_progress_message(
+                processed,
+                total_books,
+                persistence_warning.as_deref(),
+            )));
         }
 
         if added > 0 || updated > 0 {
@@ -393,14 +426,24 @@ fn handle_backup_file_selection(
             set_cache_revision.update(|revision| *revision = revision.wrapping_add(1));
         }
 
-        let message = format_backup_import_status(
+        let failed_count = session.failed_count();
+        let first_error = session.errors().first().cloned();
+        let mut message = format_backup_import_status(
             added,
             updated,
             duplicate_or_skipped,
             failed_count,
             first_error.as_deref(),
         );
-        let kind = backup_import_status_kind(added, updated, duplicate_or_skipped, failed_count);
+        let mut kind =
+            backup_import_status_kind(added, updated, duplicate_or_skipped, failed_count);
+        if let Some(warning) = persistence_warning {
+            message.push(' ');
+            message.push_str(&warning);
+            if kind == BookshelfStatusKind::Ok {
+                kind = BookshelfStatusKind::Warning;
+            }
+        }
         set_status.set(BookshelfStatus { kind, message });
     });
 }
@@ -671,7 +714,11 @@ fn handle_web_novel_url_submit(
                     .map(|idx| current[idx].id.clone())
                     .unwrap_or(generated_id);
                 incoming.id = id.clone();
+                let mut persistence_warning: Option<String> = None;
                 if !resp.epub_bytes.is_empty() {
+                    if let Err(err) = persist_bookshelf_epub(&id, &resp.epub_bytes).await {
+                        persistence_warning = Some(err.user_message().to_string());
+                    }
                     cache_bookshelf_epub(&id, epub_filename.clone(), resp.epub_bytes);
                 }
                 upsert_bookshelf_item_with_outcome(&mut current, incoming);
@@ -679,12 +726,19 @@ fn handle_web_novel_url_submit(
                 set_items.set(current);
                 set_cache_revision.update(|r| *r = r.wrapping_add(1));
                 set_url_input.set(String::new());
-                set_status.set(BookshelfStatus::ok(format_url_fetch_status(
+                let mut message = format_url_fetch_status(
                     &resp.title,
                     resp.chapter_count,
                     resp.total_available_chapters,
                     resp.truncated,
-                )));
+                );
+                let mut kind = BookshelfStatusKind::Ok;
+                if let Some(warning) = persistence_warning {
+                    message.push(' ');
+                    message.push_str(&warning);
+                    kind = BookshelfStatusKind::Warning;
+                }
+                set_status.set(BookshelfStatus { kind, message });
             }
             Err(err) => {
                 set_status.set(BookshelfStatus::error(format!("取得に失敗しました: {err}")));
@@ -757,8 +811,12 @@ fn handle_check_book_updates(
 
         match invoke_tauri_web_novel("check_web_novel_updates", &args_js).await {
             Ok(resp) => {
+                let mut persistence_warning: Option<String> = None;
                 if resp.has_updates && !resp.epub_bytes.is_empty() {
                     let epub_filename = web_novel_filename(&resp.title);
+                    if let Err(err) = persist_bookshelf_epub(&book_id, &resp.epub_bytes).await {
+                        persistence_warning = Some(err.user_message().to_string());
+                    }
                     cache_bookshelf_epub(&book_id, epub_filename.clone(), resp.epub_bytes);
                     let mut current = items.get_untracked();
                     if let Some(book) = current.iter_mut().find(|item| item.id == book_id) {
@@ -781,14 +839,21 @@ fn handle_check_book_updates(
                 } else {
                     resp.title
                 };
-                set_status.set(BookshelfStatus::ok(format_update_check_status(
+                let mut message = format_update_check_status(
                     &display_title,
                     resp.has_updates,
                     resp.new_chapters_count,
                     resp.chapter_count,
                     resp.total_available_chapters,
                     resp.truncated,
-                )));
+                );
+                let mut kind = BookshelfStatusKind::Ok;
+                if let Some(warning) = persistence_warning {
+                    message.push(' ');
+                    message.push_str(&warning);
+                    kind = BookshelfStatusKind::Warning;
+                }
+                set_status.set(BookshelfStatus { kind, message });
             }
             Err(err) => {
                 set_status.set(BookshelfStatus::error(format!(
@@ -851,6 +916,18 @@ pub(crate) fn Bookshelf() -> impl IntoView {
     let (cache_revision, set_cache_revision) = signal(0u64);
     let (undo_entry, set_undo_entry) = signal(None::<DeletedBookUndo>);
 
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen_futures::spawn_local;
+
+        spawn_local(async move {
+            if let Ok(ids) = load_persisted_bookshelf_epub_ids().await {
+                replace_persisted_bookshelf_epub_ids(ids);
+                set_cache_revision.update(|revision| *revision = revision.wrapping_add(1));
+            }
+        });
+    }
+
     let all_tags = Signal::derive(move || collect_all_tags(&items.get()));
     let filtered_items = Signal::derive(move || {
         let all = items.get();
@@ -900,8 +977,14 @@ pub(crate) fn Bookshelf() -> impl IntoView {
         };
         let removed = list.remove(index);
         let removed_title = removed.title.clone();
+        #[cfg(target_arch = "wasm32")]
+        let removed_filename = removed.filename.clone();
         let cached_epub = get_cached_bookshelf_epub(&book_id);
+        #[cfg(target_arch = "wasm32")]
+        let had_cached = cached_epub.is_some();
         remove_cached_bookshelf_epub(&book_id);
+        #[cfg(target_arch = "wasm32")]
+        unmark_persisted_bookshelf_epub_id(&book_id);
         let _ = save_bookshelf(&list);
         set_items.set(list);
         set_undo_entry.set(Some(DeletedBookUndo {
@@ -909,9 +992,39 @@ pub(crate) fn Bookshelf() -> impl IntoView {
             item: removed,
             cached_epub,
         }));
+        set_cache_revision.update(|revision| *revision = revision.wrapping_add(1));
         set_status.set(BookshelfStatus::ok(format!(
             "「{removed_title}」を本棚から削除しました。"
         )));
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen_futures::spawn_local;
+
+            let book_id_for_delete = book_id;
+            spawn_local(async move {
+                let fetched_bytes = if had_cached {
+                    None
+                } else {
+                    load_bookshelf_epub(&book_id_for_delete)
+                        .await
+                        .ok()
+                        .flatten()
+                };
+                let _ = delete_bookshelf_epub(&book_id_for_delete).await;
+                if let Some(bytes) = fetched_bytes {
+                    set_undo_entry.update(|entry| {
+                        if let Some(entry) = entry
+                            && entry.item.id == book_id_for_delete
+                            && entry.cached_epub.is_none()
+                        {
+                            entry.cached_epub = Some((removed_filename, bytes));
+                        }
+                    });
+                    set_cache_revision.update(|revision| *revision = revision.wrapping_add(1));
+                }
+            });
+        }
     };
 
     let undo_delete = move |_| {
@@ -921,12 +1034,21 @@ pub(crate) fn Bookshelf() -> impl IntoView {
         let mut list = items.get_untracked();
         if !list.iter().any(|item| item.id == entry.item.id) {
             let restored_title = entry.item.title.clone();
+            let restored_id = entry.item.id.clone();
             let restore_index = entry.index.min(list.len());
             list.insert(restore_index, entry.item.clone());
             if let Some((filename, bytes)) = entry.cached_epub
                 && !bytes.is_empty()
             {
-                cache_bookshelf_epub(&entry.item.id, filename, bytes);
+                cache_bookshelf_epub(&restored_id, filename, bytes.clone());
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use wasm_bindgen_futures::spawn_local;
+
+                    spawn_local(async move {
+                        let _ = persist_bookshelf_epub(&restored_id, &bytes).await;
+                    });
+                }
             }
             let _ = save_bookshelf(&list);
             set_items.set(list);
@@ -982,7 +1104,55 @@ pub(crate) fn Bookshelf() -> impl IntoView {
         if let Some((filename, bytes)) = get_cached_bookshelf_epub(&book_id) {
             set_pending_local_epub_with_position_key(filename, bytes, Some(stable_key));
             navigate(&format!("/reader/{book_id}"), Default::default());
-        } else {
+            return;
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen_futures::spawn_local;
+
+            let book_id_async = book_id.clone();
+            let navigate_async = navigate.clone();
+            let filename = items
+                .get_untracked()
+                .into_iter()
+                .find(|item| item.id == book_id_async)
+                .map(|item| item.filename)
+                .unwrap_or_default();
+            set_status.set(BookshelfStatus::busy(
+                "EPUB を IndexedDB から読み込んでいます…",
+            ));
+            spawn_local(async move {
+                match load_bookshelf_epub(&book_id_async).await {
+                    Ok(Some(bytes)) if !bytes.is_empty() => {
+                        let name = if filename.trim().is_empty() {
+                            format!("{book_id_async}.epub")
+                        } else {
+                            filename
+                        };
+                        set_pending_local_epub_with_position_key(name, bytes, Some(stable_key));
+                        navigate_async(&format!("/reader/{book_id_async}"), Default::default());
+                    }
+                    Ok(_) => {
+                        set_status.set(BookshelfStatus::warning(
+                            "この書籍の本文データはこのセッションに未キャッシュです。本棚からバックアップを再取り込みするか、リーダー画面で EPUB ファイルを選択してください。",
+                        ));
+                        navigate_async(&format!("/reader/{book_id_async}"), Default::default());
+                    }
+                    Err(err) => {
+                        set_status.set(BookshelfStatus::warning(format!(
+                            "{} リーダー画面で EPUB ファイルを選択してください。",
+                            err.user_message()
+                        )));
+                        navigate_async(&format!("/reader/{book_id_async}"), Default::default());
+                    }
+                }
+            });
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = stable_key;
             set_status.set(BookshelfStatus::warning(
                 "この書籍の本文データはこのセッションに未キャッシュです。本棚からバックアップを再取り込みするか、リーダー画面で EPUB ファイルを選択してください。",
             ));
@@ -1561,7 +1731,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                             >
                                                 {move || {
                                                     let _ = cache_revision.get();
-                                                    if has_cached_bookshelf_epub(&book_id_cached) {
+                                                    if has_bookshelf_epub_available(&book_id_cached) {
                                                         "リーダーで開く"
                                                     } else {
                                                         "リーダーを開く"
@@ -1668,8 +1838,9 @@ pub(crate) fn Bookshelf() -> impl IntoView {
 mod tests {
     use super::{
         BookshelfStatus, BookshelfStatusKind, backup_import_status_kind,
-        format_backup_import_status, format_backup_too_large_message, format_update_check_status,
-        format_url_fetch_status, url_input_error_status,
+        format_backup_import_status, format_backup_too_large_message,
+        format_import_progress_message, format_update_check_status, format_url_fetch_status,
+        url_input_error_status,
     };
 
     #[test]
@@ -1731,6 +1902,25 @@ mod tests {
         assert!(message.contains("『取り込み上限』を 256 MiB 以上"));
         assert!(message.contains("カスタム／制限なし"));
         assert!(message.contains("再度選択してください"));
+    }
+
+    #[test]
+    fn import_progress_message_shows_processed_and_total_books() {
+        assert_eq!(
+            format_import_progress_message(42, 255, None),
+            "取込中: 42 / 255 冊…"
+        );
+        assert_eq!(
+            format_import_progress_message(0, 0, None),
+            "取込中: 0 / 0 冊…"
+        );
+        let with_warning = format_import_progress_message(42, 255, Some("IndexedDB 保存に失敗"));
+        assert!(with_warning.starts_with("取込中: 42 / 255 冊…"));
+        assert!(with_warning.contains("IndexedDB 保存に失敗"));
+        assert_eq!(
+            format_import_progress_message(1, 2, Some("   ")),
+            "取込中: 1 / 2 冊…"
+        );
     }
 
     #[test]

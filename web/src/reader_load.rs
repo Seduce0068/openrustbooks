@@ -205,6 +205,7 @@ pub(crate) fn build_file_handlers(
     let history_index = Rc::clone(&runtime.history_index);
     let continuous_chain = Rc::clone(&runtime.continuous_chain);
     let ReaderSignals {
+        status,
         set_status,
         set_content,
         set_chapters,
@@ -464,6 +465,15 @@ pub(crate) fn build_file_handlers(
                 source_url: None,
                 stable_source_key: None,
             });
+            let persistence_warning = match crate::storage_bookshelf::persist_bookshelf_epub(
+                &resolved_shelf_id,
+                &cached_bytes_for_shelf,
+            )
+            .await
+            {
+                Ok(()) => None,
+                Err(err) => Some(err.user_message().to_string()),
+            };
             cache_bookshelf_epub(
                 &resolved_shelf_id,
                 file_name_for_shelf,
@@ -544,6 +554,14 @@ pub(crate) fn build_file_handlers(
                 set_status.set(message);
             } else if let Some(message) = nav_warnings.first() {
                 set_status.set((*message).to_string());
+            }
+            if let Some(warning) = persistence_warning {
+                let current = status.get_untracked();
+                if current.trim().is_empty() {
+                    set_status.set(warning);
+                } else if !current.contains(&warning) {
+                    set_status.set(format!("{current} {warning}"));
+                }
             }
         });
     });
