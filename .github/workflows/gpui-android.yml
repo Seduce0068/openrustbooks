@@ -65,6 +65,14 @@ jobs:
         working-directory: gpui-android
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: clippy (all features)
+        working-directory: gpui-android
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
       - name: test
         working-directory: gpui-android
         run: cargo test --workspace
+
+      - name: test (all features)
+        working-directory: gpui-android
+        run: cargo test --workspace --all-features

@@ -6,7 +6,7 @@ rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 authors = ["openrustbooks contributors"]
 repository = "https://github.com/Seduce0068/openrustbooks"
-description = "GPUI Android scaffold for openrustbooks (standalone workspace, M1)"
+description = "GPUI Android host scaffold for openrustbooks (standalone workspace, M2)"
 
 # Standalone workspace on purpose: the root workspace keeps the Tauri 2 Android
 # app (com.openrustbooks.app), web and desktop gates untouched. See ADR-0372.
@@ -15,7 +15,7 @@ resolver = "3"
 
 [lib]
 name = "openrustbooks_gpui_android"
-crate-type = ["rlib"]
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 openrustbooks-core = { path = "../core" }
@@ -25,9 +25,14 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 
 [features]
 default = []
-# M2 connects gpui-pre-mobile behind this feature. M1 keeps host CI free of
-# experimental mobile-host dependencies and Android SDK/NDK requirements.
-mobile = []
+# M2 connects gpui-pre-mobile behind this feature. The Android-only dependencies
+# stay target-gated so host CI (including `--all-features`) needs no Android
+# SDK/NDK, and the host adapter seam remains testable.
+mobile = ["dep:gpui-pre-mobile", "dep:android-activity"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", optional = true, features = ["native-activity"] }
+gpui-pre-mobile = { version = "=0.1.0", optional = true, default-features = false }
 
 [profile.release]
 strip = true
