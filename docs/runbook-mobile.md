@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "Android ビルド手順: ローカルツールチェーンと APK/AAB 生成"
-description: "Tauri 2 の Android target をローカルツールチェーンでビルドする手順と、GitHub Actions による署名付き APK 公開・既知制約。"
+description: "Tauri 2 Android（com.openrustbooks.app）のビルドと署名付き APK 公開、GPUI Android（com.openrustbooks.gpui）の手動検証ワークフロー、既知制約。"
 tags:
   - runbook
   - android
@@ -14,11 +14,21 @@ generated:
 
 ## 概要
 
-本 Runbook は `desktop` crate を Tauri 2 の Android target としてビルドする手順を定義する。
-判断の経緯は [ADR-0352](decisions/0352-android-app.md) と
-[ADR-0369](decisions/0369-android-signed-release-workflow.md) を参照。
-ローカルの `scripts/build-android.sh` は開発用の未署名 APK を生成し、
-公開用の署名済み APK は `.github/workflows/release-android.yml` が生成する。
+本 Runbook は Android 向けの 2 アプリを区別して扱う。
+
+- **本番: Tauri 2 Android（`com.openrustbooks.app`）** — 本番リリース正。`desktop` crate を
+  Tauri 2 の Android target としてビルドする。ローカルの `scripts/build-android.sh` は
+  開発用の未署名 APK を生成し、公開用の署名済み APK は
+  `.github/workflows/release-android.yml` が生成する（ADR-0352 / ADR-0369 / ADR-0373）。
+- **並行実験: GPUI Android（`com.openrustbooks.gpui`）** — `gpui-android/` の独立 workspace
+  で検証する実験枠。本番リリースには接続せず、手動 `workflow_dispatch` 専用の
+  `.github/workflows/gpui-android-apk.yml` で debug APK artifact を生成する
+  （ADR-0372 / ADR-0373）。
+
+判断の経緯は [ADR-0352](decisions/0352-android-app.md)、
+[ADR-0369](decisions/0369-android-signed-release-workflow.md)、
+[ADR-0372](decisions/0372-gpui-android-parallel-workspace.md)、
+[ADR-0373](decisions/0373-gpui-android-m4-parallel-distribution-decision.md) を参照。
 
 ### 対応範囲
 
@@ -197,6 +207,48 @@ bundle/universalRelease/app-universal-release.aab         22,707,533 bytes
 `2c65719bf0a9a0231753b503b9c022889d9b5a92e319cc0d05d3a424bd9873e5`。
 鍵のローテーションとバックアップは [runbook-release.md](runbook-release.md) に従う。
 
+## GPUI Android（並行実験）の手動検証ワークフロー
+
+`com.openrustbooks.gpui` は本番配布しない並行実験枠であり、Tauri 2 Android
+（`com.openrustbooks.app`）の `v*` タグ・公開リリース経路には接続しない。
+debug APK の確認は `.github/workflows/gpui-android-apk.yml` を手動で実行する
+（`workflow_dispatch` 専用、`permissions: contents: read`、全 `uses` をフルコミット SHA 固定）。
+
+1. GitHub Actions の画面で `GPUI Android APK (Manual Verification)` の `Run workflow` を
+   対象ブランチに対して実行するか、`gh` CLI で起動する。
+
+   ```bash
+   gh workflow run gpui-android-apk.yml --ref <branch>
+   gh run watch
+   ```
+
+2. `host` ジョブが `gpui-android/` で `cargo fmt --all -- --check`、
+   `cargo clippy --workspace --all-targets -- -D warnings`、
+   `cargo clippy --workspace --all-targets --all-features -- -D warnings`、
+   `cargo test --workspace`、`cargo test --workspace --all-features` を実行する。
+3. `android-debug` ジョブが JDK 21、Android SDK（`platforms;android-37.0` /
+   `build-tools;37.0.0` / `platform-tools`）、NDK `29.0.14206865`、Rust 1.95.0 +
+   `aarch64-linux-android`、`cargo-ndk 4.1.2` を用意し、
+   `cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --release --features mobile --locked`
+   で `libopenrustbooks_gpui_android.so` を生成する。続けて Gradle 9.6.1（SHA-256 固定）で
+   `assembleDebug` を実行し、`com.openrustbooks.gpui` の package と arm64-v8a ネイティブ
+   ライブラリ、debug 署名を検証する。
+4. 成功時は artifact `gpui-android-debug-apk` に `app-debug.apk`、`aapt2-badging.txt`、
+   `apksigner-verify-debug.txt`、`SHA256SUMS.txt` を保存する。取得例:
+
+   ```bash
+   gh run download <run-id> -n gpui-android-debug-apk
+   ```
+
+5. 署名鍵シークレット（`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` /
+   `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`）のすべてが設定されている場合のみ、
+   debug APK の検証用コピーを既存鍵で再署名して `apksigner` で検証し、結果を
+   `optional-signing-verify.txt` に残す。一時 keystore は `if: always()` で削除する。
+   未設定または一部未設定の場合は署名検証をスキップし、debug APK artifact のみで安全に
+   完了する。いずれの場合も公開 GitHub Releases や既存 Tauri 2 リリースへはアップロードしない。
+   ローカルビルド手順と検証状況は
+   [`gpui-android/README.md`](../gpui-android/README.md) を参照する。
+
 ## Android instrumented test（Espresso Web）
 
 実 WebView の DOM を Espresso Web で検証する。Tauri の WebDriver はデスクトップ向けのため
@@ -352,6 +404,9 @@ Tauri CLI 2.12.6 は `platforms;android-37` を要求するが、現行 sdkmanag
 - `compileSdk` と `targetSdk` は 37。端末側 Android 16 との互換性は未検証。
 - Android 固有の permission / capability 監査は未実施。Manifest は
   Tauri テンプレート既定（`INTERNET` のみ）を使用する。
+- GPUI Android（`com.openrustbooks.gpui`）は本番配布せず、手動検証ワークフローの
+  debug APK artifact のみ。GPUI 描画接続・日本語 IME・TalkBack・ルビ／縦書き・
+  実機性能計測は未実機検証（ADR-0373）。Android 実ビルドのワークフロー実行も未実施。
 
 ## 参照
 
@@ -360,4 +415,7 @@ Tauri CLI 2.12.6 は `platforms;android-37` を要求するが、現行 sdkmanag
 - Adoptium API: `https://api.adoptium.net/v3/info/available_releases`
 - [ADR-0352: Android アプリ版を Tauri 2 の Android target として追加](decisions/0352-android-app.md)
 - [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](decisions/0369-android-signed-release-workflow.md)
+- [ADR-0372: GPUI Android を独立ワークスペースとして並行開発する（M1〜M4）](decisions/0372-gpui-android-parallel-workspace.md)
+- [ADR-0373: GPUI Android の並行配布評価と M4 手動検証ワークフロー](decisions/0373-gpui-android-m4-parallel-distribution-decision.md)
+- [`gpui-android/README.md`](../gpui-android/README.md)
 - [Runbook: リリース運用](runbook-release.md)

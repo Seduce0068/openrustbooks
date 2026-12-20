@@ -7,16 +7,19 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
 - [architecture.md](architecture.md) — 初期提案の構成案。現状は ADR と README を参照。
 - [runbook-verified-build.md](runbook-verified-build.md) — 検証済み dist の保持・SHA256 検証・serve・復旧手順。
 - [runbook-webdriver.md](runbook-webdriver.md) — WebdriverIO による実 Tauri WebView E2E の手順と制約。
-- [runbook-mobile.md](runbook-mobile.md) — Android ビルドと instrumented test（Espresso Web）の手順、GitHub Actions による署名付き APK 公開。
+- [runbook-mobile.md](runbook-mobile.md) — Tauri 2 Android ビルド・instrumented test（Espresso Web）・
+  GitHub Actions 署名付き APK 公開と、GPUI Android の手動検証ワークフロー。
 - [runbook-release.md](runbook-release.md) — 導入・更新・ロールバック・既知問題と Android APK の署名付き公開。
 - [documentation-operations.md](documentation-operations.md) — OKF・索引・log・ADR・lint の運用規約。
-- [decisions/](decisions/index.md) — 決定記録（ADR）。全 372 件の索引。
+- [decisions/](decisions/index.md) — 決定記録（ADR）。全 373 件の索引。
 - [ADR-0357: ブラウザ版の静的検査ボタンを Wasm lint へ接続](decisions/0357-browser-lint-ui.md)
   — WasmMarkdownLinter を UI へ配線し、問題件数を固定文言で表示。
 - [gpui/](../gpui/README.md) — GPUI 版ビューアのプロトタイプ（独立 workspace）。
-- [gpui-android/](../gpui-android/README.md) — GPUI Android 版の独立ワークスペース雛形（M1）。
+- [gpui-android/](../gpui-android/README.md) — GPUI Android 版の独立ワークスペースと手動検証ワークフロー（M4 並行実験）。
 - [ADR-0372: GPUI Android を独立ワークスペースとして並行開発する（M1〜M4）](decisions/0372-gpui-android-parallel-workspace.md)
   — Tauri 2 Android を継続しつつ、`com.openrustbooks.gpui` の独立 workspace・専用 CI を整備する決定。
+- [ADR-0373: GPUI Android の並行配布評価と M4 手動検証ワークフロー](decisions/0373-gpui-android-m4-parallel-distribution-decision.md)
+  — Tauri 2 Android を本番リリース正として維持し、GPUI Android を手動 `workflow_dispatch` 検証枠で継続する決定。
 - [ADR-0207: AppState のスコープと設計受容](decisions/0207-appstate-scope.md) — 設定系トランザクション完了の確認と残リスクの個別追跡。
 - [ADR-0218: AI カスタムエンドポイント opt-in の設計受容](decisions/0218-custom-ai-endpoint.md) — allowlist の現状契約と将来の最小安全設計。
 - [ADR-0219: 検証済み配布物のローカル保持](decisions/0219-verified-artifact-retention.md) — 全ゲート成功時のみ dist を保持し manifest で完全性を記録。

@@ -1,10 +1,15 @@
-# openrustbooks GPUI Android (M3 reader MVP)
+# openrustbooks GPUI Android（M4 並行検証ワークスペース）
 
-openrustbooks の GPUI Android 版を、既存の Tauri 2 Android
-（`com.openrustbooks.app`）と並行して開発するための独立ワークスペースです。
-パッケージ ID は `com.openrustbooks.gpui` とし、既存 Tauri 版と別アプリとして
-共存できる構成にします。判断と M1〜M4 の計画は
-[ADR-0372](../docs/decisions/0372-gpui-android-parallel-workspace.md) を参照してください。
+openrustbooks の GPUI Android 版（`com.openrustbooks.gpui`）を、既存の Tauri 2 Android
+（`com.openrustbooks.app`）と並行して検証するための独立ワークスペースです。
+**本番リリース正は引き続き Tauri 2 Android（`com.openrustbooks.app`）**であり、
+GPUI Android は手動 `workflow_dispatch` 検証枠（`.github/workflows/gpui-android-apk.yml`）
+で debug APK をビルドして artifact を確認する並行実験です。公開 GitHub Releases へは
+アップロードしません。パッケージ ID は `com.openrustbooks.gpui` とし、既存 Tauri 版と
+別アプリとして共存できる構成にします。判断と M1〜M4 の計画は
+[ADR-0372](../docs/decisions/0372-gpui-android-parallel-workspace.md) と
+[ADR-0373](../docs/decisions/0373-gpui-android-m4-parallel-distribution-decision.md)
+を参照してください。
 
 ## 独立ワークスペースである理由
 
@@ -14,7 +19,7 @@ openrustbooks の GPUI Android 版を、既存の Tauri 2 Android
 - 共有ロジックは `openrustbooks-core = { path = "../core" }` 経由で再利用します。
   EPUB 解析・サニタイズ・書誌モデルを UI 非依存のまま共有します。
 
-## M1〜M3 の範囲
+## M1〜M4 の範囲
 
 - `openrustbooks-gpui-android` ライブラリ（MSRV 1.95）:
   - `summarize_epub`: `EpubBook` で EPUB を解析し、書誌・章数・目次・
@@ -53,11 +58,16 @@ openrustbooks の GPUI Android 版を、既存の Tauri 2 Android
   `AndroidManifest.xml`、`strings.xml`。
 - 専用 CI `.github/workflows/gpui-android.yml`: 既定 feature と
   `--all-features` の fmt / clippy / test を検証する。
+- M4（並行配布評価）: ADR-0373 で本番リリース正を Tauri 2 Android に維持し、
+  GPUI Android を手動 `workflow_dispatch` 検証枠で継続する決定を記録した。
+  手動検証ワークフロー `.github/workflows/gpui-android-apk.yml` を追加し、
+  ホスト検証と Android debug APK ビルド／artifact 保存（`com.openrustbooks.gpui`）を整備した。
 
 M2 でモバイルホスト接続基盤と本棚・基本リーダー状態を実装し、M3 で読書位置・
 設定永続化、テーマ・文字サイズ切替、章内／全章検索、WindowInsets / SAF の
-境界モデルと単体テストまでを実装しました。Tauri 2 Android・Web・Desktop・
-Linux `gpui/` の既存 CI とリリース経路は変更しません。
+境界モデルと単体テストまでを実装しました。M4 では並行配布方針を ADR-0373 に確定し、
+手動検証ワークフローを追加しました。Tauri 2 Android・Web・Desktop・Linux `gpui/` の
+既存 CI とリリース経路は変更しません。
 
 ## モバイル依存の評価と M2 の接続方針
 
@@ -76,11 +86,11 @@ Linux `gpui/` の既存 CI とリリース経路は変更しません。
 Android 実行時は `gpui-pre-mobile` の `AndroidPlatform` を `SharedPlatform` 経由で
 GPUI アプリへ渡す入口だけを用意しています。M3 の永続化・検索・設定・
 WindowInsets / SAF 境界は UI 非依存の契約として実装し、GPUI 描画コンテンツと
-JNI / Activity の実接続は M4 評価対象として切り分けています。
+JNI / Activity の実接続は M4 評価でも未完了の本番昇格条件として切り分けています。
 
 ## ホスト環境での検証
 
-Rust 1.95.0 以上で次を実行します（2026-12-20 の M3 実装時に
+Rust 1.95.0 以上で次を実行します（2026-12-20 の M4 実装時に
 Rust 1.100.1 ホストで下記 5 コマンドとルート `cargo metadata --no-deps --locked`
 を通過確認済み。既定 feature 28 テスト、`--all-features` 42 テストが成功）。
 
@@ -96,7 +106,7 @@ cd ..
 cargo metadata --no-deps --locked >/dev/null
 ```
 
-## M3 の実装内容と M4 評価で比較する未対応範囲
+## M3 の実装内容と M4 評価時点の未対応範囲（本番昇格条件）
 
 M3 で完了した UI 非依存の実装:
 
@@ -109,7 +119,7 @@ M3 で完了した UI 非依存の実装:
 - Android 15+ Edge-to-Edge `WindowInsets` の検証・safe-area コンテンツ計算と、
   SAF 文書ピッカー結果の拡張子・サイズ上限・パストラバーサル検証。
 
-M4 評価で Tauri 2 版と比較するために残している未対応範囲（実装・実機確認は
+ADR-0373 の本番昇格条件として残している未対応範囲（実装・実機確認は
 まだ行っていない）:
 
 - **TalkBack / アクセシビリティ**: GPUI 描画内容の semantics ツリー、
@@ -120,16 +130,58 @@ M4 評価で Tauri 2 版と比較するために残している未対応範囲�
 - **ルビ・縦書き**: `<ruby>` / `<rt>` のルビレイアウト、`vertical-rl` 縦書き、
   左右ページ送り・段組み・禁則処理が未対応。
 - **GPUI 描画接続と実機性能**: GPUI ビューへの状態接続、Android 実機での
-  描画性能・メモリ使用量計測、`cargo-ndk` / Gradle debug APK 生成は未実行。
+  描画性能・メモリ使用量計測、実 `.so` 生成を伴う手動検証ワークフローの実行と
+  実機確認は未実機検証（ワークフロー自体は M4 で追加）。
 
-## cargo-ndk + Gradle debug APK ビルド手順（`com.openrustbooks.gpui`）
+## 本番アプリとの役割分担
+
+| 項目 | 本番 Tauri 2 Android | 並行 GPUI Android |
+| --- | --- | --- |
+| パッケージ ID | `com.openrustbooks.app` | `com.openrustbooks.gpui` |
+| 位置づけ | 本番リリース正（ADR-0372 / ADR-0373） | 手動 `workflow_dispatch` 検証枠の並行実験 |
+| ビルド・リリース | `.github/workflows/release-android.yml` が `v*` タグ / `workflow_dispatch` で署名済み APK を GitHub Releases に公開 | `.github/workflows/gpui-android-apk.yml` が手動で debug APK を生成し artifact 保存のみ。公開 Release へはアップロードしない |
+| 署名 | 既存署名鍵で本番 APK を署名（ADR-0369） | debug APK は debug 署名。署名鍵シークレット設定時のみ任意の署名検証、未設定時は debug artifact のみで完了 |
+
+## 手動検証ワークフロー（`.github/workflows/gpui-android-apk.yml`）
+
+`workflow_dispatch` 専用の手動検証経路です。`v*` タグや既存 Tauri 2 の公開リリースへは
+接続せず、`com.openrustbooks.gpui` の debug APK を artifact に保存するだけです。
+
+1. **host ジョブ**: `gpui-android/` で `cargo fmt --all -- --check`、
+   `cargo clippy --workspace --all-targets -- -D warnings`、
+   `cargo clippy --workspace --all-targets --all-features -- -D warnings`、
+   `cargo test --workspace`、`cargo test --workspace --all-features` を実行します。
+2. **android-debug ジョブ**: JDK 21、Android SDK（`platforms;android-37.0` /
+   `build-tools;37.0.0` / `platform-tools`）、NDK `29.0.14206865`、
+   Rust 1.95.0 + `aarch64-linux-android`、`cargo-ndk 4.1.2` を用意し、
+   `cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --release --features mobile --locked`
+   で `libopenrustbooks_gpui_android.so` を生成します。続けて Gradle 9.6.1（SHA-256 固定）で
+   `assembleDebug` を実行し、`com.openrustbooks.gpui` の `app-debug.apk` を検証して
+   artifact `gpui-android-debug-apk` に `app-debug.apk`・`aapt2-badging.txt`・
+   `apksigner-verify-debug.txt`・`SHA256SUMS.txt` を保存します。
+3. **任意の署名検証**: `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` /
+   `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` のすべてが設定されている場合のみ、
+   debug APK の検証用コピーを既存鍵で再署名して `apksigner` で検証します。
+   一時 keystore は `if: always()` で削除し、検証結果は artifact 内のログにのみ含めます。
+   未設定時は署名検証をスキップし、debug APK artifact のみで安全に完了します。
+   いずれの場合も公開 GitHub Releases へはアップロードしません。
+
+実行例（GitHub Actions の画面から `Run workflow` を選ぶか、`gh` CLI で実行）:
+
+```bash
+gh workflow run gpui-android-apk.yml --ref <branch>
+gh run watch
+gh run download <run-id> -n gpui-android-debug-apk
+```
+
+## cargo-ndk + Gradle debug APK ビルド手順（ローカル）
 
 1. Android SDK / NDK（r25+、API 26+、`ANDROID_HOME` / `ANDROID_NDK_HOME`）と
    `cargo-ndk` を用意し、Rust の Android ターゲットを追加します。
 
    ```bash
    rustup target add aarch64-linux-android
-   cargo install cargo-ndk
+   cargo install cargo-ndk --version 4.1.2 --locked
    ```
 
 2. `gpui-android/` で `mobile` feature 付きの cdylib をビルドし、
@@ -139,16 +191,17 @@ M4 評価で Tauri 2 版と比較するために残している未対応範囲�
    cd gpui-android
    cargo ndk -t arm64-v8a -P 26 \
      -o android/app/src/main/jniLibs \
-     build --release --features mobile
+     build --release --features mobile --locked
    ```
 
    生成物: `android/app/src/main/jniLibs/arm64-v8a/libopenrustbooks_gpui_android.so`
 
-3. `android/` で debug APK を生成します。
+3. `android/` で debug APK を生成します。手動検証ワークフローは Gradle 9.6.1 を
+   導入して同じタスクを実行します。
 
    ```bash
    cd gpui-android/android
-   ./gradlew assembleDebug
+   gradle --no-daemon assembleDebug
    ```
 
    APK は `android/app/build/outputs/apk/debug/app-debug.apk`、application ID は
@@ -160,13 +213,17 @@ M4 評価で Tauri 2 版と比較するために残している未対応範囲�
    adb shell pm list packages | grep com.openrustbooks.gpui
    ```
 
-4. **M3 の検証状況（2026-12-20）**:
+4. **M4 の検証状況（2026-12-20）**:
    - ホスト検証: 上記 fmt / clippy（既定・all-features）/ test（既定・all-features）、
      およびルート `cargo metadata --no-deps --locked` を通過
      （既定 28 テスト / `--all-features` 42 テスト成功）。
-   - Android 実機ビルド: この作業環境には `cargo-ndk` / `ANDROID_HOME` /
-     `ANDROID_NDK_HOME` が無いため、`cargo ndk` と Gradle の debug APK 生成は
-     未実行（手順のみ整備）。CI は Android SDK/NDK を要求しないホスト検証を維持。
+   - 手動検証ワークフロー: `.github/workflows/gpui-android-apk.yml` を追加し、
+     Python `yaml.safe_load` で構文（`workflow_dispatch` 専用、`contents: read`、
+     `uses` のフルコミット SHA 固定）を検証済み。ワークフロー実行と Android 実機確認は
+     未実機検証。
+   - Android 実機ビルド: この作業環境には `cargo-ndk` が無いため、実 `.so` 生成・
+     ワークフロー実行・debug APK の実機インストール確認は未実行（手順とワークフローを整備）。
+     既存 CI は Android SDK/NDK を要求しないホスト検証を維持。
    - 日本語 IME / SAF 文書選択: SAF の結果モデルと検証ヘルパーは M3 で実装し
      ホスト単体テスト済みだが、`gpui-pre-mobile` の `GpuiInputActivity` /
      `GpuiPathPicker` Java ソースは crate 配布物に含まれないため未同梱。
@@ -175,8 +232,10 @@ M4 評価で Tauri 2 版と比較するために残している未対応範囲�
 
 ## 参照
 
+- [ADR-0373: GPUI Android の並行配布評価と M4 手動検証ワークフロー](../docs/decisions/0373-gpui-android-m4-parallel-distribution-decision.md)
 - [ADR-0372: GPUI Android の並行開発ワークスペース（M1〜M4）](../docs/decisions/0372-gpui-android-parallel-workspace.md)
 - [ADR-0370: GPUI の Android アプリ化評価（後継済み）](../docs/decisions/0370-gpui-android-evaluation.md)
 - [ADR-0352: Android アプリ版を Tauri 2 の Android target として追加](../docs/decisions/0352-android-app.md)
+- [`.github/workflows/gpui-android-apk.yml`](../.github/workflows/gpui-android-apk.yml)
 - [gpui-pre-mobile (crates.io)](https://crates.io/crates/gpui-pre-mobile)
 - [gpui-mobile (crates.io)](https://crates.io/crates/gpui-mobile)

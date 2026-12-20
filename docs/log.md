@@ -4,6 +4,9 @@
 
 - GPUI Android 並行開発の M1 として、ADR-0370 を後継する ADR-0372 を追加し、
   `gpui-android/` 独立ワークスペース（`com.openrustbooks.gpui`）と専用 CI を整備。
+- GPUI Android の M4 として並行配布評価 ADR-0373 を追加し、Tauri 2 Android
+  （`com.openrustbooks.app`）を本番リリース正として維持しつつ、`com.openrustbooks.gpui` を
+  手動 `workflow_dispatch` 検証ワークフロー（`gpui-android-apk.yml`）の並行実験枠として継続。
 
 ## 2026-12-18
 

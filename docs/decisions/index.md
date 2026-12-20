@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 372 件）。
+openrustbooks の ADR 一覧（全 373 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -749,3 +749,6 @@ openrustbooks の ADR 一覧（全 372 件）。
 - [ADR-0372: GPUI Android を独立ワークスペースとして並行開発する（M1〜M4）](0372-gpui-android-parallel-workspace.md)
   - status: accepted — Tauri 2 Android（`com.openrustbooks.app`）を継続しつつ、
     `com.openrustbooks.gpui` の独立 workspace で M1 雛形・adapter 境界・専用 CI を整備し M2〜M4 を計画する。
+- [ADR-0373: GPUI Android の並行配布評価と M4 手動検証ワークフロー](0373-gpui-android-m4-parallel-distribution-decision.md)
+  - status: accepted — Tauri 2 Android（`com.openrustbooks.app`）を本番リリース正として維持し、
+    GPUI Android（`com.openrustbooks.gpui`）を手動 `workflow_dispatch` 検証枠の並行実験として継続する。
