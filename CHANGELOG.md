@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/Seduce0068/openrustbooks/compare/v0.4.2...v0.5.0) (2026-12-20)
+
+
+### Features
+
+* add batch and scheduled novel fetch and manual app update check ([#83](https://github.com/Seduce0068/openrustbooks/issues/83)) ([62d029f](https://github.com/Seduce0068/openrustbooks/commit/62d029f7cae7f606847bc9e5ed280434980ab446))
+* **gpui-android:** add M1 independent workspace scaffold and CI ([#81](https://github.com/Seduce0068/openrustbooks/issues/81)) ([6977523](https://github.com/Seduce0068/openrustbooks/commit/697752327fb29bc6970410f8b6f6aa12fc8566c8))
+
 ## [0.4.2](https://github.com/Seduce0068/openrustbooks/compare/v0.4.1...v0.4.2) (2026-12-20)
 
 
