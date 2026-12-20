@@ -498,13 +498,41 @@ fn apply_env_max_retries(config: &mut AppConfig, raw: Option<String>) {
     }
 }
 
+/// モバイルの setup から注入される設定ディレクトリの上書き値。
+#[cfg(not(target_arch = "wasm32"))]
+static CONFIG_DIR_OVERRIDE: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// Tauri の `app.path().app_config_dir()` で解決した設定ディレクトリを注入する。
+///
+/// Android では `directories::ProjectDirs::from` が `None` を返すため、
+/// デスクトップ既存挙動を維持しつつモバイルの setup から明示的に差し替える。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_config_dir_override(path: impl Into<PathBuf>) {
+    let path = path.into();
+    let mut slot = CONFIG_DIR_OVERRIDE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = Some(path);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_config_dir_path(override_dir: Option<PathBuf>) -> Option<PathBuf> {
+    override_dir.or_else(|| {
+        directories::ProjectDirs::from("com", "openrustbooks", "openrustbooks")
+            .map(|dirs| dirs.config_dir().to_path_buf())
+    })
+}
+
 /// 設定ディレクトリのパス（native のみ）。
 ///
 /// `load()` / `save()` / バックアップ退避で同じ場所を参照するための単一情報源。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn config_dir_path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("com", "openrustbooks", "openrustbooks")
-        .map(|dirs| dirs.config_dir().to_path_buf())
+    let override_dir = CONFIG_DIR_OVERRIDE
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    resolve_config_dir_path(override_dir)
 }
 
 /// 設定ファイルのパス（native のみ）。
@@ -1522,6 +1550,16 @@ mod tests {
             let dir = config_dir_path().expect("native では config ディレクトリが解決できる");
             let file = config_file_path().expect("native では config ファイルが解決できる");
             assert_eq!(file, dir.join("config.toml"));
+        }
+
+        #[test]
+        fn config_dir_override_takes_precedence() {
+            let synthetic = PathBuf::from("/tmp/openrustbooks-config-override-test");
+            assert_eq!(
+                resolve_config_dir_path(Some(synthetic.clone())),
+                Some(synthetic)
+            );
+            assert!(resolve_config_dir_path(None).is_some());
         }
 
         /// 退避先は元ファイルが 0644 でも 0600 に締められること（R4 high）。

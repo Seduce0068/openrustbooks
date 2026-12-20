@@ -116,6 +116,11 @@ pub fn try_run() -> tauri::Result<()> {
     // the only logger for this desktop application.
     with_wdio_plugins(build_app())
         .setup(|app| {
+            // Android では ProjectDirs が None になるため、Tauri のアプリパスを
+            // 設定層へ注入する。デスクトップは従来の ProjectDirs 経路を維持する。
+            #[cfg(mobile)]
+            openrustbooks_core::config::set_config_dir_override(app.path().app_config_dir()?);
+
             // Load configuration（読み込み失敗は報告・退避し、保存を拒否する）
             let (config, config_load_failed) = load_config_on_startup();
 
@@ -125,6 +130,8 @@ pub fn try_run() -> tauri::Result<()> {
             } else {
                 AppState::new(config)
             };
+            #[cfg(mobile)]
+            let state = state.with_data_dir(app.path().app_data_dir()?);
             app.manage(Arc::new(state));
 
             // Setup main window
@@ -175,9 +182,12 @@ pub fn try_run() -> tauri::Result<()> {
             commands::config::update_config_patch,
             commands::config::clear_secrets,
             commands::config::set_openai_api_key,
-            // Window commands
+            // Window commands（デスクトップ専用）
+            #[cfg(not(mobile))]
             commands::window::close_window,
+            #[cfg(not(mobile))]
             commands::window::set_title,
+            #[cfg(not(mobile))]
             commands::window::get_window_state,
             // Web novel commands
             commands::web_novel::fetch_web_novel_from_url,

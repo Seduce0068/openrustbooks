@@ -25,6 +25,11 @@ use super::reader_interaction::ReaderNavigationHandlers;
 use super::reader_state::{ReaderRuntime, ReaderSignals};
 use crate::storage::RenderChapter;
 
+/// confirm の結果が `Some(true)` のときだけ操作を許可する（fail-closed）。
+pub(crate) fn confirmation_allows_action(confirmed: Option<bool>) -> bool {
+    confirmed == Some(true)
+}
+
 /// 表示設定・データ管理・キーボード操作のハンドラー。
 pub(crate) struct ReaderControlsHandlers {
     pub(crate) on_font_smaller: Rc<dyn Fn(web_sys::MouseEvent)>,
@@ -433,7 +438,7 @@ pub(crate) fn build_controls_handlers(
     };
     let on_clear_data: Rc<dyn Fn(web_sys::MouseEvent)> = Rc::new(move |_: web_sys::MouseEvent| {
         // confirm が使える環境ではキャンセルを尊重する。window が無い / confirm が
-        // 例外を投げる環境では None となり、既存どおり削除する（fail-safe）。
+        // 例外を投げる環境では None となり、削除を実行しない（fail-closed）。
         let confirmed = (|| {
             web_sys::window()?
                     .confirm_with_message(
@@ -441,7 +446,7 @@ pub(crate) fn build_controls_handlers(
                     )
                     .ok()
         })();
-        if confirmed == Some(false) {
+        if !confirmation_allows_action(confirmed) {
             return;
         }
         let (removed, failed) = clear_reading_positions();
@@ -488,7 +493,7 @@ pub(crate) fn build_controls_handlers(
             return;
         }
         // confirm が使える環境ではキャンセルを尊重する。window が無い / confirm が
-        // 例外を投げる環境では None となり、既存どおり取り込む（fail-safe）。
+        // 例外を投げる環境では None となり、取り込みを実行しない（fail-closed）。
         let confirmed = (|| {
             web_sys::window()?
                     .confirm_with_message(
@@ -496,7 +501,7 @@ pub(crate) fn build_controls_handlers(
                     )
                     .ok()
         })();
-        if confirmed == Some(false) {
+        if !confirmation_allows_action(confirmed) {
             return;
         }
         let file_clone = file.clone();
@@ -688,5 +693,17 @@ pub(crate) fn build_controls_handlers(
         help_dialog,
         on_help_click,
         key_handler,
+    }
+}
+
+#[cfg(test)]
+mod confirmation_tests {
+    use super::confirmation_allows_action;
+
+    #[test]
+    fn confirmation_is_fail_closed_without_explicit_true() {
+        assert!(confirmation_allows_action(Some(true)));
+        assert!(!confirmation_allows_action(Some(false)));
+        assert!(!confirmation_allows_action(None));
     }
 }

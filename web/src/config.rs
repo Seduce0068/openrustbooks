@@ -120,51 +120,97 @@ pub(crate) struct SettingsReaderView {
     pub(crate) remember_position: bool,
 }
 
+/// Tauri IPC の共通呼び出し失敗種別。
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) enum TauriInvokeError {
+    /// `window.__TAURI_INTERNALS__` / `window.__TAURI__.core` のどちらも無い。
+    Unavailable,
+    /// invoke 関数の同期呼び出しまたは Promise 変換に失敗した。
+    Dispatch,
+    /// Promise が reject した（reason は呼び出し側で固定変換する）。
+    Rejected(JsValue),
+}
+
+/// `window.__TAURI_INTERNALS__.invoke` を優先し、
+/// `window.__TAURI__.core.invoke` へフォールバックする共通ヘルパー。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn resolve_tauri_invoke() -> Option<(JsValue, js_sys::Function)> {
+    let window = web_sys::window()?;
+    let window_js: JsValue = window.into();
+
+    if let Ok(internals) =
+        js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI_INTERNALS__"))
+        && !internals.is_undefined()
+        && !internals.is_null()
+        && let Ok(invoke_val) = js_sys::Reflect::get(&internals, &JsValue::from_str("invoke"))
+        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
+    {
+        return Some((internals, invoke_fn));
+    }
+
+    if let Ok(tauri) = js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI__"))
+        && !tauri.is_undefined()
+        && !tauri.is_null()
+        && let Ok(core) = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
+        && !core.is_undefined()
+        && !core.is_null()
+        && let Ok(invoke_val) = js_sys::Reflect::get(&core, &JsValue::from_str("invoke"))
+        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
+    {
+        return Some((core, invoke_fn));
+    }
+
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resolve_tauri_invoke() -> Option<(JsValue, js_sys::Function)> {
+    None
+}
+
+/// Tauri IPC が利用可能か（ブラウザ単体・native test では false）。
+pub(crate) fn is_tauri_runtime() -> bool {
+    resolve_tauri_invoke().is_some()
+}
+
+/// Tauri command を共通経路で呼び出し、生の応答 JsValue を返す。
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn invoke_tauri_command(
+    command: &str,
+    args: &JsValue,
+) -> Result<JsValue, TauriInvokeError> {
+    let (receiver, invoke_fn) = resolve_tauri_invoke().ok_or(TauriInvokeError::Unavailable)?;
+    let promise_val = invoke_fn
+        .call2(&receiver, &JsValue::from_str(command), args)
+        .map_err(|_| TauriInvokeError::Dispatch)?;
+    let promise: js_sys::Promise = promise_val
+        .dyn_into()
+        .map_err(|_| TauriInvokeError::Dispatch)?;
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map_err(TauriInvokeError::Rejected)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn invoke_tauri_command(
+    _command: &str,
+    _args: &JsValue,
+) -> Result<JsValue, TauriInvokeError> {
+    Err(TauriInvokeError::Unavailable)
+}
+
 /// Tauri command（設定の読み取り・更新）呼び出し用。
 /// reject から `code` のみを取り出して `CommandError` に変換する。
 pub(crate) async fn invoke_update(command: &str, args: &JsValue) -> Result<JsValue, CommandError> {
-    let window = web_sys::window().ok_or_else(|| CommandError {
-        code: "desktop only".to_string(),
-    })?;
-    let window: JsValue = window.into();
-    let tauri = js_sys::Reflect::get(&window, &JsValue::from_str("__TAURI__")).map_err(|_| {
-        CommandError {
-            code: "desktop only".to_string(),
-        }
-    })?;
-    if tauri.is_undefined() || tauri.is_null() {
-        return Err(CommandError {
-            code: "desktop only".to_string(),
-        });
-    }
-    let core =
-        js_sys::Reflect::get(&tauri, &JsValue::from_str("core")).map_err(|_| CommandError {
-            code: "desktop only".to_string(),
-        })?;
-    if core.is_undefined() || core.is_null() {
-        return Err(CommandError {
-            code: "desktop only".to_string(),
-        });
-    }
-    let invoke_fn =
-        js_sys::Reflect::get(&core, &JsValue::from_str("invoke")).map_err(|_| CommandError {
-            code: "desktop only".to_string(),
-        })?;
-    let invoke_fn: js_sys::Function = invoke_fn.dyn_into().map_err(|_| CommandError {
-        code: "desktop only".to_string(),
-    })?;
-    let promise = invoke_fn
-        .call2(&core, &JsValue::from_str(command), args)
-        .map_err(|_| CommandError {
-            code: "desktop only".to_string(),
-        })?;
-    let promise: js_sys::Promise = promise.dyn_into().map_err(|_| CommandError {
-        code: "desktop only".to_string(),
-    })?;
-    wasm_bindgen_futures::JsFuture::from(promise)
+    invoke_tauri_command(command, args)
         .await
-        .map_err(|reason| CommandError {
-            code: command_error_code(&reason),
+        .map_err(|error| match error {
+            TauriInvokeError::Unavailable | TauriInvokeError::Dispatch => CommandError {
+                code: "desktop only".to_string(),
+            },
+            TauriInvokeError::Rejected(reason) => CommandError {
+                code: command_error_code(&reason),
+            },
         })
 }
 

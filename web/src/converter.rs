@@ -124,15 +124,17 @@ pub(crate) fn read_selected_local_file(
     use wasm_bindgen::closure::Closure;
     let callback: std::rc::Rc<dyn Fn(Result<(String, String), &'static str>)> =
         std::rc::Rc::new(callback);
-    let input = event
+    let Some(input) = event
         .target()
-        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok());
-    let Some(file) = input
-        .and_then(|input| input.files())
-        .and_then(|list| list.item(0))
+        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
     else {
         return;
     };
+    let Some(file) = input.files().and_then(|list| list.item(0)) else {
+        input.set_value("");
+        return;
+    };
+    input.set_value("");
     if local_file_exceeds_limit(file.size()) {
         callback(Err(LOCAL_NOVEL_FILE_TOO_LARGE_MESSAGE));
         return;
@@ -145,7 +147,12 @@ pub(crate) fn read_selected_local_file(
     let reader_for_load = reader.clone();
     let name_for_load = filename.clone();
     let callback_for_load = std::rc::Rc::clone(&callback);
+    let completed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completed_for_load = std::rc::Rc::clone(&completed);
     let onload = Closure::once_into_js(move || {
+        if completed_for_load.replace(true) {
+            return;
+        }
         let raw = reader_for_load
             .result()
             .ok()
@@ -154,7 +161,16 @@ pub(crate) fn read_selected_local_file(
         callback_for_load(Ok((name_for_load, raw)));
     });
     reader.set_onload(Some(onload.unchecked_ref()));
-    if reader.read_as_text(&file).is_err() {
+    let callback_for_error = std::rc::Rc::clone(&callback);
+    let completed_for_error = std::rc::Rc::clone(&completed);
+    let onerror = Closure::once_into_js(move || {
+        if completed_for_error.replace(true) {
+            return;
+        }
+        callback_for_error(Err(LOCAL_NOVEL_FILE_READ_ERROR_MESSAGE));
+    });
+    reader.set_onerror(Some(onerror.unchecked_ref()));
+    if reader.read_as_text(&file).is_err() && !completed.replace(true) {
         callback(Err(LOCAL_NOVEL_FILE_READ_ERROR_MESSAGE));
     }
 }
@@ -194,8 +210,19 @@ pub(crate) fn download_local_epub(filename: &str, bytes: &[u8]) -> bool {
     };
     let _ = anchor.set_attribute("href", &url);
     let _ = anchor.set_attribute("download", filename);
+    let Some(body) = document.body() else {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return false;
+    };
+    if body.append_child(&anchor).is_err() {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return false;
+    }
     if let Some(element) = anchor.dyn_ref::<web_sys::HtmlElement>() {
         element.click();
+    }
+    if let Some(parent) = anchor.parent_node() {
+        let _ = parent.remove_child(&anchor);
     }
     let url_for_cleanup = url.clone();
     let callback = Closure::once_into_js(move || {

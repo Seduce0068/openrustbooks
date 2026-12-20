@@ -583,6 +583,7 @@ pub(crate) fn build_file_handlers(
                 file,
                 stable_position_key: None,
             });
+            input.set_value("");
         })
     };
 

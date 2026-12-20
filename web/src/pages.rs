@@ -234,8 +234,10 @@ pub(crate) fn AboutPage() -> impl IntoView {
                         >
                             {move || app_update_status.get()}
                         </p>
-                        <Show when=move || app_update_browser_only>
+                        <Show when=move || app_update_browser_only && !app_update_browser_guide.get()>
                             <p>"ブラウザ単独環境ではアプリ内のアップデート確認は利用できません。GitHub Releases ページで最新版を確認してください。"</p>
+                        </Show>
+                        <Show when=move || app_update_browser_only>
                             <p>
                                 <a
                                     href=crate::app_update::GITHUB_RELEASES_URL
