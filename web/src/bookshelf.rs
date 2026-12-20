@@ -8,9 +8,10 @@ use crate::converter::{event_input_value, set_pending_local_epub_with_position_k
 use crate::converter::{local_file_title, web_novel_filename};
 use crate::storage_bookshelf::{
     BackupImportLimit, BookshelfItem, BookshelfSortOrder, BookshelfViewMode, add_tag_to_item,
-    assign_stable_position_key_if_missing, bookshelf_position_key, cache_bookshelf_epub,
-    collect_all_tags, filter_and_sort_bookshelf, get_cached_bookshelf_epub,
-    has_cached_bookshelf_epub, load_backup_import_limit, load_bookshelf, load_bookshelf_view_mode,
+    assign_stable_position_key_if_missing, bookshelf_page_bounds, bookshelf_page_count,
+    bookshelf_position_key, cache_bookshelf_epub, clamp_bookshelf_page, collect_all_tags,
+    filter_and_sort_bookshelf, get_cached_bookshelf_epub, has_cached_bookshelf_epub,
+    load_backup_import_limit, load_bookshelf, load_bookshelf_view_mode,
     remove_cached_bookshelf_epub, remove_tag_from_item, save_backup_import_limit, save_bookshelf,
     save_bookshelf_view_mode, validate_web_novel_url_input,
 };
@@ -840,6 +841,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
     let (favorites_only, set_favorites_only) = signal(false);
     let (active_tag, set_active_tag) = signal::<Option<String>>(None);
     let (sort_order, set_sort_order) = signal(BookshelfSortOrder::Recent);
+    let (page, set_page) = signal(0_usize);
     let (status, set_status) = signal(BookshelfStatus::default());
     let (import_busy, set_import_busy) = signal(false);
     let (url_input, set_url_input) = signal(String::new());
@@ -857,6 +859,22 @@ pub(crate) fn Bookshelf() -> impl IntoView {
         let tag = active_tag.get();
         let sort = sort_order.get();
         filter_and_sort_bookshelf(&all, &q, fav, tag.as_deref(), sort)
+    });
+    let total_pages = Memo::new(move |_| bookshelf_page_count(filtered_items.get().len()));
+    let current_page =
+        Memo::new(move |_| clamp_bookshelf_page(page.get(), filtered_items.get().len()));
+    let paged_items = Signal::derive(move || {
+        let all = filtered_items.get();
+        let bounds = bookshelf_page_bounds(current_page.get(), all.len());
+        all[bounds].to_vec()
+    });
+    let page_range_label = Signal::derive(move || {
+        let total = filtered_items.get().len();
+        if total == 0 {
+            return String::new();
+        }
+        let bounds = bookshelf_page_bounds(current_page.get(), total);
+        format!("{}–{} / {} 冊", bounds.start + 1, bounds.end, total)
     });
 
     let toggle_favorite = move |book_id: String| {
@@ -940,6 +958,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
             set_items.set(list);
             if active_tag.get_untracked().as_deref() == Some(tag.as_str()) {
                 set_active_tag.set(None);
+                set_page.set(0);
             }
             set_status.set(BookshelfStatus::ok("タグを削除しました。"));
         }
@@ -970,6 +989,18 @@ pub(crate) fn Bookshelf() -> impl IntoView {
             navigate(&format!("/reader/{book_id}"), Default::default());
         }
     });
+
+    let go_previous_page = move |_| {
+        let current =
+            clamp_bookshelf_page(page.get_untracked(), filtered_items.get_untracked().len());
+        set_page.set(current.saturating_sub(1));
+    };
+    let go_next_page = move |_| {
+        let total = filtered_items.get_untracked().len();
+        let current = clamp_bookshelf_page(page.get_untracked(), total);
+        let last_page = bookshelf_page_count(total).saturating_sub(1);
+        set_page.set((current + 1).min(last_page));
+    };
 
     view! {
         <section id="bookshelf" class="bookshelf" aria-labelledby="bookshelf-heading">
@@ -1106,26 +1137,26 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                     "バックアップ取込（JSON / ZIP）"
                                 }
                             }}
+                            <input
+                                id="bookshelf-backup-import"
+                                class="visually-hidden"
+                                type="file"
+                                accept=".json,.zip,application/json,application/zip"
+                                disabled=move || import_busy.get()
+                                on:change=move |ev| {
+                                    handle_backup_file_selection(
+                                        ev,
+                                        import_limit.get_untracked(),
+                                        import_busy,
+                                        set_import_busy,
+                                        items,
+                                        set_items,
+                                        set_cache_revision,
+                                        set_status,
+                                    )
+                                }
+                            />
                         </label>
-                        <input
-                            id="bookshelf-backup-import"
-                            class="visually-hidden"
-                            type="file"
-                            accept=".json,.zip,application/json,application/zip"
-                            disabled=move || import_busy.get()
-                            on:change=move |ev| {
-                                handle_backup_file_selection(
-                                    ev,
-                                    import_limit.get_untracked(),
-                                    import_busy,
-                                    set_import_busy,
-                                    items,
-                                    set_items,
-                                    set_cache_revision,
-                                    set_status,
-                                )
-                            }
-                        />
                     </div>
                 </div>
             </div>
@@ -1253,7 +1284,10 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                         type="search"
                         placeholder="タイトル・著者・タグで検索"
                         prop:value=move || query.get()
-                        on:input=move |ev| set_query.set(event_input_value(&ev))
+                        on:input=move |ev| {
+                            set_query.set(event_input_value(&ev));
+                            set_page.set(0);
+                        }
                     />
                 </div>
 
@@ -1264,6 +1298,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                     aria-pressed=move || if favorites_only.get() { "true" } else { "false" }
                     on:click=move |_| {
                         set_favorites_only.set(!favorites_only.get_untracked());
+                        set_page.set(0);
                     }
                 >
                     {move || if favorites_only.get() { "★ お気に入りのみ" } else { "☆ お気に入り" }}
@@ -1277,6 +1312,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                         prop:value=move || sort_order.get().as_str()
                         on:change=move |ev| {
                             set_sort_order.set(BookshelfSortOrder::from_str(&event_input_value(&ev)));
+                            set_page.set(0);
                         }
                     >
                         <option value="recent">"最近読んだ順"</option>
@@ -1293,7 +1329,10 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                         type="button"
                         class="bookshelf-tag-chip"
                         aria-pressed=move || if active_tag.get().is_none() { "true" } else { "false" }
-                        on:click=move |_| set_active_tag.set(None)
+                        on:click=move |_| {
+                            set_active_tag.set(None);
+                            set_page.set(0);
+                        }
                     >
                         "すべて"
                     </button>
@@ -1321,6 +1360,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                         } else {
                                             set_active_tag.set(Some(tag_for_click.clone()));
                                         }
+                                        set_page.set(0);
                                     }
                                 >
                                     {tag}
@@ -1355,100 +1395,117 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                         <For
                             each=move || {
                                 let _ = cache_revision.get();
-                                filtered_items.get()
+                                paged_items.get()
                             }
-                            key=|book| {
-                                format!(
-                                    "{}:{}:{}:{}:{}:{}:{}",
-                                    book.id,
-                                    book.favorite,
-                                    book.progress_percent,
-                                    book.chapter_count,
-                                    book.source_url.as_deref().unwrap_or(""),
-                                    has_cached_bookshelf_epub(&book.id),
-                                    book.tags.join(",")
-                                )
-                            }
+                            key=|book| book.id.clone()
                             children=move |book| {
                                 let (new_tag, set_new_tag) = signal(String::new());
-                                let book_id_fav = book.id.clone();
-                                let book_id_open = book.id.clone();
-                                let book_id_del = book.id.clone();
-                                let book_id_add_tag = book.id.clone();
-                                let book_id_rm_tag = book.id.clone();
-                                let book_id_update = book.id.clone();
-                                let book_id_updating_check = book.id.clone();
-                                let book_title_for_update = book.title.clone();
-                                let book_chapters_for_update = book.chapter_count;
-                                let book_source_url = book.source_url.clone();
-                                let is_favorite = book.favorite;
-                                let progress_pct = book.progress_percent;
-                                let progress_text = format!("{progress_pct}%");
-                                let has_cached = has_cached_bookshelf_epub(&book.id);
-                                let open_label = if has_cached {
-                                    "リーダーで開く"
-                                } else {
-                                    "リーダーを開く"
-                                };
-                                let fav_aria = if is_favorite {
-                                    format!("{} のお気に入りを解除", book.title)
-                                } else {
-                                    format!("{} をお気に入りに登録", book.title)
-                                };
-                                let last_opened = format_last_opened(book.last_opened_at);
-                                let chapter_label = if book.chapter_count > 0 {
-                                    format!("全 {} 章", book.chapter_count)
-                                } else {
-                                    String::new()
-                                };
-                                let tags = book.tags.clone();
+                                let book_id = book.id.clone();
+                                let initial_book = book;
+                                // 安定した ID をキーにし、カード内の表示だけを選択的に更新する。
+                                let card_book = Signal::derive({
+                                    let book_id = book_id.clone();
+                                    move || {
+                                        items
+                                            .get()
+                                            .into_iter()
+                                            .find(|item| item.id == book_id)
+                                            .unwrap_or_else(|| initial_book.clone())
+                                    }
+                                });
+                                let book_id_fav = book_id.clone();
+                                let book_id_open = book_id.clone();
+                                let book_id_del = book_id.clone();
+                                let book_id_add_tag = book_id.clone();
+                                let book_id_rm_tag = book_id.clone();
+                                let book_id_update = book_id.clone();
+                                let book_id_cached = book_id.clone();
+                                let book_data_fav = card_book;
+                                let article_book = card_book;
+                                let book_for_fav = card_book;
+                                let fav_book_pressed = card_book;
+                                let fav_book_label = card_book;
+                                let book_author_show = card_book;
+                                let book_author_text = card_book;
+                                let book_progress_value = card_book;
+                                let book_progress_aria = card_book;
+                                let book_progress_text = card_book;
+                                let book_progress_label = card_book;
+                                let book_meta_time = card_book;
+                                let book_meta_chapters_show = card_book;
+                                let book_meta_chapters_text = card_book;
+                                let book_for_tags = card_book;
+                                let book_for_update_show = card_book;
+                                let book_for_update_click = card_book;
 
                                 view! {
                                     <article
                                         class="bookshelf-card"
-                                        data-favorite=if is_favorite { "true" } else { "false" }
+                                        data-favorite=move || if book_data_fav.get().favorite { "true" } else { "false" }
                                     >
                                         <header class="bookshelf-card-header">
-                                            <h3 class="bookshelf-card-title">{book.title.clone()}</h3>
+                                            <h3 class="bookshelf-card-title">{move || article_book.get().title}</h3>
                                             <button
                                                 type="button"
                                                 class="bookshelf-fav-btn"
-                                                aria-pressed=if is_favorite { "true" } else { "false" }
-                                                aria-label=fav_aria
+                                                aria-pressed=move || if fav_book_pressed.get().favorite { "true" } else { "false" }
+                                                aria-label=move || {
+                                                    let book = fav_book_label.get();
+                                                    if book.favorite {
+                                                        format!("{} のお気に入りを解除", book.title)
+                                                    } else {
+                                                        format!("{} をお気に入りに登録", book.title)
+                                                    }
+                                                }
                                                 on:click=move |_| toggle_favorite(book_id_fav.clone())
                                             >
-                                                <span aria-hidden="true">{if is_favorite { "★" } else { "☆" }}</span>
+                                                <span aria-hidden="true">
+                                                    {move || if book_for_fav.get().favorite { "★" } else { "☆" }}
+                                                </span>
                                             </button>
                                         </header>
 
                                         <div class="bookshelf-card-body">
-                                            {(!book.author.is_empty()).then(|| view! {
-                                                <p class="bookshelf-author">{book.author.clone()}</p>
-                                            })}
+                                            <Show when=move || !book_author_show.get().author.is_empty()>
+                                                <p class="bookshelf-author">
+                                                    {move || book_author_text.get().author}
+                                                </p>
+                                            </Show>
 
                                             <div class="bookshelf-progress-row">
                                                 <progress
                                                     class="bookshelf-progress"
                                                     max="100"
-                                                    value=progress_pct
-                                                    aria-label=format!("読書進捗 {progress_pct}%")
+                                                    value=move || book_progress_value.get().progress_percent.to_string()
+                                                    aria-label=move || {
+                                                        format!("読書進捗 {}%", book_progress_aria.get().progress_percent)
+                                                    }
                                                 >
-                                                    {progress_text.clone()}
+                                                    {move || format!("{}%", book_progress_text.get().progress_percent)}
                                                 </progress>
-                                                <span class="bookshelf-progress-label">{progress_text}</span>
+                                                <span class="bookshelf-progress-label">
+                                                    {move || format!("{}%", book_progress_label.get().progress_percent)}
+                                                </span>
                                             </div>
 
                                             <p class="bookshelf-meta">
-                                                <span>"最終閲覧: " {last_opened}</span>
-                                                {(!chapter_label.is_empty()).then(|| view! {
-                                                    <span>" / " {chapter_label}</span>
-                                                })}
+                                                <span>
+                                                    "最終閲覧: "
+                                                    {move || format_last_opened(book_meta_time.get().last_opened_at)}
+                                                </span>
+                                                <Show when=move || book_meta_chapters_show.get().chapter_count != 0>
+                                                    <span>
+                                                        " / "
+                                                        {move || format!("全 {} 章", book_meta_chapters_text.get().chapter_count)}
+                                                    </span>
+                                                </Show>
                                             </p>
 
                                             <div class="bookshelf-card-tags">
-                                                {tags
-                                                    .into_iter()
-                                                    .map(|tag| {
+                                                <For
+                                                    each=move || book_for_tags.get().tags
+                                                    key=|tag| tag.clone()
+                                                    children=move |tag| {
                                                         let id_for_rm = book_id_rm_tag.clone();
                                                         let tag_for_rm = tag.clone();
                                                         let rm_label = format!("タグ「{tag}」を削除");
@@ -1467,8 +1524,8 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                                 </button>
                                                             </span>
                                                         }
-                                                    })
-                                                    .collect_view()}
+                                                    }
+                                                />
                                             </div>
 
                                             <form
@@ -1502,12 +1559,20 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                 class="btn btn-primary"
                                                 on:click=move |_| open_in_reader.run(book_id_open.clone())
                                             >
-                                                {open_label}
+                                                {move || {
+                                                    let _ = cache_revision.get();
+                                                    if has_cached_bookshelf_epub(&book_id_cached) {
+                                                        "リーダーで開く"
+                                                    } else {
+                                                        "リーダーを開く"
+                                                    }
+                                                }}
                                             </button>
-                                            {book_source_url.map(|src_url| {
-                                                let id_for_click = book_id_update.clone();
-                                                let id_for_busy = book_id_updating_check.clone();
-                                                let title_for_click = book_title_for_update.clone();
+                                            <Show when=move || book_for_update_show.get().source_url.is_some()>
+                                                {
+                                                    let id_for_click = book_id_update.clone();
+                                                    let id_for_busy = book_id_update.clone();
+                                                    let id_for_label = book_id_update.clone();
                                                 view! {
                                                     <button
                                                         type="button"
@@ -1520,11 +1585,15 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                             if updating_book_id.get_untracked().is_some() {
                                                                 return;
                                                             }
+                                                            let book = book_for_update_click.get_untracked();
+                                                            let Some(src_url) = book.source_url else {
+                                                                return;
+                                                            };
                                                             handle_check_book_updates(
                                                                 id_for_click.clone(),
-                                                                src_url.clone(),
-                                                                book_chapters_for_update,
-                                                                title_for_click.clone(),
+                                                                src_url,
+                                                                book.chapter_count,
+                                                                book.title,
                                                                 items,
                                                                 set_items,
                                                                 set_updating_book_id,
@@ -1533,21 +1602,19 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                             );
                                                         }
                                                     >
-                                                        {
-                                                            let id_for_label = book_id_updating_check.clone();
-                                                            move || {
-                                                                if updating_book_id.get().as_deref()
-                                                                    == Some(id_for_label.as_str())
-                                                                {
-                                                                    "確認中…"
-                                                                } else {
-                                                                    "新着確認"
-                                                                }
+                                                        {move || {
+                                                            if updating_book_id.get().as_deref()
+                                                                == Some(id_for_label.as_str())
+                                                            {
+                                                                "確認中…"
+                                                            } else {
+                                                                "新着確認"
                                                             }
-                                                        }
+                                                        }}
                                                     </button>
                                                 }
-                                            })}
+                                                }
+                                            </Show>
                                             <button
                                                 type="button"
                                                 class="btn btn-secondary"
@@ -1563,6 +1630,36 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                     </div>
                 </Show>
             </div>
+            <Show when=move || total_pages.get() != 1>
+                <nav class="bookshelf-pagination" aria-label="本棚のページ送り">
+                    <button
+                        id="bookshelf-page-prev"
+                        type="button"
+                        class="btn btn-secondary"
+                        disabled=move || current_page.get() == 0
+                        on:click=go_previous_page
+                    >
+                        "前へ"
+                    </button>
+                    <span id="bookshelf-page-info" class="bookshelf-page-info" aria-live="polite">
+                        {move || format!(
+                            "{} / {} ページ（{}）",
+                            current_page.get() + 1,
+                            total_pages.get(),
+                            page_range_label.get()
+                        )}
+                    </span>
+                    <button
+                        id="bookshelf-page-next"
+                        type="button"
+                        class="btn btn-secondary"
+                        disabled=move || current_page.get() + 1 == total_pages.get()
+                        on:click=go_next_page
+                    >
+                        "次へ"
+                    </button>
+                </nav>
+            </Show>
         </section>
     }
 }

@@ -121,9 +121,63 @@ pub(crate) fn scroll_content_to_top() {
     element.set_scroll_left(0);
 }
 
+/// 章フィルター文字列から 1 始まりの章番号（例: `120` / `#120`）を取り出す。
+/// 数字のみを章番号として扱い、0 や桁以外を含む文字列はタイトル検索へ回す。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn parse_chapter_number_filter(raw: &str) -> Option<usize> {
+    let trimmed = raw.trim();
+    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed).trim();
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<usize>().ok().filter(|number| *number > 0)
+}
+
+/// 章フィルターが章タイトルの部分一致または章番号（1 始まり）に一致するか返す。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn chapter_matches_filter(index: usize, title: &str, raw_filter: &str) -> bool {
+    let trimmed = raw_filter.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if let Some(number) = parse_chapter_number_filter(trimmed)
+        && index.saturating_add(1) == number
+    {
+        return true;
+    }
+    let query = trimmed.trim_start_matches('#').to_lowercase();
+    !query.is_empty() && title.to_lowercase().contains(&query)
+}
+
+/// フィルターに一致する最初の章インデックスを返す。章番号の完全一致を優先する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn find_chapter_by_filter(
+    chapters: &[(usize, String, Option<String>)],
+    raw_filter: &str,
+) -> Option<usize> {
+    let trimmed = raw_filter.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(number) = parse_chapter_number_filter(trimmed)
+        && let Some((index, _, _)) = chapters
+            .iter()
+            .find(|(index, _, _)| index.saturating_add(1) == number)
+    {
+        return Some(*index);
+    }
+    chapters
+        .iter()
+        .find(|(index, title, _)| chapter_matches_filter(*index, title, trimmed))
+        .map(|(index, _, _)| *index)
+}
+
 #[cfg(test)]
 mod epub_link_safety_tests {
-    use super::{decode_fragment, fragment_scroll_target, has_external_scheme};
+    use super::{
+        chapter_matches_filter, decode_fragment, find_chapter_by_filter, fragment_scroll_target,
+        has_external_scheme, parse_chapter_number_filter,
+    };
 
     #[test]
     fn scheme_detection_matches_core_rules() {
@@ -212,5 +266,45 @@ mod epub_link_safety_tests {
         assert_eq!(fragment_scroll_target(42, f64::NAN, 10.0), 42);
         assert_eq!(fragment_scroll_target(42, 10.0, f64::INFINITY), 42);
         assert_eq!(fragment_scroll_target(42, -f64::MAX, f64::MAX), 42);
+    }
+
+    #[test]
+    fn chapter_filter_parses_optional_hash_and_rejects_non_numbers() {
+        assert_eq!(parse_chapter_number_filter("120"), Some(120));
+        assert_eq!(parse_chapter_number_filter(" #120 "), Some(120));
+        assert_eq!(parse_chapter_number_filter("#007"), Some(7));
+        for value in ["", "0", "#0", "120a", "chapter 120", "#"] {
+            assert_eq!(
+                parse_chapter_number_filter(value),
+                None,
+                "数値として扱わない入力: {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn chapter_filter_matches_title_and_number() {
+        assert!(chapter_matches_filter(0, "Chapter One", ""));
+        assert!(chapter_matches_filter(0, "Chapter One", "one"));
+        assert!(chapter_matches_filter(119, "Chapter 119", "120"));
+        assert!(chapter_matches_filter(119, "Chapter 119", "#120"));
+        assert!(chapter_matches_filter(119, "第120話", "120"));
+        assert!(!chapter_matches_filter(119, "Chapter 119", "#121"));
+        assert!(!chapter_matches_filter(119, "Chapter 119", "ZZZNOTFOUND"));
+    }
+
+    #[test]
+    fn find_chapter_by_filter_prefers_exact_chapter_number() {
+        let chapters = vec![
+            (0, "Intro 120".to_string(), None),
+            (119, "Chapter 120".to_string(), Some("part".to_string())),
+            (120, "Chapter 121".to_string(), None),
+        ];
+        assert_eq!(find_chapter_by_filter(&chapters, "120"), Some(119));
+        assert_eq!(find_chapter_by_filter(&chapters, "#120"), Some(119));
+        assert_eq!(find_chapter_by_filter(&chapters, "chapter 121"), Some(120));
+        assert_eq!(find_chapter_by_filter(&chapters, "intro"), Some(0));
+        assert_eq!(find_chapter_by_filter(&chapters, "  "), None);
+        assert_eq!(find_chapter_by_filter(&chapters, "missing"), None);
     }
 }

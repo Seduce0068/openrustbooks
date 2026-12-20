@@ -106,7 +106,7 @@ pub(crate) fn HomePage() -> impl IntoView {
                     <a href="/about" title="このアプリについて表示" aria-label="このアプリについて表示">"このアプリについて"</a>
                 </nav>
             </header>
-            <main class="app-main">
+            <main id="main-content" class="app-main" tabindex="-1">
                 <InstallAppButton/>
                 <Bookshelf/>
                 <WebNovelConverter/>
@@ -169,7 +169,7 @@ pub(crate) fn EditorPage() -> impl IntoView {
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>
                 </nav>
             </header>
-            <main class="app-main">
+            <main id="main-content" class="app-main" tabindex="-1">
                 <Editor doc_id=doc_id/>
             </main>
         </div>
@@ -189,7 +189,7 @@ pub(crate) fn ReaderPage() -> impl IntoView {
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>
                 </nav>
             </header>
-            <main class="app-main">
+            <main id="main-content" class="app-main" tabindex="-1">
                 <Reader doc_id=doc_id/>
             </main>
         </div>
@@ -207,7 +207,7 @@ pub(crate) fn SettingsPage() -> impl IntoView {
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>
                 </nav>
             </header>
-            <main class="app-main">
+            <main id="main-content" class="app-main" tabindex="-1">
                 <SettingsForm/>
             </main>
         </div>
@@ -225,7 +225,7 @@ pub(crate) fn AboutPage() -> impl IntoView {
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>
                 </nav>
             </header>
-            <main class="app-main">
+            <main id="main-content" class="app-main" tabindex="-1">
                 <div class="about-content">
                     <h2>"openrustbooks"</h2>
                     <p>"Version: " {env!("CARGO_PKG_VERSION")}</p>

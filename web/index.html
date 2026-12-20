@@ -60,7 +60,7 @@
            通常の a / .btn / label[for] / checkbox / radio も対象に含める。
            checkbox / radio は label で包むか label[for] で参照し、両方を 44px にする。
            本文中の文脈リンク（reader / preview / document）は行の高さを崩さないよう除外。 */
-        :where(button, .btn, a:not(.reader-html a, .document-content a, .preview a), select, textarea, input, [role="button"], label:has(input[type="checkbox"], input[type="radio"]), label[for]) {
+        :where(button, .btn, summary, a:not(.reader-html a, .document-content a, .preview a), select, textarea, input, [role="button"], label:has(input[type="checkbox"], input[type="radio"]), label[for]) {
             min-block-size: var(--target-size);
             min-inline-size: var(--target-size);
         }
@@ -209,6 +209,26 @@
             padding: 0 !important;
             border: 0 !important;
             white-space: nowrap !important;
+        }
+
+        /* キーボード操作時だけ表示するメインコンテンツへのスキップリンク。 */
+        .skip-link {
+            position: fixed;
+            top: var(--spacing-sm);
+            left: var(--spacing-sm);
+            z-index: 1000;
+            padding: var(--spacing-sm) var(--spacing-md);
+            border: 1px solid var(--color-primary);
+            border-radius: var(--radius-sm);
+            background: var(--color-primary);
+            color: var(--color-on-accent);
+            transform: translateY(-200%);
+        }
+
+        .skip-link:focus {
+            outline: 2px solid var(--color-fg);
+            outline-offset: 2px;
+            transform: translateY(0);
         }
 
         .app {
@@ -529,6 +549,9 @@
         }
 
         .reader-advanced-summary {
+            display: flex;
+            align-items: center;
+            min-block-size: var(--target-size);
             padding: var(--spacing-xs) 0;
             color: var(--color-muted);
             font-size: 0.875rem;
@@ -563,6 +586,13 @@
             align-items: center;
             gap: var(--spacing-sm);
             padding-top: var(--spacing-xs);
+        }
+
+        .reader-import-control {
+            display: inline-flex;
+            align-items: center;
+            gap: var(--spacing-xs);
+            min-inline-size: 0;
         }
 
         .reader-focus-exit {
@@ -615,6 +645,15 @@
         /* 非表示の file input が focus されたら、対応する可視ボタンへフォーカス枠を出す。 */
         .reader-toolbar:has(#epub-file:focus-visible) label[for="epub-file"],
         .reader-toolbar:has(#reader-import-file:focus-visible) #reader-import {
+            outline: 2px solid var(--color-primary);
+            outline-offset: 2px;
+        }
+
+        /* 非表示の file input を内包するラベルにも focus-within で同じ枠を出す。 */
+        .reader-toolbar label[for="epub-file"]:focus-within,
+        .reader-advanced-content label[for="reader-import-file"]:focus-within,
+        .reader-import-control:focus-within #reader-import,
+        .bookshelf-import-label:focus-within {
             outline: 2px solid var(--color-primary);
             outline-offset: 2px;
         }
@@ -711,9 +750,12 @@
             display: flex;
             flex-direction: column;
             gap: var(--spacing-xs);
+            max-height: min(60vh, 28rem);
             margin: var(--spacing-sm) 0 0;
             padding: 0;
             list-style: none;
+            overflow-y: auto;
+            overscroll-behavior: contain;
         }
 
         .reader-sidebar[hidden],
@@ -805,6 +847,14 @@
         .reader-container.reader-width-narrow { --reader-max-width: 640px; }
         .reader-container.reader-width-standard { --reader-max-width: 800px; }
         .reader-container.reader-width-wide { --reader-max-width: 1080px; }
+
+        .reader-chapter-nav {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-sm);
+            min-inline-size: 0;
+        }
 
         .reader-container.reader-sepia .reader-toolbar {
             border-bottom-color: #d8cbb0;
@@ -961,7 +1011,7 @@
         }
 
         .document-content {
-            max-width: 800px;
+            max-width: var(--reader-max-width, 800px);
             margin: 0 auto;
             font-size: var(--reader-font-size, 1.125rem);
             line-height: var(--reader-line-height, 1.8);
@@ -1115,6 +1165,11 @@
 
         /* Responsive */
         @media (max-width: 768px) {
+            :root {
+                /* モバイル幅ではタッチ操作しやすい 44px 以上を確保する。 */
+                --target-size: 44px;
+            }
+
             .editor-container {
                 grid-template-columns: 1fr;
             }
@@ -1130,12 +1185,24 @@
 
             .reader-sidebar {
                 flex: none;
+                max-height: min(60dvh, 26rem);
+                padding: var(--spacing-xs) var(--spacing-md);
                 border-right: none;
                 border-bottom: 1px solid var(--color-border);
+                overflow-y: auto;
             }
 
-            .reader-cover {
-                max-height: 160px;
+            /* 初期表示で本文が画面上部から読めるよう、モバイルでは表紙を脇へ退ける。 */
+            .reader-sidebar .reader-cover {
+                display: none;
+            }
+
+            .reader-toc {
+                margin-top: 0;
+            }
+
+            .reader-toc-list {
+                max-height: min(50vh, 20rem);
             }
         }
 
@@ -1158,13 +1225,68 @@
             }
 
             .reader-chapter-select {
-                min-width: 0;
+                min-width: var(--target-size);
+                min-inline-size: var(--target-size);
                 flex: 1 1 8rem;
             }
 
             .reader-chapter-title {
                 flex: 1 1 100%;
                 margin-left: 0;
+            }
+
+            .reader-toolbar {
+                gap: var(--spacing-xs);
+                padding: var(--spacing-xs);
+            }
+
+            .reader-toolbar > * {
+                max-inline-size: 100%;
+            }
+
+            .reader-chapter-nav {
+                display: grid;
+                grid-template-columns: auto minmax(0, 1fr) auto;
+                align-items: center;
+                gap: var(--spacing-xs);
+                flex: 1 1 100%;
+                width: 100%;
+            }
+
+            .reader-chapter-nav .reader-chapter-prev {
+                grid-column: 1;
+                grid-row: 1;
+            }
+
+            .reader-chapter-nav .reader-chapter-filter {
+                grid-column: 2;
+                grid-row: 1;
+                width: 100%;
+                min-width: var(--target-size);
+                min-inline-size: var(--target-size);
+                max-width: none;
+            }
+
+            .reader-chapter-nav .reader-chapter-next {
+                grid-column: 3;
+                grid-row: 1;
+            }
+
+            .reader-chapter-nav #reader-chapter-select,
+            .reader-chapter-nav #reader-landmarks {
+                grid-column: 1 / -1;
+                width: 100%;
+                min-width: var(--target-size);
+                min-inline-size: var(--target-size);
+                max-width: none;
+            }
+
+            .reader-chapter-nav #reader-chapter-select {
+                grid-row: 2;
+            }
+
+            .reader-chapter-nav #reader-landmarks {
+                grid-row: 3;
             }
 
             .editor-container,
@@ -1215,6 +1337,9 @@
         }
 
         .web-novel-converter summary {
+            display: flex;
+            align-items: center;
+            min-block-size: var(--target-size);
             cursor: pointer;
             font-weight: 600;
         }
@@ -1364,7 +1489,7 @@
             gap: var(--spacing-xs);
             font-size: 0.875rem;
             color: var(--color-muted);
-            min-inline-size: 0;
+            min-inline-size: var(--target-size);
         }
 
         .bookshelf-import-limit-select,
@@ -1490,14 +1615,21 @@
 
         .bookshelf-tags-bar {
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             gap: var(--spacing-xs);
             margin-bottom: var(--spacing-md);
+            padding-bottom: var(--spacing-xs);
+            overflow-x: auto;
+            overscroll-behavior-inline: contain;
+            scrollbar-width: thin;
+            -webkit-overflow-scrolling: touch;
         }
 
         .bookshelf-tag-chip {
             display: inline-flex;
             align-items: center;
+            flex: 0 0 auto;
+            white-space: nowrap;
             padding: 0.25rem 0.75rem;
             border: 1px solid var(--color-border);
             border-radius: 999px;
@@ -1734,9 +1866,11 @@
 
         .bookshelf-card-tags {
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             gap: var(--spacing-xs);
             margin-top: var(--spacing-xs);
+            overflow-x: auto;
+            scrollbar-width: thin;
         }
 
         .bookshelf-tag-pill {
@@ -1801,27 +1935,102 @@
             justify-content: center;
         }
 
-        /* リスト表示のワイドコンテナ適応 */
-        @container bookshelf (inline-size >= 42rem) {
-            .bookshelf-grid-shell[data-view="list"] .bookshelf-card {
-                display: grid;
-                grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) auto;
-                align-items: center;
-                gap: var(--spacing-md);
-            }
+        .bookshelf-pagination {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: var(--spacing-sm);
+            margin-top: var(--spacing-md);
+        }
 
-            .bookshelf-grid-shell[data-view="list"] .bookshelf-card-actions {
-                margin-top: 0;
-                padding-top: 0;
-                border-top: none;
-                flex-direction: column;
-                min-inline-size: 9rem;
-            }
+        .bookshelf-page-info {
+            min-inline-size: 0;
+            color: var(--color-muted);
+            font-size: 0.875rem;
+            font-variant-numeric: tabular-nums;
+            text-align: center;
+        }
+
+        /* リスト表示は幅に依存せず、カードより短い横並びの行にする。 */
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-grid {
+            gap: var(--spacing-xs);
+        }
+
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-card {
+            display: grid;
+            grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) auto;
+            grid-template-areas: "header body actions";
+            align-items: center;
+            gap: var(--spacing-xs) var(--spacing-md);
+            padding: var(--spacing-sm) var(--spacing-md);
+        }
+
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-card-header {
+            grid-area: header;
+        }
+
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-card-title {
+            font-size: 1rem;
+        }
+
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-card-body {
+            grid-area: body;
+            flex-direction: row;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-xs) var(--spacing-sm);
+        }
+
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-card-tags {
+            margin-top: 0;
+        }
+
+        .bookshelf-grid-shell[data-view="list"] .bookshelf-card-actions {
+            grid-area: actions;
+            margin-top: 0;
+            padding-top: 0;
+            border-top: none;
+            flex-direction: column;
+            min-inline-size: 8rem;
         }
 
         @media (max-width: 480px) {
             .bookshelf {
                 padding: var(--spacing-md);
+            }
+
+            .bookshelf-card {
+                gap: var(--spacing-xs);
+                padding: var(--spacing-sm);
+            }
+
+            .bookshelf-card-title {
+                font-size: 1rem;
+            }
+
+            .bookshelf-card-body {
+                gap: 2px;
+            }
+
+            .bookshelf-grid-shell[data-view="list"] .bookshelf-card {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-areas:
+                    "header"
+                    "body"
+                    "actions";
+                padding: var(--spacing-sm);
+            }
+
+            .bookshelf-grid-shell[data-view="list"] .bookshelf-card-actions {
+                flex-direction: row;
+                flex-wrap: wrap;
+                min-inline-size: 0;
+                gap: var(--spacing-xs);
+            }
+
+            .bookshelf-grid-shell[data-view="list"] .bookshelf-tag-form {
+                display: none;
             }
 
             .bookshelf-header-actions,
@@ -1836,7 +2045,7 @@
 
             .bookshelf-import-limit-select {
                 flex: 1 1 auto;
-                min-inline-size: 0;
+                min-inline-size: var(--target-size);
             }
 
             .bookshelf-import-label {
