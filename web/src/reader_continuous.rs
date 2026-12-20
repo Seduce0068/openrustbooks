@@ -654,4 +654,35 @@ mod continuous_scroll_tests {
             0
         );
     }
+
+    #[test]
+    fn vertical_rl_progress_matches_measured_zero_to_negative_scroll_range() {
+        // vertical-rl をスクロールコンテナへ適用した場合の実測:
+        // 冒頭（右端）scrollLeft=0、末尾（左端）scrollLeft=-scrollable。
+        assert_eq!(remaining_scroll_distance(0.0, 1000.0, 500.0), 500.0);
+        assert_eq!(remaining_scroll_distance(-250.0, 1000.0, 500.0), 250.0);
+        assert_eq!(remaining_scroll_distance(-500.0, 1000.0, 500.0), 0.0);
+        assert!(near_scroll_end(-450.0, 1000.0, 500.0, 100.0));
+        assert!(!near_scroll_end(-399.0, 1000.0, 500.0, 100.0));
+
+        let span = ContinuousSectionSpan {
+            chapter_index: 0,
+            start: -500.0,
+            end: 0.0,
+        };
+        assert_eq!(
+            continuous_chapter_fraction(0.0, span.start, span.end, true),
+            0.0
+        );
+        assert_eq!(
+            continuous_chapter_fraction(-250.0, span.start, span.end, true),
+            0.5
+        );
+        assert_eq!(
+            continuous_chapter_fraction(-500.0, span.start, span.end, true),
+            1.0
+        );
+        assert_eq!(continuous_progress_percent(0, 2, 0.5), 25);
+        assert_eq!(continuous_progress_percent(1, 2, 1.0), 100);
+    }
 }

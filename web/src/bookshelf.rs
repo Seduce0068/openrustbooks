@@ -2020,7 +2020,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                         data-favorite=move || if book_data_fav.get().favorite { "true" } else { "false" }
                                     >
                                         <header class="bookshelf-card-header">
-                                            <h3 class="bookshelf-card-title">{move || article_book.get().title}</h3>
+                                            <h3 class="bookshelf-card-title" title=move || article_book.get().title>{move || article_book.get().title}</h3>
                                             <button
                                                 type="button"
                                                 class="bookshelf-fav-btn"

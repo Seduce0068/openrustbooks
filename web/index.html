@@ -565,14 +565,26 @@
             height: calc(100dvh - 200px);
         }
 
+        .reader-page .app-main {
+            padding-top: var(--spacing-xs);
+            padding-bottom: var(--spacing-xs);
+        }
+
+        .reader-page .reader-container {
+            height: calc(100dvh - 88px);
+        }
+
         .reader-toolbar {
             display: flex;
             align-items: center;
-            gap: var(--spacing-sm);
-            padding: var(--spacing-sm);
+            gap: var(--spacing-xs);
+            padding: var(--spacing-xs);
             border-bottom: 1px solid var(--color-border);
             background: var(--color-secondary);
             flex-wrap: wrap;
+            flex-shrink: 0;
+            max-height: 50dvh;
+            overflow-y: auto;
         }
 
         .reader-toolbar-primary,
@@ -588,7 +600,7 @@
 
         .reader-advanced-panel {
             flex: 1 1 100%;
-            padding-top: var(--spacing-xs);
+            padding-top: 0;
             border-top: 1px solid var(--color-border);
         }
 
@@ -596,7 +608,7 @@
             display: flex;
             align-items: center;
             min-block-size: var(--target-size);
-            padding: var(--spacing-xs) 0;
+            padding: 0;
             color: var(--color-muted);
             font-size: 0.875rem;
             cursor: pointer;
@@ -608,7 +620,7 @@
             flex-wrap: wrap;
             align-items: center;
             gap: var(--spacing-xs);
-            padding-top: var(--spacing-xs);
+            padding-top: 0;
             border-top: 1px solid var(--color-border);
         }
 
@@ -628,7 +640,7 @@
             display: flex;
             flex-wrap: wrap;
             align-items: center;
-            gap: var(--spacing-sm);
+            gap: var(--spacing-xs);
             padding-top: var(--spacing-xs);
         }
 
@@ -670,15 +682,24 @@
 
         .reader-container.reader-focus .reader-content {
             padding: var(--spacing-lg);
-            padding-top: calc(var(--target-size) + var(--spacing-md) + env(safe-area-inset-top, 0px));
+            padding-right: 3.5rem;
         }
 
         .reader-container.reader-focus .reader-focus-exit {
-            position: fixed;
-            top: max(var(--spacing-sm), env(safe-area-inset-top, 0px));
-            right: max(var(--spacing-sm), env(safe-area-inset-right, 0px));
-            z-index: 200;
+            position: static;
             display: inline-flex;
+            flex: 0 0 auto;
+            align-self: flex-end;
+            padding: var(--spacing-xs) var(--spacing-sm);
+            margin: max(var(--spacing-xs), env(safe-area-inset-top, 0px))
+                    max(var(--spacing-xs), env(safe-area-inset-right, 0px))
+                    var(--spacing-xs)
+                    var(--spacing-xs);
+        }
+
+        .reader-container.reader-focus .reader-body {
+            flex: 1;
+            min-height: 0;
         }
 
         /* display:none にするとキーボード focus で到達できないため、視覚のみ隠す。 */
@@ -709,9 +730,9 @@
         }
 
         .reader-chapter-select {
-            min-width: min(24rem, 45vw);
+            min-width: min(10rem, 24vw);
             max-width: 100%;
-            padding: var(--spacing-xs) var(--spacing-sm);
+            padding: 2px var(--spacing-xs);
             border: 1px solid var(--color-border);
             border-radius: var(--radius-sm);
             background: var(--color-bg);
@@ -720,16 +741,22 @@
         }
 
         .reader-chapter-select.reader-input-short {
-            max-width: 6rem;
+            min-width: 0;
+            width: 5rem;
+            max-width: 5rem;
         }
 
         .reader-chapter-select.reader-input-medium {
-            max-width: 10rem;
+            min-width: 0;
+            width: 8rem;
+            max-width: 8rem;
         }
 
         .reader-chapter-title {
             margin-left: auto;
             min-width: 0;
+            flex: 0 1 auto;
+            max-width: min(18rem, 28vw);
             overflow: hidden;
             color: var(--color-muted);
             font-size: 0.875rem;
@@ -782,12 +809,18 @@
 
         .reader-sidebar {
             flex: 0 0 180px;
+            display: flex;
+            flex-direction: column;
             padding: var(--spacing-md);
-            overflow-y: auto;
+            overflow: hidden;
             border-right: 1px solid var(--color-border);
         }
 
         .reader-toc {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
             margin-top: var(--spacing-md);
         }
 
@@ -799,8 +832,10 @@
         .reader-toc-list {
             display: flex;
             flex-direction: column;
+            flex: 1;
+            min-height: 0;
             gap: var(--spacing-xs);
-            max-height: min(60vh, 28rem);
+            max-height: none;
             margin: var(--spacing-sm) 0 0;
             padding: 0;
             list-style: none;
@@ -938,6 +973,7 @@
         .reader-container.reader-vertical .reader-content {
             overflow-x: auto;
             overflow-y: hidden;
+            writing-mode: vertical-rl;
         }
 
         .reader-container.reader-vertical .reader-html {
@@ -946,6 +982,31 @@
             margin: 0;
             writing-mode: vertical-rl;
             text-orientation: mixed;
+        }
+
+        .reader-container.reader-vertical .reader-html th,
+        .reader-container.reader-vertical .reader-html td {
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
+        .reader-container.reader-vertical .reader-html pre,
+        .reader-container.reader-vertical .reader-html pre code {
+            max-height: 100%;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .reader-container.reader-vertical .reader-html table {
+            max-height: 100%;
+        }
+
+        .reader-container.reader-vertical .reader-html img {
+            max-width: 100%;
+            max-height: 100%;
+            width: auto;
+            height: auto;
+            object-fit: contain;
         }
 
         .reader-container.reader-sepia .reader-search-hit {
@@ -1215,7 +1276,7 @@
         }
 
         /* Responsive */
-        @media (max-width: 768px) {
+        @media (max-width: 768px), (max-height: 540px) {
             :root {
                 /* モバイル幅ではタッチ操作しやすい 44px 以上を確保する。 */
                 --target-size: 44px;
@@ -1231,10 +1292,11 @@
                 justify-content: flex-start;
                 align-items: center;
                 gap: var(--spacing-sm);
-                height: 56px;
-                padding-top: max(var(--spacing-md), env(safe-area-inset-top, 0px));
+                height: auto;
+                min-height: calc(56px + env(safe-area-inset-top, 0px));
+                padding-top: max(var(--spacing-xs), env(safe-area-inset-top, 0px));
                 padding-right: max(var(--spacing-md), env(safe-area-inset-right, 0px));
-                padding-bottom: 0;
+                padding-bottom: var(--spacing-xs);
                 padding-left: max(var(--spacing-md), env(safe-area-inset-left, 0px));
             }
 
@@ -1360,6 +1422,20 @@
                 font-weight: 600;
             }
 
+            .reader-page .app-main {
+                padding-top: var(--spacing-xs);
+                padding-bottom: calc(var(--spacing-xs) + env(safe-area-inset-bottom, 0px));
+            }
+
+            .reader-page .reader-container {
+                height: calc(100dvh - 56px - env(safe-area-inset-top, 0px) - 2 * var(--spacing-xs) - env(safe-area-inset-bottom, 0px));
+                min-height: 0;
+            }
+
+            .reader-page .reader-container.reader-focus {
+                height: 100dvh;
+            }
+
             .reader-body {
                 position: relative;
                 flex-direction: column;
@@ -1373,7 +1449,8 @@
                 position: absolute;
                 inset: 0;
                 z-index: 20;
-                display: block;
+                display: flex;
+                flex-direction: column;
                 width: 100%;
                 height: 100%;
                 max-height: none;
@@ -1418,6 +1495,10 @@
                 min-inline-size: 0;
             }
 
+            .reader-toolbar-extra #reader-advanced-panel {
+                order: -1;
+            }
+
             .reader-container.reader-tools-open .reader-toolbar-extra {
                 display: flex;
             }
@@ -1458,6 +1539,13 @@
 
             .reader-toc-list {
                 max-height: none;
+            }
+
+            .reader-html h1 {
+                margin-top: var(--spacing-md);
+                margin-bottom: var(--spacing-sm);
+                font-size: 1.25rem;
+                line-height: 1.3;
             }
         }
 
@@ -1555,8 +1643,7 @@
             /* モバイルでも .reader-container は確定高さを持ち、
                .reader-content を一貫して単一のスクロールコンテナにする。 */
             .reader-container {
-                height: calc(100dvh - 9rem);
-                min-height: 12rem;
+                min-height: 0;
                 min-inline-size: 0;
             }
 
@@ -2064,6 +2151,7 @@
             line-height: 1.45;
             font-feature-settings: "palt" 1;
             min-inline-size: 0;
+            overflow-wrap: anywhere;
         }
 
         .bookshelf-fav-btn {
@@ -2424,10 +2512,9 @@
             }
 
             .bookshelf-grid-shell[data-view="list"] .bookshelf-card-title {
-                display: -webkit-box;
-                -webkit-box-orient: vertical;
-                -webkit-line-clamp: 2;
-                overflow: hidden;
+                display: block;
+                overflow: visible;
+                overflow-wrap: anywhere;
                 font-size: 0.9375rem;
                 line-height: 1.4;
             }

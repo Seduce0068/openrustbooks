@@ -132,6 +132,54 @@ pub(crate) fn clamp_vertical_scroll_left(
     scroll_left.clamp(-scrollable, scrollable)
 }
 
+/// 縦書きで通常マウスの縦ホイール（`deltaY`）を読み進め方向の
+/// `scrollLeft` 移動へ変換する。
+///
+/// `writing-mode: vertical-rl` のスクロールコンテナは右端（冒頭）が
+/// `scrollLeft == 0` で、読み進めると負方向へ進む。`deltaY > 0` は
+/// 下方向へのホイールなので `scrollLeft` を減らす（右→左）。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn vertical_wheel_scroll_left(
+    current_scroll_left: i32,
+    delta_y: f64,
+    scroll_width: i32,
+    client_width: i32,
+) -> i32 {
+    if !delta_y.is_finite() {
+        return clamp_vertical_scroll_left(current_scroll_left, scroll_width, client_width);
+    }
+    let next = f64::from(current_scroll_left) - delta_y;
+    let next = if next.is_finite() {
+        next.round()
+    } else if next.is_sign_negative() {
+        f64::from(i32::MIN)
+    } else {
+        f64::from(i32::MAX)
+    };
+    let next = if next <= f64::from(i32::MIN) {
+        i32::MIN
+    } else if next >= f64::from(i32::MAX) {
+        i32::MAX
+    } else {
+        next as i32
+    };
+    clamp_vertical_scroll_left(next, scroll_width, client_width)
+}
+
+/// 縦書きで本文が横スクロール可能なとき、横スワイプを章移動ではなく
+/// ネイティブの横スクロールへ委ねる。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn vertical_swipe_scrolls_content(
+    vertical: bool,
+    scroll_width: f64,
+    client_width: f64,
+) -> bool {
+    vertical
+        && scroll_width.is_finite()
+        && client_width.is_finite()
+        && scroll_width > client_width + 2.0
+}
+
 /// 保存用の `scrollLeft` を決める。横書きでは `None` にして旧スキーマとの互換を保つ。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn saved_scroll_left(vertical: bool, scroll_left: i32) -> Option<i32> {
@@ -365,6 +413,7 @@ mod reading_progress_tests {
         clamp_vertical_scroll_left, preserved_scroll_offset, preserved_signed_scroll_offset,
         reading_progress_percent, saved_scroll_left, scroll_position_matches,
         vertical_chapter_progress_percent, vertical_reading_progress_percent,
+        vertical_swipe_scrolls_content, vertical_wheel_scroll_left,
     };
 
     #[test]
@@ -493,5 +542,59 @@ mod reading_progress_tests {
         assert_eq!(preserved_signed_scroll_offset(250, 1000, 500), 125);
         assert_eq!(preserved_signed_scroll_offset(-500, 1000, 500), -250);
         assert_eq!(preserved_signed_scroll_offset(-250, 1000, 0), 0);
+    }
+
+    #[test]
+    fn vertical_wheel_delta_y_moves_scroll_left_in_reading_direction() {
+        // vertical-rl スクロールコンテナの実測レンジは [-scrollable, 0]。
+        // 冒頭 scrollLeft=0 から下方向ホイール（deltaY>0）で負方向へ進む。
+        assert_eq!(vertical_wheel_scroll_left(0, 300.0, 1000, 500), -300);
+        assert_eq!(vertical_wheel_scroll_left(-300, 100.0, 1000, 500), -400);
+        // 上方向ホイールで冒頭側へ戻る。
+        assert_eq!(vertical_wheel_scroll_left(-300, -100.0, 1000, 500), -200);
+        assert_eq!(vertical_wheel_scroll_left(-400, -100.0, 1000, 500), -300);
+        // 端を超える要求はスクロール可能範囲へクランプする。
+        assert_eq!(vertical_wheel_scroll_left(0, 9999.0, 1000, 500), -500);
+        assert_eq!(vertical_wheel_scroll_left(-450, -9999.0, 1000, 500), 500);
+    }
+
+    #[test]
+    fn vertical_wheel_rejects_non_finite_delta_and_unscrollable_dimensions() {
+        assert_eq!(vertical_wheel_scroll_left(-120, f64::NAN, 1000, 500), -120);
+        assert_eq!(
+            vertical_wheel_scroll_left(-120, f64::INFINITY, 1000, 500),
+            -120
+        );
+        assert_eq!(vertical_wheel_scroll_left(0, 300.0, 400, 500), 0);
+        assert_eq!(
+            vertical_wheel_scroll_left(0, f64::NEG_INFINITY, 1000, 500),
+            0
+        );
+    }
+
+    #[test]
+    fn vertical_swipe_yields_to_native_scroll_only_when_scrollable() {
+        assert!(vertical_swipe_scrolls_content(true, 1000.0, 500.0));
+        assert!(vertical_swipe_scrolls_content(true, 503.0, 500.0));
+        assert!(!vertical_swipe_scrolls_content(true, 502.0, 500.0));
+        assert!(!vertical_swipe_scrolls_content(true, 400.0, 500.0));
+        assert!(!vertical_swipe_scrolls_content(false, 1000.0, 500.0));
+        assert!(!vertical_swipe_scrolls_content(true, f64::NAN, 500.0));
+    }
+
+    #[test]
+    fn vertical_rl_restore_and_progress_match_measured_negative_range() {
+        // 実測: 冒頭 scrollLeft=0、末尾=-scrollable。
+        assert_eq!(vertical_reading_progress_percent(0.0, 1000.0, 500.0), 0);
+        assert_eq!(vertical_reading_progress_percent(-250.0, 1000.0, 500.0), 50);
+        assert_eq!(
+            vertical_reading_progress_percent(-500.0, 1000.0, 500.0),
+            100
+        );
+        assert_eq!(preserved_signed_scroll_offset(-250, 1000, 2000), -500);
+        assert_eq!(preserved_signed_scroll_offset(0, 1000, 2000), 0);
+        assert_eq!(saved_scroll_left(true, -500), Some(-500));
+        assert!(scroll_position_matches(true, 0, 0, -500, -500));
+        assert!(!scroll_position_matches(true, 0, 0, 0, -500));
     }
 }
