@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   gates:
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@901d54792c2d542e1dcc4f91bd2afbe4293892a8 # main (2026-12-18)
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@88e1b25b9f89a88a53844e87c20e527bea98142a # v1
     with:
       rust_toolchain: 1.95.0
       audit: true
@@ -43,6 +43,8 @@ jobs:
         libssl-dev
         patchelf
       wasm_targets: wasm32-unknown-unknown
+      warn_rs_bytes: 45000
+      max_rs_bytes: 49999
       # rumdl は featureless（core で default-features = false。
       # scripts/check-rumdl-featureless.sh が担保）だが、rumdl 本体が
       # native 向けに tikv-jemallocator 経由で tikv-jemalloc-sys を
@@ -75,3 +77,7 @@ jobs:
         bash scripts/install-betterleaks.sh "$RUNNER_TEMP/betterleaks-bin"
         export PATH="$RUNNER_TEMP/betterleaks-bin:$PATH"
         bash scripts/check-secrets.sh
+
+  lint-gates:
+    if: github.event_name == 'pull_request'
+    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@88e1b25b9f89a88a53844e87c20e527bea98142a # v1

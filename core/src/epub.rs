@@ -602,7 +602,7 @@ fn is_image_media_type(media_type: &str) -> bool {
 
 #[cfg(test)]
 #[rustfmt::skip]
-#[path = "epub/tests.rs"]
+#[path = "epub/tests/mod.rs"]
 mod tests;
 
 #[cfg(test)]
