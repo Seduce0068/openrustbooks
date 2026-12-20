@@ -1,0 +1,347 @@
+# GPUI Android の手動検証用 debug APK ビルド（ADR-0373）。
+#
+# workflow_dispatch 専用。com.openrustbooks.gpui の debug APK を生成して
+# artifact に保存する検証経路であり、v* タグや既存 Tauri 2 Android
+# （com.openrustbooks.app）の公開リリース（.github/workflows/release-android.yml）
+# へは一切接続しない。
+name: GPUI Android APK (Manual Verification)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: gpui-android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: ホスト検証（gpui-android）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust ツールチェーン（MSRV 1.95.0）
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal \
+            --component rustfmt,clippy --no-self-update
+          rustup default 1.95.0
+          rustc --version
+
+      - name: ネイティブ依存（core のビルド）
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: gpui-android -> target
+
+      - name: fmt
+        working-directory: gpui-android
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        working-directory: gpui-android
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: clippy (all features)
+        working-directory: gpui-android
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: test
+        working-directory: gpui-android
+        run: cargo test --workspace
+
+      - name: test (all features)
+        working-directory: gpui-android
+        run: cargo test --workspace --all-features
+
+  android-debug:
+    name: Android debug APK 検証（com.openrustbooks.gpui）
+    needs: host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK 21 を導入
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android SDK / NDK を準備
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "ERROR: Android SDK が見つかりません (ANDROID_HOME=${ANDROID_HOME:-})" >&2
+            exit 1
+          fi
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+          fi
+          if [[ -z "$sdkmanager" || ! -x "$sdkmanager" ]]; then
+            echo "ERROR: sdkmanager が見つかりません: $sdk_root" >&2
+            exit 1
+          fi
+          yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "platform-tools" \
+            "ndk;29.0.14206865"
+          ndk="$sdk_root/ndk/29.0.14206865"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            echo "ERROR: NDK が不完全です: $ndk" >&2
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
+          echo "Android SDK: $sdk_root ($ndk)"
+
+      - name: Rust ツールチェーン (1.95.0) と aarch64-linux-android
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup default 1.95.0
+          rustup target add aarch64-linux-android --toolchain 1.95.0
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: gpui-android -> target
+
+      - name: cargo-ndk を固定版で導入
+        shell: bash
+        env:
+          CARGO_NDK_VERSION: 4.1.2
+        run: |
+          set -euo pipefail
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          cargo ndk --version
+
+      - name: libopenrustbooks_gpui_android.so をビルド
+        shell: bash
+        working-directory: gpui-android
+        run: |
+          set -euo pipefail
+          cargo ndk -t arm64-v8a -P 26 \
+            -o android/app/src/main/jniLibs \
+            build --release --features mobile --locked
+          so="android/app/src/main/jniLibs/arm64-v8a/libopenrustbooks_gpui_android.so"
+          if [[ ! -f "$so" ]]; then
+            echo "ERROR: Android 共有ライブラリが見つかりません: $so" >&2
+            find android/app/src/main/jniLibs -maxdepth 3 -type f || true
+            exit 1
+          fi
+          echo "built $so ($(stat -c %s "$so") bytes)"
+
+      - name: Gradle 9.6.1 を導入
+        shell: bash
+        env:
+          GRADLE_VERSION: 9.6.1
+          GRADLE_SHA256: 9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          zip="$RUNNER_TEMP/gradle-${GRADLE_VERSION}-bin.zip"
+          curl -fsSL -o "$zip" \
+            "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          echo "${GRADLE_SHA256}  $zip" | sha256sum -c -
+          unzip -q "$zip" -d "$tools"
+          gradle_home="$tools/gradle-${GRADLE_VERSION}"
+          if [[ ! -x "$gradle_home/bin/gradle" ]]; then
+            echo "ERROR: Gradle が見つかりません: $gradle_home" >&2
+            exit 1
+          fi
+          echo "$gradle_home/bin" >> "$GITHUB_PATH"
+          "$gradle_home/bin/gradle" --version
+
+      - name: Gradle assembleDebug（com.openrustbooks.gpui）
+        shell: bash
+        working-directory: gpui-android/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain assembleDebug
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          if [[ ! -f "$apk" ]]; then
+            echo "ERROR: debug APK が見つかりません: $apk" >&2
+            find app/build/outputs -maxdepth 5 -type f || true
+            exit 1
+          fi
+          echo "debug APK: $apk ($(stat -c %s "$apk") bytes)"
+
+      - name: debug APK のパッケージと署名を検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="gpui-android/android/app/build/outputs/apk/debug/app-debug.apk"
+          out="$RUNNER_TEMP/gpui-android-debug"
+          mkdir -p "$out"
+          cp "$apk" "$out/app-debug.apk"
+
+          unzip -l "$out/app-debug.apk" \
+            | grep -Fq "lib/arm64-v8a/libopenrustbooks_gpui_android.so" \
+            || { echo "ERROR: arm64-v8a 共有ライブラリが APK に含まれていません" >&2; exit 1; }
+
+          "$build_tools/aapt2" dump badging "$out/app-debug.apk" > "$out/aapt2-badging.txt"
+          head -n 3 "$out/aapt2-badging.txt"
+          python3 - "$out/aapt2-badging.txt" <<'PY'
+          import re
+          import sys
+
+          text = open(sys.argv[1], encoding="utf-8").read()
+          m = re.search(
+              r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",
+              text,
+              re.M,
+          )
+          if not m:
+              sys.exit("ERROR: aapt2 badging から package 情報を取得できません")
+          name, code, version = m.groups()
+          if name != "com.openrustbooks.gpui":
+              sys.exit(f"ERROR: package が想定外です: {name}")
+          if not code.isdigit() or int(code) <= 0:
+              sys.exit(f"ERROR: versionCode が不正です: {code}")
+          print(f"badging OK: package={name} versionCode={code} versionName={version}")
+          PY
+
+          "$build_tools/apksigner" verify --verbose --print-certs "$out/app-debug.apk" \
+            | tee "$out/apksigner-verify-debug.txt"
+          if ! grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" "$out/apksigner-verify-debug.txt" \
+            && ! grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" "$out/apksigner-verify-debug.txt"; then
+            echo "ERROR: debug APK の v2/v3 署名が確認できません" >&2
+            exit 1
+          fi
+
+          (cd "$out" && sha256sum app-debug.apk > SHA256SUMS.txt)
+          cat "$out/SHA256SUMS.txt"
+
+      - name: 署名鍵シークレットの有無を確認（値は出力しない）
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if [[ ${#missing[@]} -eq 0 ]]; then
+            available=true
+            {
+              echo "### GPUI Android 署名検証"
+              echo "- 署名鍵シークレットが設定されているため、任意の署名検証を実行します。"
+              echo "- 検証結果は artifact 内のログにのみ含め、公開 Release へはアップロードしません。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            available=false
+            {
+              echo "### GPUI Android 署名検証"
+              echo "- 署名鍵シークレットが未設定または一部未設定のため、署名検証をスキップします: ${missing[*]}"
+              echo "- debug APK artifact のみで安全に完了し、公開 Release へのアップロードは行いません。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "GPUI_SIGNING_AVAILABLE=$available" >> "$GITHUB_ENV"
+          echo "signing_available=$available"
+
+      - name: 任意の署名検証（シークレット設定時のみ）
+        if: ${{ env.GPUI_SIGNING_AVAILABLE == 'true' }}
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/gpui-android-signing"
+          mkdir -p "$work"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$work/keystore.jks"
+          chmod 600 "$work/keystore.jks"
+
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          out="$RUNNER_TEMP/gpui-android-debug"
+          cp "$out/app-debug.apk" "$work/input.apk"
+          zip -q -d "$work/input.apk" \
+            'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' \
+            'META-INF/MANIFEST.MF' || true
+          "$build_tools/zipalign" -f -p 4 "$work/input.apk" "$work/aligned.apk"
+          "$build_tools/apksigner" sign \
+            --ks "$work/keystore.jks" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$work/app-debug-signed-verification.apk" \
+            "$work/aligned.apk"
+          "$build_tools/apksigner" verify --verbose --print-certs \
+            "$work/app-debug-signed-verification.apk" > "$out/optional-signing-verify.txt"
+          if ! grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" "$out/optional-signing-verify.txt" \
+            && ! grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" "$out/optional-signing-verify.txt"; then
+            echo "ERROR: 任意署名した APK の v2/v3 署名が確認できません" >&2
+            exit 1
+          fi
+          echo "optional signing verification OK (not uploaded to any Release)"
+
+      - name: 一時 keystore と署名材料を削除（常時）
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/gpui-android-signing"
+          if find "$RUNNER_TEMP" -maxdepth 3 \( -name '*.jks' -o -name '*.keystore' \) -print -quit | grep -q .; then
+            echo "ERROR: RUNNER_TEMP に keystore が残存しています" >&2
+            exit 1
+          fi
+          echo "temporary GPUI signing material removed"
+
+      - name: debug APK と検証ログを artifact として保存
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-android-debug-apk
+          path: ${{ runner.temp }}/gpui-android-debug/
+          if-no-files-found: error
+          retention-days: 7

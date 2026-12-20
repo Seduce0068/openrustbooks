@@ -25,7 +25,7 @@ openrustbooks/
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
 │       ├── 0011-web-epub-reader.md
-│       └── ...                   # 全 372 件。一覧は docs/decisions/index.md
+│       └── ...                   # 全 373 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -116,7 +116,8 @@ openrustbooks/
   update_config_patch / config.toml 永続化を検証済み（検証時点の Tauri CLI 2.12.5、ADR-0282）。
   WebdriverIO による独立 E2E ゲートも運用中（ADR-0283、
   [WebdriverIO 実 WebView E2E](docs/runbook-webdriver.md)）。
-- **AI支援（desktopのみ実装済み）**: Markdown生成・修正・リファクタリング（ADR-0361で generate/refine を desktop UI へ接続済み。ブラウザでは無効。実プロバイダへの送信検証は未実施）+ `rumdl` 品質保証
+- **AI支援（desktopのみ実装済み）**: Markdown生成・修正・リファクタリング（ADR-0361で generate/refine を
+  desktop UI へ接続済み。ブラウザでは無効。実プロバイダへの送信検証は未実施）+ `rumdl` 品質保証
 - **クロスプラットフォーム**: デスクトップ (Tauri) + ブラウザ (Wasm)
 - **GPUI 版（プロトタイプ）**: 独立 workspace の `gpui/` に EPUB のプレーンテキスト表示を実装（ADR-0354）。
   章移動は左右矢印キー、テーマ（ダーク / ライト / セピア）、文字サイズ、章進捗バーを表示する。
@@ -199,6 +200,9 @@ Android 版は Tauri 2 WebView で `web/` の UI を共有する（ADR-0352 / AD
 現状のまま維持し、ADR-0356 の teardown クラッシュ対策として `@Ignore` を継続している。
 Wave 1〜3 のリーダー UI（セピア・縦書き・目次・集中モード・章内検索・タップゾーン）は
 Web / Desktop / Android の共通コードで提供される。instrumented test の拡充・再有効化は別タスクとする。
+GPUI Android（`com.openrustbooks.gpui`）は本番リリースには含めない並行実験枠とし、
+手動 `workflow_dispatch` 専用の `.github/workflows/gpui-android-apk.yml` で debug APK
+artifact を生成する（ADR-0372 / ADR-0373、[gpui-android/README.md](gpui-android/README.md)）。
 
 ### CI
 
@@ -290,7 +294,7 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [検証済み配布物の取得・保持・復旧](docs/runbook-verified-build.md) - 保持・SHA256 検証・serve・復旧手順
 - [WebdriverIO 実 WebView E2E](docs/runbook-webdriver.md) - 実 Tauri WebView の settings 検証手順と制約
 - [リリース運用](docs/runbook-release.md) - 導入・更新・ロールバックと署名付き Android APK
-- [モバイル開発](docs/runbook-mobile.md) - Android ビルド、署名付き APK 公開、iOS PWA 手順
+- [モバイル開発](docs/runbook-mobile.md) - Tauri 2 Android ビルド・署名付き APK 公開、GPUI Android 手動検証、iOS PWA 手順
 - [サンプル EPUB カタログ](samples/README.md) - パブリックドメイン 5 冊の取得（SHA-256 検証）と検証観点
 - [ドキュメント運用規約](docs/documentation-operations.md) - OKF・索引・log・ADR・lint の運用
 - [0001-use-system-webview](docs/decisions/0001-use-system-webview.md)
@@ -967,11 +971,14 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [0361-ai-desktop-ui](docs/decisions/0361-ai-desktop-ui.md) — AI generate / refine の desktop UI 接続。
 - [0362-document-open-stage2](docs/decisions/0362-document-open-stage2.md) — FileTree から文書編集へ接続。
 - [0363-save-document-ui](docs/decisions/0363-save-document-ui.md) — 下書きを desktop の save_document へ昇格。
-- [0364-sw-cache-versioning-and-csp](docs/decisions/0364-sw-cache-versioning-and-csp.md) — Service Worker のキャッシュ名をビルドハッシュへ連動させ CSP を強化。
-- [0365-desktop-lib-split-and-dead-code](docs/decisions/0365-desktop-lib-split-and-dead-code.md) — desktop を lib/main へ分離し dead_code の全 package 許可を撤廃。
+- [0364-sw-cache-versioning-and-csp](docs/decisions/0364-sw-cache-versioning-and-csp.md) — Service Worker の
+  キャッシュ名をビルドハッシュへ連動させ CSP を強化。
+- [0365-desktop-lib-split-and-dead-code](docs/decisions/0365-desktop-lib-split-and-dead-code.md) — desktop を
+  lib/main へ分離し dead_code の全 package 許可を撤廃。
 - [0366-gpui-render-state-and-ci](docs/decisions/0366-gpui-render-state-and-ci.md) — GPUI ビューアの描画割当を削減し CI へ配線。
 - [0367-android-jdk-detection](docs/decisions/0367-android-jdk-detection.md) — Android スクリプトの JDK 検出を単一規則へ統一。
-- [0368-wdio-stage2-roundtrip-e2e](docs/decisions/0368-wdio-stage2-roundtrip-e2e.md) — Stage 2 の FileTree→編集→保存ラウンドトリップを WDIO E2E で検証。
+- [0368-wdio-stage2-roundtrip-e2e](docs/decisions/0368-wdio-stage2-roundtrip-e2e.md) — Stage 2 の
+  FileTree→編集→保存ラウンドトリップを WDIO E2E で検証。
   - iOS は PWA、Android はアプリ版、320px / 44px / safe-area 対応の決定。
   - Document / FileEntry を IPC 境界用 View へ変換し、絶対パスとパス由来 id を JS へ出さない決定。
   - 既知 advisory 警告を ID と有効期限で管理し、新規 ID / 期限切れを fail-closed で拒否する決定。
@@ -1023,7 +1030,9 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
   — Web 小説のローカル HTML/テキスト→EPUB3 変換を第 1 優先とし、外部取得は rate limit・差分取得・fail-closed 規約境界を必須化。
 - [0372-gpui-android-parallel-workspace](docs/decisions/0372-gpui-android-parallel-workspace.md)
   — Tauri 2 Android（`com.openrustbooks.app`）を継続しつつ、`com.openrustbooks.gpui` の独立 workspace で GPUI Android を並行開発（M1〜M4）。
-- [gpui-android/README.md](gpui-android/README.md) — GPUI Android 独立ワークスペースの M1 雛形とモバイル依存導入手順。
+- [0373-gpui-android-m4-parallel-distribution-decision](docs/decisions/0373-gpui-android-m4-parallel-distribution-decision.md)
+  — Tauri 2 Android（`com.openrustbooks.app`）を本番正として維持し、GPUI Android（`com.openrustbooks.gpui`）を手動 `workflow_dispatch` 検証枠の並行実験として継続する決定。
+- [gpui-android/README.md](gpui-android/README.md) — GPUI Android 独立ワークスペースの M4 検証ワークフローとローカルビルド手順。
 
 ## ライセンス
 

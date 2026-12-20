@@ -6,7 +6,7 @@ rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 authors = ["openrustbooks contributors"]
 repository = "https://github.com/Seduce0068/openrustbooks"
-description = "GPUI Android host scaffold for openrustbooks (standalone workspace, M3)"
+description = "GPUI Android parallel verification workspace for openrustbooks (com.openrustbooks.gpui, standalone, M4)"
 
 # Standalone workspace on purpose: the root workspace keeps the Tauri 2 Android
 # app (com.openrustbooks.app), web and desktop gates untouched. See ADR-0372.
