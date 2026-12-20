@@ -107,10 +107,11 @@ OKF `type: Decision` と `##` 見出しで記述する。追加時は次をす�
   253 件への追従は [ADR-0220](decisions/0220-traceability-refresh.md) が根拠。
 - 254 件（check 237 + equal 17）は
   [ADR-0225](decisions/0225-broken-image-settling.md) の履歴更新として保持する。
-- current 値は 287 件（check 270 + equal 17）で、
-  出典は `tools/verify-web-reader.py` の `Checker(expected=287)` であり、
+- current 値は 294 件（check 277 + equal 17）で、
+  出典は `tools/verify-web-reader.py` の `Checker(expected=294)` であり、
   連続スクロール（`#reader-continuous-scroll`）および縦書き横スクロール位置復元の
-  9 件とモバイル 390×844 タッチ CDP 検証ゲートの 5 件を追加した最新値である。
+  9 件、モバイル 390×844 タッチ CDP 検証ゲートの 5 件、モバイル本棚・ドロワー・
+  読書本文領域の 7 件を追加した最新値である。
   履歴の 273 件（check 256 + equal 17、REQ-011 の 10 件追加、
   [ADR-0353](decisions/0353-mobile-pwa-responsive.md)）と
   255 件（check 238 + equal 17、

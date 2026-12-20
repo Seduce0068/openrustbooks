@@ -63,6 +63,7 @@ pub(crate) fn build_navigation_handlers(
         chapter_hrefs,
         page_list,
         set_status,
+        set_toc_open,
         ..
     } = *signals;
 
@@ -281,6 +282,13 @@ pub(crate) fn build_navigation_handlers(
                 .get_attribute("data-chapter-fragment")
                 .filter(|value| !value.is_empty());
             navigate_to(index, fragment);
+            let is_mobile = web_sys::window()
+                .and_then(|window| window.inner_width().ok())
+                .and_then(|width| width.as_f64())
+                .is_some_and(|width| width <= 768.0);
+            if is_mobile {
+                set_toc_open.set(false);
+            }
         })
     };
 

@@ -1974,6 +1974,37 @@ mod tests {
     }
 
     #[test]
+    fn extract_episode_body_from_html_prefers_known_body_container() {
+        let html = r#"<html><body>
+<header><nav>小説検索 ログイン</nav></header>
+<div class="p-novel__body"><p>合成本文</p></div>
+<footer>共通フッター</footer>
+</body></html>"#;
+        let via_archive = extract_episode_body_from_html(html, Some("novel_metadata"));
+        assert_eq!(via_archive, "合成本文");
+        let via_skip_toc = extract_episode_body_skipping_toc(html, Some("novel_metadata"));
+        assert_eq!(via_skip_toc.as_deref(), Some("合成本文"));
+    }
+
+    #[test]
+    fn extract_episode_body_from_html_strips_page_chrome_in_fallback() {
+        let html = r#"<html><body>
+<header><nav>小説検索 ログイン</nav></header>
+<aside>広告</aside>
+<main><p>合成エピソード本文</p></main>
+<form><button>検索送信</button></form>
+<noscript>JavaScript を有効に</noscript>
+<footer>共通フッター</footer>
+</body></html>"#;
+        let via_archive = extract_episode_body_from_html(html, Some("novel_metadata"));
+        assert_eq!(via_archive, "合成エピソード本文");
+        let via_skip_toc = extract_episode_body_skipping_toc(html, Some("novel_metadata"));
+        assert_eq!(via_skip_toc.as_deref(), Some("合成エピソード本文"));
+        assert!(!via_archive.contains("小説検索"));
+        assert!(!via_archive.contains("共通フッター"));
+    }
+
+    #[test]
     fn extract_nested_episode_zip_unwraps_nested_zip_and_sorts() {
         let inner2 = make_zip(&[(
             "2",

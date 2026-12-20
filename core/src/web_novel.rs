@@ -490,28 +490,71 @@ fn decode_html_entities(input: &str) -> String {
     out
 }
 
+/// 小説本文コンテナとして優先抽出する属性トークン。
+const LOCAL_HTML_BODY_ATTRS: [(&str, &str); 12] = [
+    ("id", "novel_honbun"),
+    ("class", "novel_honbun"),
+    ("class", "p-novel__body"),
+    ("class", "js-novel-text"),
+    ("class", "widget-episodeBody"),
+    ("id", "honbun"),
+    ("class", "episode-body"),
+    ("class", "p-novel__text"),
+    ("class", "p-novel__text--afterword"),
+    ("id", "novel_body"),
+    ("class", "novel_body"),
+    ("class", "widget-episodeBody--text"),
+];
+
+/// 本文コンテナ内部を抽出する。見つからない場合は `None`。
+fn extract_local_html_body_container(cleaned: &str) -> Option<String> {
+    LOCAL_HTML_BODY_ATTRS
+        .into_iter()
+        .find_map(|(attr, token)| extract_element_by_attr(cleaned, attr, token))
+        .filter(|inner| !inner.trim().is_empty())
+}
+
+/// 汎用 HTML フォールバックでページ共通のナビゲーション領域を除去する。
+fn strip_page_chrome(html: &str) -> String {
+    ["header", "nav", "footer", "aside", "form", "noscript"]
+        .into_iter()
+        .fold(html.to_string(), |acc, tag| strip_tag_block(&acc, tag))
+}
+
 /// ローカル HTML から `<script>` / `<style>` / コメントを除去し、
 /// タグを落としたプレーンテキスト本文を抽出する（外部通信なし）。
 ///
+/// 既知の小説本文コンテナが存在する場合はその内部だけを対象にし、汎用 HTML の
+/// フォールバックでは `<header>` / `<nav>` / `<footer>` / `<aside>` / `<form>` /
+/// `<noscript>` を除去してサイト共通のナビ文言を本文へ混入させない。
 /// `<body>` が存在する場合はその内側だけを対象にする。未閉じのタグやブロックは
 /// fail-closed で以降の内容を破棄する。
 pub fn extract_text_from_local_html(html: &str) -> String {
     let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
+    let body_container = extract_local_html_body_container(&cleaned);
 
-    let lower = cleaned.to_ascii_lowercase();
-    let body_slice = if let Some(open_start) = find_ascii_case_insensitive(&lower, "<body", 0) {
+    let scope = body_container.as_deref().unwrap_or(cleaned.as_str());
+    let lower = scope.to_ascii_lowercase();
+    let body_scope = if let Some(open_start) = find_ascii_case_insensitive(&lower, "<body", 0) {
         if let Some(open_end) = lower[open_start..]
             .find('>')
             .map(|idx| open_start + idx + 1)
         {
             let end =
-                find_ascii_case_insensitive(&lower, "</body", open_end).unwrap_or(cleaned.len());
-            &cleaned[open_end..end]
+                find_ascii_case_insensitive(&lower, "</body", open_end).unwrap_or(scope.len());
+            &scope[open_end..end]
         } else {
-            cleaned.as_str()
+            scope
         }
     } else {
-        cleaned.as_str()
+        scope
+    };
+    let fallback_cleaned;
+    let body_slice = if body_container.is_some() {
+        body_scope
+    } else {
+        fallback_cleaned = strip_page_chrome(body_scope);
+        fallback_cleaned.as_str()
     };
 
     let mut out = String::with_capacity(body_slice.len());
@@ -1541,13 +1584,7 @@ const TOC_CONTAINER_ATTRS: [(&str, &str); 8] = [
     ("id", "toc-episodes"),
 ];
 
-const EPISODE_BODY_ATTRS: [(&str, &str); 5] = [
-    ("class", "p-novel__body"),
-    ("class", "novel_honbun"),
-    ("id", "novel_honbun"),
-    ("class", "widget-episodeBody"),
-    ("class", "episode-body"),
-];
+const EPISODE_BODY_ATTRS: [(&str, &str); 12] = LOCAL_HTML_BODY_ATTRS;
 
 /// 目次ページの特徴（目次コンテナあり・本文コンテナなし）を判定する。
 #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -2582,6 +2619,70 @@ mod tests {
 
         let body_only = extract_text_from_local_html("<p>のみ</p><style>p{}</style>");
         assert_eq!(body_only, "のみ");
+    }
+
+    #[test]
+    fn extracts_only_known_novel_body_container_and_skips_site_navigation() {
+        let html = r#"<!DOCTYPE html>
+<html><body>
+<header><nav>小説検索 ログイン</nav></header>
+<div class="p-novel__body"><p>合成本文</p><p>次の段落</p></div>
+<footer>フッター</footer>
+</body></html>"#;
+        let text = extract_text_from_local_html(html);
+        assert_eq!(text, "合成本文\n\n次の段落");
+        assert!(!text.contains("小説検索"));
+        assert!(!text.contains("フッター"));
+
+        let with_id = r#"<html><body>
+<nav>共通ナビ</nav>
+<div id="novel_honbun"><p>ID 本文</p></div>
+</body></html>"#;
+        assert_eq!(extract_text_from_local_html(with_id), "ID 本文");
+
+        let with_class = r#"<html><body>
+<header>ヘッダー</header>
+<div class="js-novel-text"><p>JS 本文</p></div>
+</body></html>"#;
+        assert_eq!(extract_text_from_local_html(with_class), "JS 本文");
+
+        let with_honbun_id = r#"<html><body>
+<nav>共通ナビ</nav>
+<div id="honbun"><p>汎用本文</p></div>
+</body></html>"#;
+        assert_eq!(extract_text_from_local_html(with_honbun_id), "汎用本文");
+    }
+
+    #[test]
+    fn generic_html_fallback_strips_page_chrome_blocks() {
+        let html = r#"<!DOCTYPE html>
+<html><body>
+<header><nav>小説検索 ログイン</nav></header>
+<nav>作品一覧 ランキング</nav>
+<aside>広告枠</aside>
+<main><p>合成本文</p><p>続き本文</p></main>
+<form><label>検索</label><input type="search" value="入力"><button>送信</button></form>
+<noscript>JavaScript を有効にしてください</noscript>
+<footer>サイト共通フッター</footer>
+</body></html>"#;
+        let text = extract_text_from_local_html(html);
+        assert_eq!(text, "合成本文\n\n続き本文");
+        for excluded in [
+            "小説検索",
+            "ログイン",
+            "作品一覧",
+            "ランキング",
+            "広告枠",
+            "検索",
+            "送信",
+            "JavaScript",
+            "サイト共通フッター",
+        ] {
+            assert!(
+                !text.contains(excluded),
+                "除去対象が残っています: {excluded}"
+            );
+        }
     }
 
     #[test]

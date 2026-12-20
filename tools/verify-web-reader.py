@@ -1113,7 +1113,11 @@ async def run_checks(cdp: Cdp) -> int:
     # 連続スクロール（#reader-continuous-scroll）および縦書き横スクロール位置復元 +9。
     # モバイル 390×844 タッチ CDP 検証ゲート +5（エラー/例外、横溢れ、本文スクロール、
     # 集中モードの終了ボタンと本文先頭行の非重複、既定 off のタップゾーン）。
-    checker = Checker(expected=287)
+    # Batch 3 モバイル本棚・ドロワー・読書本文領域 +7（リーダー見出しの合成作品名、
+    # 本文領域の高さ 60% 以上と補助ツールバー折りたたみ、目次の自動閉じと
+    # オーバーレイ時の本文非圧縮、本棚インポート操作の既定折りたたみ、
+    # ファーストビューの書籍カード、ハンバーガーメニューの開閉とリンク）。
+    checker = Checker(expected=294)
     try:
         return await _run_checks(cdp, checker)
     except RuntimeError as exc:
@@ -5896,6 +5900,53 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
     mobile_probe_id = mobile_probe.get("result", {}).get("identifier")
     try:
         await cdp.evaluate("localStorage.clear()")
+        synthetic_wnr_id = "wnr-e2e-synthetic-0001"
+        await cdp.evaluate(
+            "(() => {"
+            " const item = {"
+            f"  id: {json.dumps(synthetic_wnr_id)},"
+            "  title: '合成モバイル作品',"
+            "  author: '合成著者',"
+            "  filename: 'synthetic-mobile.epub',"
+            "  positionKey: 'openrustbooks:position:bookshelf:wnr-e2e-synthetic-0001',"
+            "  favorite: false, tags: [], progressPercent: 0,"
+            "  lastOpenedAt: 0, addedAt: 0, chapterCount: 0"
+            " };"
+            " localStorage.setItem('openrustbooks:bookshelf', JSON.stringify([item]));"
+            " return true;"
+            "})()"
+        )
+        await cdp.send(
+            "Page.navigate",
+            {"url": f"http://127.0.0.1:{PORT}/reader/{synthetic_wnr_id}"},
+        )
+        wnr_reader_mounted = await wait_until(
+            cdp, "document.querySelector('.reader-container') !== null"
+        )
+        wnr_header = await cdp.evaluate(
+            "(() => {"
+            " const heading = document.querySelector('#reader-work-title');"
+            " const header = document.querySelector('.reader-page .app-header');"
+            " const style = heading ? getComputedStyle(heading) : null;"
+            " return {"
+            "  text: heading ? heading.textContent.trim() : null,"
+            "  header: header ? header.textContent : '',"
+            "  ellipsis: !!style"
+            "    && style.textOverflow === 'ellipsis'"
+            "    && style.whiteSpace === 'nowrap'"
+            " };"
+            "})()"
+        ) or {}
+        checker.check(
+            "リーダー見出しに生の wnr- UUID が露出せず作品タイトルを表示する",
+            wnr_reader_mounted
+            and isinstance(wnr_header, dict)
+            and wnr_header.get("text") == "合成モバイル作品"
+            and "wnr-" not in str(wnr_header.get("header", ""))
+            and "Reader:" not in str(wnr_header.get("header", ""))
+            and wnr_header.get("ellipsis") is True,
+            f"(mounted={wnr_reader_mounted}, header={wnr_header!r})",
+        )
         await cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{PORT}/reader/mobile-e2e"})
         mobile_reader_mounted = await wait_until(
             cdp, "document.querySelector('.reader-container') !== null"
@@ -5916,6 +5967,35 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
                     "document.querySelector('.reader-html')?.textContent.includes('filler paragraph 39')",
                     timeout=10,
                 )
+
+        mobile_reading_metrics = await cdp.evaluate("""(() => {
+            const content = document.querySelector('.reader-content');
+            const extra = document.querySelector('#reader-toolbar-extra');
+            const toggle = document.querySelector('#reader-tools-toggle');
+            const heading = document.querySelector('#reader-work-title');
+            if (!content) return null;
+            const rect = content.getBoundingClientRect();
+            return {
+                height: rect.height,
+                width: rect.width,
+                viewportHeight: window.innerHeight,
+                ratio: window.innerHeight > 0 ? rect.height / window.innerHeight : 0,
+                extraDisplay: extra ? getComputedStyle(extra).display : null,
+                toolsExpanded: toggle ? toggle.getAttribute('aria-expanded') : null,
+                headerTitle: heading ? heading.textContent.trim() : null,
+            };
+        })()""") or {}
+        checker.check(
+            "モバイル通常読書時に本文領域の高さが画面の 60% 以上ある",
+            long_loaded
+            and isinstance(mobile_reading_metrics, dict)
+            and mobile_reading_metrics.get("height", 0) >= 500
+            and mobile_reading_metrics.get("ratio", 0) >= 0.60
+            and mobile_reading_metrics.get("extraDisplay") == "none"
+            and mobile_reading_metrics.get("toolsExpanded") == "false"
+            and mobile_reading_metrics.get("headerTitle") == "Sample Book",
+            f"(loaded={long_loaded}, metrics={mobile_reading_metrics!r})",
+        )
 
         mobile_overflow = await cdp.evaluate("""(() => {
             const doc = document.documentElement;
@@ -6071,6 +6151,113 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
             focus: document.querySelector('.reader-container')?.classList.contains('reader-focus') || false,
             ariaPressed: document.querySelector('#reader-focus-mode')?.getAttribute('aria-pressed') ?? null,
         }))()""") or {}
+        await cdp.evaluate("document.querySelector('#reader-mobile-toc-toggle')?.click()")
+        mobile_toc_open = await wait_until(
+            cdp,
+            "document.querySelector('#reader-mobile-toc-toggle')?.getAttribute('aria-expanded') === 'true'"
+            " && document.querySelector('#reader-toc-list')?.hidden === false"
+            " && getComputedStyle(document.querySelector('.reader-sidebar')).display !== 'none'",
+            timeout=5,
+        )
+        mobile_toc_geom = await cdp.evaluate("""(() => {
+            const sidebar = document.querySelector('.reader-sidebar');
+            const content = document.querySelector('.reader-content');
+            if (!sidebar || !content) return null;
+            const style = getComputedStyle(sidebar);
+            const cr = content.getBoundingClientRect();
+            const link = document.querySelector('.reader-toc-link[data-chapter-index="0"]');
+            const lr = link ? link.getBoundingClientRect() : null;
+            return {
+                position: style.position,
+                backgroundColor: style.backgroundColor,
+                overflowY: style.overflowY,
+                contentHeight: cr.height,
+                linkCenter: lr
+                    ? {x: lr.left + lr.width / 2, y: lr.top + lr.height / 2}
+                    : null,
+            };
+        })()""") or {}
+        mobile_toc_tapped = False
+        if isinstance(mobile_toc_geom.get("linkCenter"), dict):
+            link_center = mobile_toc_geom["linkCenter"]
+            await cdp.send(
+                "Input.dispatchTouchEvent",
+                {
+                    "type": "touchStart",
+                    "touchPoints": [
+                        {
+                            "x": link_center["x"],
+                            "y": link_center["y"],
+                            "id": 1,
+                            "radiusX": 1,
+                            "radiusY": 1,
+                            "force": 1,
+                        }
+                    ],
+                    "modifiers": 0,
+                },
+            )
+            await cdp.send(
+                "Input.dispatchTouchEvent",
+                {"type": "touchEnd", "touchPoints": [], "modifiers": 0},
+            )
+            mobile_toc_tapped = await wait_until(
+                cdp,
+                "document.querySelector('.reader-html')?.textContent.includes('Hello from chapter one.')"
+                " && document.querySelector('#reader-chapter-select')?.value === '0'",
+                timeout=3,
+            )
+        if not mobile_toc_tapped:
+            await cdp.evaluate(
+                "document.querySelector('.reader-toc-link[data-chapter-index=\"0\"]')?.click()"
+            )
+            mobile_toc_tapped = await wait_until(
+                cdp,
+                "document.querySelector('.reader-html')?.textContent.includes('Hello from chapter one.')"
+                " && document.querySelector('#reader-chapter-select')?.value === '0'",
+                timeout=5,
+            )
+        mobile_toc_auto_closed = await wait_until(
+            cdp,
+            "document.querySelector('#reader-mobile-toc-toggle')?.getAttribute('aria-expanded') === 'false'"
+            " && document.querySelector('#reader-toc-list')?.hidden === true"
+            " && getComputedStyle(document.querySelector('.reader-sidebar')).display === 'none'",
+            timeout=5,
+        )
+        mobile_after_toc = await cdp.evaluate("""(() => {
+            const content = document.querySelector('.reader-content');
+            const sidebar = document.querySelector('.reader-sidebar');
+            if (!content || !sidebar) return null;
+            const rect = content.getBoundingClientRect();
+            return {
+                height: rect.height,
+                width: rect.width,
+                sidebarDisplay: getComputedStyle(sidebar).display,
+                viewportHeight: window.innerHeight,
+            };
+        })()""") or {}
+        checker.check(
+            "モバイルで目次を開いて章をタップすると目次が自動で閉じる",
+            mobile_toc_open and mobile_toc_tapped and mobile_toc_auto_closed,
+            f"(open={mobile_toc_open}, tapped={mobile_toc_tapped},"
+            f" closed={mobile_toc_auto_closed}, geom={mobile_toc_geom!r})",
+        )
+        checker.check(
+            "モバイルで目次を開いても本文エリアが潰れず表示される",
+            mobile_toc_open
+            and isinstance(mobile_toc_geom, dict)
+            and mobile_toc_geom.get("position") in ("absolute", "fixed")
+            and str(mobile_toc_geom.get("backgroundColor", ""))
+            not in ("rgba(0, 0, 0, 0)", "transparent", "")
+            and mobile_toc_geom.get("overflowY") in ("auto", "scroll")
+            and mobile_toc_geom.get("contentHeight", 0) >= 500
+            and isinstance(mobile_after_toc, dict)
+            and mobile_after_toc.get("sidebarDisplay") == "none"
+            and mobile_after_toc.get("height", 0) >= 500
+            and mobile_after_toc.get("height", 0)
+            >= 0.60 * (mobile_after_toc.get("viewportHeight") or 844),
+            f"(geom={mobile_toc_geom!r}, after={mobile_after_toc!r})",
+        )
         mobile_errors = await cdp.evaluate(
             "Array.isArray(window.__orbMobileErrors) ? window.__orbMobileErrors : ['probe missing']"
         )
@@ -6117,6 +6304,179 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
             await cdp.send(
                 "Page.removeScriptToEvaluateOnNewDocument", {"identifier": mobile_probe_id}
             )
+
+    # --- Batch 3 モバイル本棚（本棚ファースト）とハンバーガーメニュー ----------
+    await cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{PORT}/"})
+    mobile_home_mounted = await wait_until(
+        cdp, "document.querySelector('.home-page') !== null"
+    )
+    mobile_home_books = await cdp.evaluate(
+        "document.querySelectorAll('.bookshelf-card').length"
+    )
+    mobile_bookshelf_state = await cdp.evaluate("""(() => {
+        const panel = document.querySelector('#bookshelf-import-panel');
+        const toggle = document.querySelector('#bookshelf-import-toggle');
+        const card = document.querySelector('.bookshelf-card');
+        const rect = card ? card.getBoundingClientRect() : null;
+        return {
+            panelFound: !!panel,
+            panelHidden: panel
+                ? (panel.hidden || getComputedStyle(panel).display === 'none')
+                : null,
+            toggleFound: !!toggle,
+            toggleExpanded: toggle ? toggle.getAttribute('aria-expanded') : null,
+            toggleText: toggle ? toggle.textContent.trim() : null,
+            cardFound: !!card,
+            cardTop: rect ? rect.top : null,
+            cardBottom: rect ? rect.bottom : null,
+            cardWidth: rect ? rect.width : null,
+            cardHeight: rect ? rect.height : null,
+            innerHeight: window.innerHeight,
+            docScrollWidth: document.documentElement.scrollWidth,
+            docClientWidth: document.documentElement.clientWidth,
+        };
+    })()""") or {}
+    await cdp.evaluate("document.querySelector('#bookshelf-import-toggle')?.click()")
+    mobile_import_expanded = await wait_until(
+        cdp,
+        "document.querySelector('#bookshelf-import-panel')?.hidden === false"
+        " && document.querySelector('#bookshelf-import-toggle')?.getAttribute('aria-expanded') === 'true'",
+        timeout=3,
+    )
+    await cdp.evaluate("document.querySelector('#bookshelf-import-toggle')?.click()")
+    mobile_import_collapsed = await wait_until(
+        cdp,
+        "document.querySelector('#bookshelf-import-panel')?.hidden === true"
+        " && document.querySelector('#bookshelf-import-toggle')?.getAttribute('aria-expanded') === 'false'",
+        timeout=3,
+    )
+    checker.check(
+        "モバイル本棚は書籍があるときインポート操作を既定で折りたたむ",
+        mobile_home_mounted
+        and isinstance(mobile_home_books, (int, float))
+        and mobile_home_books >= 1
+        and mobile_bookshelf_state.get("panelFound") is True
+        and isinstance(mobile_bookshelf_state.get("panelHidden"), bool)
+        and mobile_bookshelf_state.get("panelHidden") is True
+        and mobile_bookshelf_state.get("toggleFound") is True
+        and mobile_bookshelf_state.get("toggleText") == "+ 取り込み・追加"
+        and mobile_bookshelf_state.get("toggleExpanded") == "false"
+        and mobile_import_expanded
+        and mobile_import_collapsed,
+        f"(books={mobile_home_books}, state={mobile_bookshelf_state!r},"
+        f" expanded={mobile_import_expanded}, collapsed={mobile_import_collapsed})",
+    )
+    checker.check(
+        "モバイル本棚のファーストビューに書籍カードが表示される",
+        mobile_home_mounted
+        and mobile_bookshelf_state.get("cardFound") is True
+        and (mobile_bookshelf_state.get("cardWidth") or 0) > 0
+        and (mobile_bookshelf_state.get("cardHeight") or 0) > 0
+        and (mobile_bookshelf_state.get("cardTop") or -1) >= 0
+        and (mobile_bookshelf_state.get("cardTop") or 9999)
+        < (mobile_bookshelf_state.get("innerHeight") or 0) - 40
+        and (mobile_bookshelf_state.get("cardBottom") or 0) > 0
+        and (mobile_bookshelf_state.get("docScrollWidth") or 1)
+        <= (mobile_bookshelf_state.get("docClientWidth") or 0),
+        f"(state={mobile_bookshelf_state!r})",
+    )
+
+    mobile_menu_initial = await cdp.evaluate("""(() => {
+        const toggle = document.querySelector('#mobile-menu-toggle');
+        const drawer = document.querySelector('#mobile-nav-drawer');
+        if (!toggle || !drawer) return null;
+        const toggleStyle = getComputedStyle(toggle);
+        const drawerStyle = getComputedStyle(drawer);
+        return {
+            toggleVisible: toggleStyle.display !== 'none',
+            expanded: toggle.getAttribute('aria-expanded'),
+            label: toggle.getAttribute('aria-label'),
+            drawerVisible:
+                drawerStyle.display !== 'none' && drawerStyle.visibility !== 'hidden',
+            links: Array.from(drawer.querySelectorAll('a')).map((a) => ({
+                href: a.getAttribute('href'),
+                text: a.textContent.trim(),
+            })),
+        };
+    })()""") or {}
+    menu_expected_links = [
+        ("/", "ホーム（本棚）"),
+        ("/settings", "設定"),
+        ("/about", "このアプリについて"),
+        ("/reader/sample", "リーダー（サンプル）"),
+        ("/editor/sample", "エディター（サンプル）"),
+    ]
+    menu_links_ok = all(
+        any(
+            isinstance(link, dict)
+            and link.get("href") == href
+            and link.get("text") == text
+            for link in (mobile_menu_initial.get("links") or [])
+        )
+        for href, text in menu_expected_links
+    )
+    menu_opened = False
+    menu_close_button_closed = False
+    menu_overlay_closed = False
+    menu_escape_closed = False
+    if isinstance(mobile_menu_initial, dict) and mobile_menu_initial.get("toggleVisible"):
+        await cdp.evaluate("document.querySelector('#mobile-menu-toggle')?.click()")
+        menu_opened = await wait_until(
+            cdp,
+            "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'true'"
+            " && getComputedStyle(document.querySelector('#mobile-nav-drawer')).visibility === 'visible'",
+            timeout=3,
+        )
+        await cdp.evaluate("document.querySelector('#mobile-menu-close')?.click()")
+        menu_close_button_closed = await wait_until(
+            cdp,
+            "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'false'"
+            " && getComputedStyle(document.querySelector('#mobile-nav-drawer')).visibility === 'hidden'",
+            timeout=3,
+        )
+        await cdp.evaluate("document.querySelector('#mobile-menu-toggle')?.click()")
+        await wait_until(
+            cdp,
+            "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'true'",
+            timeout=3,
+        )
+        await cdp.evaluate("document.querySelector('#mobile-nav-overlay')?.click()")
+        menu_overlay_closed = await wait_until(
+            cdp,
+            "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'false'"
+            " && getComputedStyle(document.querySelector('#mobile-nav-drawer')).visibility === 'hidden'",
+            timeout=3,
+        )
+        await cdp.evaluate("document.querySelector('#mobile-menu-toggle')?.click()")
+        await wait_until(
+            cdp,
+            "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'true'",
+            timeout=3,
+        )
+        await key("Escape")
+        menu_escape_closed = await wait_until(
+            cdp,
+            "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'false'"
+            " && getComputedStyle(document.querySelector('#mobile-nav-drawer')).visibility === 'hidden'",
+            timeout=3,
+        )
+    checker.check(
+        "モバイルでハンバーガーメニューが開閉できる",
+        mobile_home_mounted
+        and isinstance(mobile_menu_initial, dict)
+        and mobile_menu_initial.get("toggleVisible") is True
+        and mobile_menu_initial.get("label") == "メニューを開く"
+        and mobile_menu_initial.get("expanded") == "false"
+        and mobile_menu_initial.get("drawerVisible") is False
+        and menu_links_ok
+        and menu_opened
+        and menu_close_button_closed
+        and menu_overlay_closed
+        and menu_escape_closed,
+        f"(initial={mobile_menu_initial!r}, linksOk={menu_links_ok},"
+        f" opened={menu_opened}, close={menu_close_button_closed},"
+        f" overlay={menu_overlay_closed}, escape={menu_escape_closed})",
+    )
 
     # 以降の About チェックへ影響しないよう emulation を戻す。
     await cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})

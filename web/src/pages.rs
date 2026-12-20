@@ -2,7 +2,6 @@
 
 // Shared crate-level imports used by this module.
 use crate::bookshelf::Bookshelf;
-use crate::converter::WebNovelConverter;
 use crate::editor::{Editor, is_placeholder_doc_id};
 use crate::file_tree::{DocumentBrowser, is_uuid_id};
 use crate::reader::Reader;
@@ -22,6 +21,73 @@ pub(crate) const INSTALL_SUCCESS_MESSAGE: &str =
 pub(crate) const INSTALL_ERROR_MESSAGE: &str = "インストールを開始できませんでした。";
 pub(crate) const IOS_INSTALL_GUIDE: &str =
     "iOS は Safari の「共有」→「ホーム画面に追加」でインストールします。";
+
+/// モバイル用ハンバーガーメニューとスライド式サイドドロワー。
+#[component]
+fn MobileMenu() -> impl IntoView {
+    let (open, set_open) = signal(false);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let listener =
+            window_event_listener(leptos::ev::keydown, move |event: web_sys::KeyboardEvent| {
+                if event.key() == "Escape" {
+                    set_open.set(false);
+                }
+            });
+        on_cleanup(move || listener.remove());
+    }
+
+    view! {
+        <button
+            id="mobile-menu-toggle"
+            type="button"
+            class="mobile-menu-toggle"
+            aria-label="メニューを開く"
+            aria-controls="mobile-nav-drawer"
+            aria-expanded=move || if open.get() { "true" } else { "false" }
+            on:click=move |_| set_open.set(!open.get_untracked())
+        >
+            <span aria-hidden="true">"☰"</span>
+        </button>
+        <div
+            id="mobile-nav-overlay"
+            class="mobile-nav-overlay"
+            class:open=move || open.get()
+            aria-hidden="true"
+            on:click=move |_| set_open.set(false)
+        ></div>
+        <aside
+            id="mobile-nav-drawer"
+            class="mobile-nav-drawer"
+            class:open=move || open.get()
+            role="dialog"
+            aria-modal="true"
+            aria-label="メニュー"
+            aria-hidden=move || if open.get() { "false" } else { "true" }
+        >
+            <div class="mobile-nav-drawer-header">
+                <p class="mobile-nav-drawer-title">"メニュー"</p>
+                <button
+                    id="mobile-menu-close"
+                    type="button"
+                    class="btn mobile-menu-close"
+                    aria-label="メニューを閉じる"
+                    on:click=move |_| set_open.set(false)
+                >
+                    <span aria-hidden="true">"×"</span>
+                </button>
+            </div>
+            <nav class="mobile-nav-links" aria-label="モバイルナビゲーション">
+                <a href="/" on:click=move |_| set_open.set(false)>"ホーム（本棚）"</a>
+                <a href="/settings" on:click=move |_| set_open.set(false)>"設定"</a>
+                <a href="/about" on:click=move |_| set_open.set(false)>"このアプリについて"</a>
+                <p class="mobile-nav-section">"補助"</p>
+                <a href="/reader/sample" on:click=move |_| set_open.set(false)>"リーダー（サンプル）"</a>
+                <a href="/editor/sample" on:click=move |_| set_open.set(false)>"エディター（サンプル）"</a>
+            </nav>
+        </aside>
+    }
+}
 
 /// `typeof Navigator.prototype.install === "function"` と同じ判定を Rust 側で行う。
 pub(crate) fn supports_web_install() -> bool {
@@ -98,6 +164,7 @@ pub(crate) fn HomePage() -> impl IntoView {
     view! {
         <div class="app home-page">
             <header class="app-header">
+                <MobileMenu/>
                 <h1>"openrustbooks"</h1>
                 <nav aria-label="メインナビゲーション">
                     <a href="/reader/sample" title="サンプル文書をリーダーで開く" aria-label="サンプル文書をリーダーで開く">"リーダー（サンプル）"</a>
@@ -109,7 +176,6 @@ pub(crate) fn HomePage() -> impl IntoView {
             <main id="main-content" class="app-main" tabindex="-1">
                 <InstallAppButton/>
                 <Bookshelf/>
-                <WebNovelConverter/>
                 <DocumentBrowser/>
             </main>
         </div>
@@ -130,6 +196,7 @@ pub(crate) fn EditorPage() -> impl IntoView {
     view! {
         <div class="app editor-page">
             <header class="app-header">
+                <MobileMenu/>
                 <h1>"Editor: " {move || {
                     let id = doc_id.get();
                     if is_placeholder_doc_id(&id) || is_uuid_id(&id) { id } else { "invalid".to_string() }
@@ -149,17 +216,32 @@ pub(crate) fn EditorPage() -> impl IntoView {
 #[component]
 pub(crate) fn ReaderPage() -> impl IntoView {
     let doc_id = route_doc_id();
+    let initial_doc_id = doc_id.get_untracked();
+    let (book_title, set_book_title) = signal(crate::reader::reader_title_for_doc(&initial_doc_id));
+    Effect::new(move |_| {
+        let id = doc_id.get();
+        if id != initial_doc_id {
+            set_book_title.set(crate::reader::reader_title_for_doc(&id));
+        }
+    });
 
     view! {
         <div class="app reader-page">
             <header class="app-header">
-                <h1>"Reader: " {move || doc_id.get()}</h1>
+                <MobileMenu/>
+                <h1
+                    id="reader-work-title"
+                    class="reader-work-title"
+                    title=move || book_title.get()
+                >
+                    {move || book_title.get()}
+                </h1>
                 <nav>
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>
                 </nav>
             </header>
             <main id="main-content" class="app-main" tabindex="-1">
-                <Reader doc_id=doc_id/>
+                <Reader doc_id=doc_id set_book_title=set_book_title/>
             </main>
         </div>
     }
@@ -171,6 +253,7 @@ pub(crate) fn SettingsPage() -> impl IntoView {
     view! {
         <div class="app settings-page">
             <header class="app-header">
+                <MobileMenu/>
                 <h1>"Settings"</h1>
                 <nav>
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>
@@ -196,6 +279,7 @@ pub(crate) fn AboutPage() -> impl IntoView {
     view! {
         <div class="app about-page">
             <header class="app-header">
+                <MobileMenu/>
                 <h1>"About"</h1>
                 <nav>
                     <a href="/" title="ホームへ戻る" aria-label="ホームへ戻る">"← ホーム"</a>

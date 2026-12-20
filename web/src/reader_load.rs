@@ -223,6 +223,7 @@ pub(crate) fn build_file_handlers(
         set_remote_resources_warning,
         remote_resources_warning,
         set_dragging,
+        set_book_title,
         ..
     } = *signals;
 
@@ -415,6 +416,10 @@ pub(crate) fn build_file_handlers(
 
             let language = opened.language();
             let book_title = opened.title().unwrap_or_default();
+            let display_book_title = book_title.trim();
+            if !display_book_title.is_empty() {
+                set_book_title.set(display_book_title.to_string());
+            }
             let book_author = opened.author().unwrap_or_default();
             let has_remote_resources = opened.has_remote_resources();
             // ここから先は UI state を書くので、直前に世代を確認する。
