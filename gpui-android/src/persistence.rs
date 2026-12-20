@@ -7,6 +7,8 @@
 //! through a uniquely named temporary file in the same directory followed by a
 //! rename, so an interrupted write cannot leave truncated JSON behind.
 
+use crate::bookmarks::{Bookmark, sanitize_bookmarks, sanitize_reading_history};
+use crate::tts::TtsSettings;
 use openrustbooks_core::CoreError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -236,12 +238,18 @@ impl ReadingPosition {
     }
 }
 
-/// Complete persisted state: per-book positions and global reader settings.
+/// Complete persisted state: positions, settings, bookmarks, TTS, and history.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistedState {
     pub positions: BTreeMap<String, ReadingPosition>,
     pub settings: ReaderSettings,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+    #[serde(default)]
+    pub tts_settings: TtsSettings,
+    #[serde(default)]
+    pub reading_history: Vec<String>,
 }
 
 impl PersistedState {
@@ -256,6 +264,9 @@ impl PersistedState {
     /// Clamp corrupt or hostile field values without panicking.
     pub fn sanitized(mut self) -> Self {
         self.settings = self.settings.sanitized();
+        self.tts_settings = self.tts_settings.sanitized();
+        self.bookmarks = sanitize_bookmarks(self.bookmarks);
+        self.reading_history = sanitize_reading_history(self.reading_history);
         self.positions
             .retain(|book_id, _| !book_id.trim().is_empty());
         for position in self.positions.values_mut() {
@@ -716,6 +727,7 @@ mod tests {
                 }),
             ]),
             settings: ReaderSettings::default(),
+            ..PersistedState::default()
         }
         .sanitized();
         assert!(!sanitized.positions.contains_key(" "));

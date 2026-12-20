@@ -7,10 +7,12 @@
 //! See ADR-0372 for the M1-M4 plan.
 
 pub mod book;
+pub mod bookmarks;
 pub mod persistence;
 pub mod reader;
 pub mod shelf;
 pub mod state;
+pub mod tts;
 pub mod ui;
 pub mod web_novel;
 
@@ -21,6 +23,10 @@ pub mod web_novel;
 pub mod mobile;
 
 pub use book::{BookSummary, TocSummary, summarize_epub};
+pub use bookmarks::{
+    Bookmark, MAX_BOOKMARK_LABEL_CHARS, MAX_BOOKMARKS, MAX_READING_HISTORY,
+    sanitize_bookmark_label, sanitize_bookmarks, sanitize_reading_history,
+};
 pub use persistence::{
     LineHeight, PersistedState, PersistenceError, ReaderSettings, ReadingPosition, Theme,
     WidthPreset, load_state_from_path, save_state_to_path,
@@ -28,6 +34,11 @@ pub use persistence::{
 pub use reader::{AndroidReaderSession, ReaderChapter, SearchHit, progress_percent_for};
 pub use shelf::{Shelf, ShelfBook};
 pub use state::{AppState, Screen};
+pub use tts::{
+    DEFAULT_TTS_PITCH, DEFAULT_TTS_RATE, MAX_TTS_PITCH, MAX_TTS_RATE, MAX_TTS_TEXT_CHARS,
+    MIN_TTS_PITCH, MIN_TTS_RATE, TtsCommand, TtsError, TtsPlaybackStatus, TtsSettings, TtsState,
+    clamp_tts_pitch, clamp_tts_rate,
+};
 pub use ui::{
     AppViewModel, BookshelfBookView, BookshelfView, ReaderView, SafeAreaView, ThemePalette,
     TocItemView, UiAction, UiEffect, UiError, UiSnapshot,

@@ -1,11 +1,16 @@
 //! Type-safe screen state connecting the shelf and reader models.
 
+use crate::bookmarks::{
+    Bookmark, MAX_BOOKMARKS, MAX_READING_HISTORY, sanitize_bookmark_label, sanitize_bookmarks,
+    sanitize_reading_history,
+};
 use crate::persistence::{
     LineHeight, PersistedState, ReaderSettings, ReadingPosition, Theme, WidthPreset,
     load_state_from_path, save_state_to_path,
 };
 use crate::reader::{AndroidReaderSession, SearchHit};
 use crate::shelf::Shelf;
+use crate::tts::TtsSettings;
 use openrustbooks_core::{CoreError, CoreResult, DocumentId};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +29,9 @@ pub struct AppState {
     reader: Option<AndroidReaderSession>,
     settings: ReaderSettings,
     positions: BTreeMap<String, ReadingPosition>,
+    bookmarks: Vec<Bookmark>,
+    tts_settings: TtsSettings,
+    reading_history: Vec<String>,
     persistence_path: Option<PathBuf>,
 }
 
@@ -41,6 +49,9 @@ impl AppState {
             reader: None,
             settings: ReaderSettings::default(),
             positions: BTreeMap::new(),
+            bookmarks: Vec::new(),
+            tts_settings: TtsSettings::default(),
+            reading_history: Vec::new(),
             persistence_path: None,
         }
     }
@@ -58,6 +69,9 @@ impl AppState {
         self.persistence_path = Some(path.clone());
         let loaded = load_state_from_path(&path);
         self.settings = loaded.settings;
+        self.bookmarks = loaded.bookmarks;
+        self.tts_settings = loaded.tts_settings;
+        self.reading_history = loaded.reading_history;
         for (book_id, position) in loaded.positions {
             self.positions.insert(book_id, position);
         }
@@ -78,6 +92,9 @@ impl AppState {
         PersistedState {
             positions: self.positions.clone(),
             settings: self.settings.clone(),
+            bookmarks: self.bookmarks.clone(),
+            tts_settings: self.tts_settings.clone(),
+            reading_history: self.reading_history.clone(),
         }
         .sanitized()
     }
@@ -92,6 +109,122 @@ impl AppState {
 
     fn persist_if_configured(&self) -> CoreResult<()> {
         self.save_persistence().map_err(Into::into)
+    }
+
+    pub fn bookmarks(&self) -> &[Bookmark] {
+        &self.bookmarks
+    }
+
+    pub fn tts_settings(&self) -> &TtsSettings {
+        &self.tts_settings
+    }
+
+    pub fn reading_history(&self) -> &[String] {
+        &self.reading_history
+    }
+
+    /// Add or relabel a bookmark, rejecting unknown books/chapters and overflow.
+    pub fn add_bookmark(
+        &mut self,
+        book_id: &DocumentId,
+        chapter_index: usize,
+        label: &str,
+    ) -> CoreResult<Bookmark> {
+        let shelf_book = self
+            .shelf
+            .get(book_id)
+            .ok_or_else(|| CoreError::DocumentNotFound(book_id.as_str().to_string()))?;
+        if chapter_index >= shelf_book.chapter_count {
+            return Err(CoreError::validation("しおりの章番号が範囲外です"));
+        }
+        let label = sanitize_bookmark_label(label)
+            .ok_or_else(|| CoreError::validation("しおりのラベルが空です"))?;
+        let bookmark = Bookmark {
+            book_id: book_id.as_str().to_string(),
+            chapter_index,
+            label,
+        };
+        if let Some(existing) = self.bookmarks.iter_mut().find(|existing| {
+            existing.book_id == bookmark.book_id && existing.chapter_index == bookmark.chapter_index
+        }) {
+            *existing = bookmark.clone();
+        } else {
+            if self.bookmarks.len() >= MAX_BOOKMARKS {
+                return Err(CoreError::validation("しおりの上限に達しています"));
+            }
+            self.bookmarks.push(bookmark.clone());
+        }
+        self.bookmarks = sanitize_bookmarks(std::mem::take(&mut self.bookmarks));
+        self.persist_if_configured()?;
+        Ok(bookmark)
+    }
+
+    /// Remove a bookmark fail-closed when it does not exist.
+    pub fn remove_bookmark(
+        &mut self,
+        book_id: &DocumentId,
+        chapter_index: usize,
+    ) -> CoreResult<()> {
+        let before = self.bookmarks.len();
+        self.bookmarks.retain(|bookmark| {
+            !(bookmark.book_id == book_id.as_str() && bookmark.chapter_index == chapter_index)
+        });
+        if self.bookmarks.len() == before {
+            return Err(CoreError::validation("しおりが見つかりません"));
+        }
+        self.persist_if_configured()
+    }
+
+    /// Open the bookmark's book and jump to its chapter across screen states.
+    pub fn jump_to_bookmark(
+        &mut self,
+        book_id: &DocumentId,
+        chapter_index: usize,
+    ) -> CoreResult<()> {
+        let exists = self.bookmarks.iter().any(|bookmark| {
+            bookmark.book_id == book_id.as_str() && bookmark.chapter_index == chapter_index
+        });
+        if !exists {
+            return Err(CoreError::validation("しおりが見つかりません"));
+        }
+        let chapter_count = self
+            .shelf
+            .get(book_id)
+            .ok_or_else(|| CoreError::DocumentNotFound(book_id.as_str().to_string()))?
+            .chapter_count;
+        if chapter_index >= chapter_count {
+            return Err(CoreError::validation("しおりの章番号が範囲外です"));
+        }
+        if self.screen == Screen::Reader {
+            let already_open = self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.book_id() == book_id);
+            if !already_open {
+                self.return_to_bookshelf()?;
+            }
+        }
+        if self.screen == Screen::Bookshelf {
+            self.open_book(book_id)?;
+        }
+        self.jump_to_chapter(chapter_index)
+    }
+
+    /// Clamp and persist TTS settings, returning the sanitized values.
+    pub fn set_tts_settings(
+        &mut self,
+        rate: f32,
+        pitch: f32,
+        auto_next_chapter: bool,
+    ) -> CoreResult<TtsSettings> {
+        self.tts_settings = TtsSettings {
+            rate,
+            pitch,
+            auto_next_chapter,
+        }
+        .sanitized();
+        self.persist_if_configured()?;
+        Ok(self.tts_settings.clone())
     }
 
     pub fn shelf(&self) -> &Shelf {
@@ -308,7 +441,16 @@ impl AppState {
         let last_viewed_at = self.shelf.get(&id).and_then(|book| book.last_viewed_at);
         let position = ReadingPosition::new(index, progress, last_viewed_at);
         self.positions.insert(id.as_str().to_string(), position);
+        self.record_reading_history(&id);
         self.persist_if_configured()
+    }
+
+    fn record_reading_history(&mut self, book_id: &DocumentId) {
+        let id = book_id.as_str().to_string();
+        self.reading_history.retain(|existing| existing != &id);
+        self.reading_history.insert(0, id);
+        self.reading_history = sanitize_reading_history(std::mem::take(&mut self.reading_history));
+        self.reading_history.truncate(MAX_READING_HISTORY);
     }
 
     fn apply_settings_to_reader(&mut self) {

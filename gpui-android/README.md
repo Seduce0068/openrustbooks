@@ -283,6 +283,74 @@ Tauri 2 Android / Web / Desktop / リリース経路は変更していません�
   - Kotlin / Manifest は静的整備と XML 構文確認までで、Android target の
     `cargo check` は環境の registry 書き込み制限により再実行できていません。
 
+## Phase 3 実装内容と検証結果（しおり／読書履歴・TTS 制御・Android TextToSpeech JNI）
+
+2026-12-21 に `origin/master`（`09c32ca`: PR #102 Phase 2 マージ後）から
+Phase 3 を実装しました。独立ワークスペース・パッケージ ID
+（`com.openrustbooks.gpui`）・ネイティブライブラリ名
+（`openrustbooks_gpui_android`）は維持し、ルート workspace や既存の
+Tauri 2 Android / Web / Desktop / リリース経路は変更していません。
+
+- **しおり・読書履歴・TTS 設定の永続化（`src/bookmarks.rs` / `src/persistence.rs` / `src/state.rs`）**
+  - `PersistedState` に `bookmarks`（書籍 ID・章番号・短いラベル、最大
+    `MAX_BOOKMARKS` 件）、`tts_settings`（速度 `0.5..=2.0`・ピッチ
+    `0.5..=2.0`・自動次章送り ON/OFF）、`reading_history`（書籍 ID の
+    重複除去・上限 `MAX_READING_HISTORY` 件）を `#[serde(default)]` 付きで
+    追加し、既存の保存 JSON が既定値補完で読み込める後方互換を維持しました。
+  - しおりは同じ書籍 ID・章番号の重複をラベル更新として扱い、空 ID・空ラベル・
+    章範囲外・上限超過を fail-closed に拒否します。ジャンプは本棚／リーダー
+    状態をまたいで対象書籍を開き、対象章へ移動します。
+  - 読書履歴は書籍を開くたびに先頭へ移動し、重複を除去して上限で切り詰めます。
+- **TTS コントローラ（`src/tts.rs`）**
+  - JNI / Android 非依存の `TtsState` / `TtsCommand`
+    （`Speak { text, rate, pitch }` / `Pause` / `Stop`）を追加しました。
+    文字数上限（`MAX_TTS_TEXT_CHARS`）、速度・ピッチの fail-closed クランプ
+    （非有限値は既定値 1.0、範囲外は 0.5..=2.0 へクランプ）、
+    Idle / Playing / Paused の状態遷移（Idle での Pause 拒否、Stop で Idle 復帰）
+    をホスト単体テストで検証します。
+- **ViewModel / スナップショット / 最小 GPUI 配線（`src/ui/`）**
+  - `src/ui/bookmark_tts.rs`・`src/ui/bookmark_tts_tests.rs` へ新規ロジックと
+    テストを分割し、`view_model.rs` は 50,000 バイト未満を維持しました。
+    `UiAction` にしおり追加・削除・ジャンプ、TTS 設定更新・保存、再生
+    （Speak / Pause / Stop / プラットフォーム状態同期）を追加し、
+    `UiSnapshot` に `bookmarks`・`reading_history`・`tts`（速度・ピッチ・
+    自動次章送り・再生状態）を追加しました。
+  - `src/ui/gpui_view.rs` は `target_os = "android"` かつ `feature = "mobile"`
+    限定で、しおり追加／一覧からの移動・削除、TTS 再生／一時停止／停止の
+    最小操作と `BridgeEvent::TtsStatus` の反映を配線しました。
+- **Android TextToSpeech JNI ブリッジ（`src/mobile/jni_bridge.rs` / `MainActivity.kt`）**
+  - `BridgeEvent::TtsStatus(TtsPlaybackStatus)` と `push_tts_status(status_code)` を
+    追加し、状態コード `0 = Idle` / `1 = Playing` / `2 = Paused` のみを受け付け、
+    負値・範囲外コードを fail-closed で拒否します。既存の有界 FIFO
+    （`MAX_PENDING_BRIDGE_EVENTS`）と reject 件数計測を共有します。
+  - `#[cfg(target_os = "android")]` の
+    `Java_com_openrustbooks_gpui_MainActivity_nativeOnTtsStatusChanged` と、
+    Kotlin `speakText(text, rate, pitch)` / `pauseSpeaking()` / `stopSpeaking()`
+    呼び出しヘルパーを追加しました。
+  - `MainActivity.kt` は Android 標準 `android.speech.tts.TextToSpeech` を遅延
+    初期化し、`speakText(text, rate, pitch)`（文字数上限・速度／ピッチクランプ・
+    初期化待ちの保留）、`pauseSpeaking()` / `stopSpeaking()`、`onDestroy` での
+    `stop()` と `shutdown()` 解放、`nativeOnTtsStatusChanged(status)` 通知を実装しました。
+- **検証結果（2026-12-21、Rust 1.100.1 ホスト）**
+  - `cargo fmt --all -- --check`: PASS
+  - `cargo clippy --workspace --all-targets -- -D warnings`: PASS
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: PASS
+  - `cargo test --workspace`: PASS（83 tests）
+  - `cargo test --workspace --all-features`: PASS（83 tests）
+  - ルート `cargo metadata --no-deps --locked >/dev/null`: PASS
+  - `BETTERLEAKS_CONFIG=.betterleaks.toml betterleaks git --staged --no-banner --redact`: PASS
+  - 変更・追加した全 `.rs` ファイルが 50,000 バイト未満であることを確認
+    （最大は `src/ui/view_model.rs` の 39,063 B）。
+  - 追加テスト: 旧版 `PersistedState` JSON の後方互換読込／しおり上限・重複・
+    削除・ジャンプ／読書履歴の重複除去と上限／TTS 速度・ピッチのクランプと
+    非有限値フォールバック／`Speak`・`Pause`・`Stop` 遷移／
+    `push_tts_status` の境界値と有界キュー／設定の永続化と再読込。
+- **未実機検証**
+  - Android 実 `.so` 生成（`cargo-ndk`）・debug APK ビルド・実機での
+    `TextToSpeech` 発話・一時停止・停止・`onDestroy` 解放は未実行です。
+    Kotlin / JNI は静的整備とホスト契約テストまでで、実機 TTS 音声出力は
+    未確認です。
+
 ## 本番アプリとの役割分担
 
 | 項目 | 本番 Tauri 2 Android | 並行 GPUI Android |

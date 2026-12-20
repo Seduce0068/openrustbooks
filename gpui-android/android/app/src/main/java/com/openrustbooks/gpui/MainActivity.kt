@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.speech.tts.TextToSpeech
 import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -15,10 +16,10 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * NativeActivity host for the GPUI Android Phase 1/2 window.
+ * NativeActivity host for the GPUI Android Phase 1-3 window.
  *
  * Forwards edge-to-edge WindowInsets, IME height, SAF EPUB picker results, and
- * ACTION_SEND shared text to the Rust JNI bridge
+ * ACTION_SEND shared text, and TTS playback/status to the Rust JNI bridge
  * (`com.openrustbooks.gpui.MainActivity` symbol prefix).
  */
 class MainActivity : NativeActivity() {
@@ -28,13 +29,30 @@ class MainActivity : NativeActivity() {
         private const val MAX_SAF_BYTES = 256L * 1024L * 1024L
         private const val UNKNOWN_SIZE = -1L
         private const val CACHE_DIR_NAME = "saf-import"
+        private const val TTS_STATUS_IDLE = 0
+        private const val TTS_STATUS_PLAYING = 1
+        private const val TTS_STATUS_PAUSED = 2
+        private const val TTS_MIN_VALUE = 0.5f
+        private const val TTS_MAX_VALUE = 2.0f
+        private const val TTS_DEFAULT_VALUE = 1.0f
+        private const val MAX_TTS_CHARS = 4096
+        private const val TTS_UTTERANCE_ID = "openrustbooks-gpui-tts"
     }
 
     private var lastSharedText: String? = null
+    private var textToSpeech: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingTtsRequest: TtsRequest? = null
 
     private data class DocumentMetadata(
         val displayName: String,
         val sizeBytes: Long,
+    )
+
+    private data class TtsRequest(
+        val text: String,
+        val rate: Float,
+        val pitch: Float,
     )
 
     private external fun nativeOnWindowInsetsChanged(
@@ -54,6 +72,8 @@ class MainActivity : NativeActivity() {
     )
 
     private external fun nativeOnSharedTextReceived(text: String)
+
+    private external fun nativeOnTtsStatusChanged(status: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +102,15 @@ class MainActivity : NativeActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
+    }
+
+    override fun onDestroy() {
+        pendingTtsRequest = null
+        ttsReady = false
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
+        textToSpeech = null
+        super.onDestroy()
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -157,6 +186,84 @@ class MainActivity : NativeActivity() {
         val target = currentFocus ?: window.decorView
         inputMethodManager.hideSoftInputFromWindow(target.windowToken, 0)
         target.clearFocus()
+    }
+
+    /** Lazily create the platform engine and report initialization failure fail-closed. */
+    private fun ensureTextToSpeech(): TextToSpeech? {
+        textToSpeech?.let { return it }
+        val engine = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                val pending = pendingTtsRequest
+                pendingTtsRequest = null
+                if (pending != null) {
+                    dispatchSpeak(pending.text, pending.rate, pending.pitch)
+                }
+            } else {
+                ttsReady = false
+                pendingTtsRequest = null
+                textToSpeech = null
+                nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+            }
+        }
+        textToSpeech = engine
+        return engine
+    }
+
+    private fun clampTtsValue(value: Float): Float {
+        if (!value.isFinite()) return TTS_DEFAULT_VALUE
+        return value.coerceIn(TTS_MIN_VALUE, TTS_MAX_VALUE)
+    }
+
+    private fun dispatchSpeak(text: String, rate: Float, pitch: Float) {
+        val engine = textToSpeech
+        if (engine == null || !ttsReady) {
+            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+            return
+        }
+        engine.setSpeechRate(rate)
+        engine.setPitch(pitch)
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, TTS_UTTERANCE_ID)
+        nativeOnTtsStatusChanged(
+            if (result == TextToSpeech.SUCCESS) TTS_STATUS_PLAYING else TTS_STATUS_IDLE,
+        )
+    }
+
+    /** Speak bounded chapter text with sanitized rate/pitch values. */
+    fun speakText(text: String, rate: Float, pitch: Float) {
+        val trimmed = text.trim()
+        val tooLong = trimmed.codePointCount(0, trimmed.length) > MAX_TTS_CHARS
+        if (trimmed.isEmpty() || tooLong) {
+            pendingTtsRequest = null
+            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+            return
+        }
+        val safeRate = clampTtsValue(rate)
+        val safePitch = clampTtsValue(pitch)
+        val engine = ensureTextToSpeech()
+        if (engine == null) {
+            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+            return
+        }
+        if (!ttsReady) {
+            pendingTtsRequest = TtsRequest(trimmed, safeRate, safePitch)
+            return
+        }
+        dispatchSpeak(trimmed, safeRate, safePitch)
+    }
+
+    /** Stop playback while keeping the paused state visible to the Rust controller. */
+    fun pauseSpeaking() {
+        pendingTtsRequest = null
+        textToSpeech?.stop()
+        nativeOnTtsStatusChanged(TTS_STATUS_PAUSED)
+    }
+
+    /** Stop playback and clear any pending lazy-initialization request. */
+    fun stopSpeaking() {
+        pendingTtsRequest = null
+        textToSpeech?.stop()
+        nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
     }
 
     /** Copy a picked SAF EPUB into the app cache with a bounded, sanitized name. */
