@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0](https://github.com/Seduce0068/openrustbooks/compare/v0.5.0...v0.6.0) (2026-12-20)
+
+
+### Features
+
+* **gpui-android:** add M2 bookshelf reader state and mobile host scaffold ([#84](https://github.com/Seduce0068/openrustbooks/issues/84)) ([3fc79a8](https://github.com/Seduce0068/openrustbooks/commit/3fc79a8a6b16795e36cf3f5d42d397efcc8ae2ea))
+* **gpui-android:** add M3 persistence, search, theme, and mobile boundaries ([#87](https://github.com/Seduce0068/openrustbooks/issues/87)) ([9bbed6c](https://github.com/Seduce0068/openrustbooks/commit/9bbed6ca6bd7a5d39950a107d86cbd6c8d16694a))
+* **gpui-android:** add M4 manual APK verification workflow and parallel distribution decision ([#88](https://github.com/Seduce0068/openrustbooks/issues/88)) ([26ec5e6](https://github.com/Seduce0068/openrustbooks/commit/26ec5e687fc67abbf36efc6d7e3df8f21c5d1d5b))
+* **gpui-android:** add prerelease APK workflow for Obtainium ([#91](https://github.com/Seduce0068/openrustbooks/issues/91)) ([b1f0dc1](https://github.com/Seduce0068/openrustbooks/commit/b1f0dc18cb5ca4708e6a47da38e9359f4663556c))
+
+
+### Bug Fixes
+
+* **android:** complete dogfooding batch 2 and mobile CDP gate ([#90](https://github.com/Seduce0068/openrustbooks/issues/90)) ([1bb66bd](https://github.com/Seduce0068/openrustbooks/commit/1bb66bdb2f82fcf337762c6ee3b5889b6a2bda78))
+* **android:** resolve Batch 1 reader, parser, home, and bookshelf UX bugs ([#89](https://github.com/Seduce0068/openrustbooks/issues/89)) ([8d382e2](https://github.com/Seduce0068/openrustbooks/commit/8d382e2fbabff3e82ff8846502c0da6446d5a19f))
+* **core:** move futures/bytes to native-only deps and drop unused workspace uuid ([#85](https://github.com/Seduce0068/openrustbooks/issues/85)) ([b4ceeff](https://github.com/Seduce0068/openrustbooks/commit/b4ceeff1164466942e38899cb162f517e5187967))
+
 ## [0.5.0](https://github.com/Seduce0068/openrustbooks/compare/v0.4.2...v0.5.0) (2026-12-20)
 
 
