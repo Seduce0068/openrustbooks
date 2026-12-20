@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/Seduce0068/openrustbooks/compare/v0.6.1...v0.6.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **web:** fix adversarial UI clipping, landscape layout, and vertical scroll ([#95](https://github.com/Seduce0068/openrustbooks/issues/95)) ([3c0e2bc](https://github.com/Seduce0068/openrustbooks/commit/3c0e2bcab428b1effd5abc554a4def3e69e5aaab))
+
 ## [0.6.1](https://github.com/Seduce0068/openrustbooks/compare/v0.6.0...v0.6.1) (2026-12-20)
 
 
