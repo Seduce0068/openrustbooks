@@ -90,9 +90,9 @@ JNI / Activity の実接続は M4 評価でも未完了の本番昇格条件と�
 
 ## ホスト環境での検証
 
-Rust 1.95.0 以上で次を実行します（2026-12-20 の M4 実装時に
+Rust 1.95.0 以上で次を実行します（2026-12-21 の Phase 1 実装時に
 Rust 1.100.1 ホストで下記 5 コマンドとルート `cargo metadata --no-deps --locked`
-を通過確認済み。既定 feature 28 テスト、`--all-features` 42 テストが成功）。
+を通過確認済み。既定 feature 56 テスト、`--all-features` 56 テストが成功）。
 
 ```bash
 cd gpui-android
@@ -132,6 +132,83 @@ ADR-0373 の本番昇格条件として残している未対応範囲（実装�
 - **GPUI 描画接続と実機性能**: GPUI ビューへの状態接続、Android 実機での
   描画性能・メモリ使用量計測、実 `.so` 生成を伴う手動検証ワークフローの実行と
   実機確認は未実機検証（ワークフロー自体は M4 で追加）。
+
+## Phase 1 実装内容と検証結果（UI shell / ViewModel / Activity・JNI bridge）
+
+2026-12-21 に Phase 1 を実装しました。独立 workspace・パッケージ ID
+（`com.openrustbooks.gpui`）・ネイティブライブラリ名
+（`openrustbooks_gpui_android`）は維持し、ルート workspace や既存の
+Tauri 2 Android / Web / Desktop / リリース経路は変更していません。
+
+- **UI 非依存の描画モデル / ViewModel（`src/ui/`）**
+  - `mod.rs`・`bookshelf_view.rs`・`reader_view.rs`・`theme_palette.rs`・
+    `view_model.rs` を新設。`AppViewModel` が既存の `AppState` / `Screen` /
+    `Shelf` / `AndroidReaderSession` / `WindowInsets` / `PersistedState` を駆動し、
+    アクション（`UiAction`）と表示スナップショット（`UiSnapshot`）を返します。
+  - 本棚: 書籍一覧・空状態・章位置と進捗%・SAF 取り込みボタン要求
+    （`UiEffect::OpenEpubPicker`）・ステータス/エラー表示。
+  - リーダー: 章タイトル・本文・前後章移動・目次ジャンプ・テーマ切替
+    （Light / Dark / Sepia）・文字サイズ増減・現在章/全章検索バーとヒット移動・
+    本棚へ戻る。SafeArea は検証済み `WindowInsets` と IME 高さからルート余白
+    （bottom は `max(insets.bottom, ime_bottom)`）を算出します。
+  - SAF 取り込みアクションは `saf.rs` の URI/拡張子/サイズ/トラバーサル検証と
+    実バイト長検証を通してから `AppState` へ渡します。
+- **Android GPUI View（`src/ui/gpui_view.rs`）**
+  - `#[cfg(all(target_os = "android", feature = "mobile"))]` でのみコンパイル。
+    `gpui-pre` 0.3.5 / `gpui-pre-mobile` 0.1.0 の公開 crate ソース（crates.io 配布物）
+    の API に合わせて `Render` ルートビューを実装し、本棚／リーダーと各操作、
+    検索バー、安全余白パディングを描画します。
+  - `src/mobile/entry.rs` の空クロージャを置き換え、
+    `Application::with_platform(...).run(|cx| ...)` から
+    `open_root_window(cx)` でルート View を開き、JNI bridge のイベントを
+    ポーリングして ViewModel へ反映します。
+  - ホスト CI では `gpui-pre` をコンパイルしないため、ホスト単体テストは
+    ViewModel のスナップショット契約を検証します。
+- **Kotlin Activity / Manifest / Gradle（`android/`）**
+  - `android/app/src/main/java/com/openrustbooks/gpui/MainActivity.kt` を新設。
+    `NativeActivity` を継承し、`ViewCompat.setOnApplyWindowInsetsListener` で
+    `systemBars() | displayCutout() | ime()` を取得して
+    `nativeOnWindowInsetsChanged(top, bottom, left, right, imeBottom)` を呼び出します。
+  - SAF は `Intent.ACTION_OPEN_DOCUMENT` + `application/epub+zip` の
+    `openEpubPicker()`、`onActivityResult` での `content://` URI・表示名・サイズ取得
+    → `nativeOnEpubPicked(uri, displayName, sizeBytes)`、および上限付きの
+    `copyEpubToCache` / `readEpubBytes` ヘルパーを実装。
+    `showSoftInput` / `hideSoftInput` ヘルパーも追加しました。
+  - `AndroidManifest.xml` を `android:hasCode="true"` と `.MainActivity` に更新
+    （`com.openrustbooks.gpui` / `openrustbooks_gpui_android` 契約維持）。
+  - `build.gradle.kts` に Kotlin Android プラグイン 2.2.10 と
+    `androidx.core:core-ktx:1.20.0`、JVM 17 設定を追加。
+- **JNI bridge（`src/mobile/jni_bridge.rs`）**
+  - UI 非依存でスレッドセーフな有界 FIFO キュー（`JniBridge`）。Insets・IME 高さ・
+    SAF 選択結果を `insets.rs` / `saf.rs` で検証し、不正値（負値・外部スキーム・
+    パストラバーサル・非 EPUB・サイズ超過・キュー満杯）は fail-closed で拒否します。
+  - `#[cfg(target_os = "android")]` の `extern "system"` JNI エントリポイント
+    （`Java_com_openrustbooks_gpui_MainActivity_nativeOnWindowInsetsChanged` 等）
+    からキューへ配送し、Android 側ヘルパーで `openEpubPicker` /
+    `showSoftInput` / `hideSoftInput` を呼び出します。
+- **検証結果（2026-12-21、Rust 1.100.1 ホスト）**
+  - `cargo fmt --all -- --check`: PASS
+  - `cargo clippy --workspace --all-targets -- -D warnings`: PASS
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: PASS
+  - `cargo test --workspace`: PASS（56 tests）
+  - `cargo test --workspace --all-features`: PASS（56 tests）
+  - ルート `cargo metadata --no-deps --locked`: PASS
+  - 追加確認として Android target 向け
+    `cargo check --lib --target aarch64-linux-android --features mobile` も
+    NDK r27c で通過（既存 `android_main` の FFI 警告 1 件のみ）。
+  - 追加・変更した全 `.rs` ファイルが 50,000 B 未満であることを確認。
+- **未実機検証（正直な切り分け）**
+  - Android 実 `.so` 生成（`cargo-ndk`）・debug APK ビルド・実機インストールは
+    この環境では未実行です。`AndroidManifest` / Kotlin / Gradle 設定は静的整備と
+    ホスト契約テスト・Android target 型チェックまでで、GPUI ルート View の
+    実機描画・WindowInsets 反映・IME キーボード表示・SAF ピッカー実動作は
+    未実機確認です。
+  - `gpui-pre-mobile` が完全な日本語 IME composition に案内する
+    `GpuiInputActivity` は同梱していません。検索バーはスナップショットと
+    `showSoftInput` / `hideSoftInput` 接続基盤までで、EditText 経由の本文入力は
+    実機検証と併せて未対応です。
+  - 既存の M4 未対応範囲（TalkBack、ルビ・縦書き、実機性能計測）は継続して
+    ADR-0373 の本番昇格条件です。
 
 ## 本番アプリとの役割分担
 
@@ -227,8 +304,9 @@ gh run download <run-id> -n gpui-android-debug-apk
    - 日本語 IME / SAF 文書選択: SAF の結果モデルと検証ヘルパーは M3 で実装し
      ホスト単体テスト済みだが、`gpui-pre-mobile` の `GpuiInputActivity` /
      `GpuiPathPicker` Java ソースは crate 配布物に含まれないため未同梱。
-     manifest は `android.app.NativeActivity` のまま `com.openrustbooks.gpui` と
-     ネイティブライブラリ名を維持する。
+     manifest は M4 時点では `android.app.NativeActivity` で
+     `com.openrustbooks.gpui` とネイティブライブラリ名を維持していた
+     （Phase 1 で `MainActivity` へ更新。上記 Phase 1 参照）。
 
 ## 参照
 

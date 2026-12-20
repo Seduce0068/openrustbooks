@@ -11,8 +11,12 @@ pub mod persistence;
 pub mod reader;
 pub mod shelf;
 pub mod state;
+pub mod ui;
 
-#[cfg(feature = "mobile")]
+// The boundary modules stay host-buildable (including the JNI queue contract)
+// so host CI exercises every module without Android SDK/NDK. Android builds
+// still require the `mobile` feature for `gpui_mobile`/`android-activity`.
+#[cfg(any(not(target_os = "android"), feature = "mobile"))]
 pub mod mobile;
 
 pub use book::{BookSummary, TocSummary, summarize_epub};
@@ -23,6 +27,10 @@ pub use persistence::{
 pub use reader::{AndroidReaderSession, ReaderChapter, SearchHit, progress_percent_for};
 pub use shelf::{Shelf, ShelfBook};
 pub use state::{AppState, Screen};
+pub use ui::{
+    AppViewModel, BookshelfBookView, BookshelfView, ReaderView, SafeAreaView, ThemePalette,
+    TocItemView, UiAction, UiEffect, UiError, UiSnapshot,
+};
 
 /// Android application package ID configured in `android/app/build.gradle.kts`.
 pub const ANDROID_PACKAGE_ID: &str = "com.openrustbooks.gpui";

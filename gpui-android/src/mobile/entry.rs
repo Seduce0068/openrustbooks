@@ -14,15 +14,20 @@ pub fn run_android_host(app: android_activity::AndroidApp) -> Result<(), Android
     gpui_mobile::android::init_logger();
     gpui_mobile::android::jni::install_panic_hook();
     let platform = gpui_mobile::android::jni::init_platform(&app);
+    let _ = crate::mobile::jni_bridge::global_bridge();
     let shared = gpui_mobile::android::SharedPlatform::new(std::sync::Arc::clone(platform));
-    gpui_mobile::gpui::Application::with_platform(shared.into_rc()).run(|_cx| {});
+    gpui_mobile::gpui::Application::with_platform(shared.into_rc()).run(|cx| {
+        if let Err(error) = crate::ui::gpui_view::open_root_window(cx) {
+            panic!("openrustbooks GPUI Android root view failed: {error}");
+        }
+    });
     Ok(())
 }
 
 /// Shared-library entry point loaded by `android-activity`.
 ///
-/// The host validates the contract and boots the `gpui-pre-mobile` platform.
-/// Concrete GPUI view rendering remains an M4 evaluation item.
+/// The host validates the contract, boots the `gpui-pre-mobile` platform, and
+/// opens the GPUI root view wired to `AppViewModel` and the JNI bridge queue.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
