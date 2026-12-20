@@ -51,11 +51,29 @@ FIELD_RE = re.compile(
 
 
 def read(rel: str) -> str | None:
-    try:
-        return (root / rel).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        errors.append(f"{rel} を読み込めません: {exc}")
-        return None
+    target = root / rel
+    if target.is_file():
+        try:
+            return target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(f"{rel} を読み込めません: {exc}")
+            return None
+    if rel.endswith(".rs"):
+        mod_dir = root / rel[:-3]
+        if mod_dir.is_dir():
+            paths = sorted(mod_dir.rglob("*.rs"), key=lambda path: path.as_posix())
+            if not paths:
+                errors.append(f"{rel[:-3]} 配下に .rs ファイルがありません")
+                return None
+            chunks: list[str] = []
+            for path in paths:
+                try:
+                    chunks.append(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError) as exc:
+                    errors.append(f"{path.relative_to(root).as_posix()} を読み込めません: {exc}")
+            return "\n".join(chunks)
+    errors.append(f"{rel} を読み込めません: ファイルまたはモジュールディレクトリが存在しません")
+    return None
 
 
 def read_web() -> str | None:

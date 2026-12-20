@@ -460,12 +460,46 @@ fn main() -> ExitCode {
                 None => Vec::new(),
             }
         } else {
-            match fs::read_to_string(root.join(rel)) {
-                Ok(text) => parse_structs(&text, rel, expected, &mut errors),
-                Err(err) => {
-                    errors.push(format!("{} を読み込めません: {}", rel, err));
-                    Vec::new()
+            let file_path = root.join(rel);
+            let mod_dir = rel.strip_suffix(".rs").map(|stem| root.join(stem));
+            if file_path.is_file() {
+                match fs::read_to_string(&file_path) {
+                    Ok(text) => parse_structs(&text, rel, expected, &mut errors),
+                    Err(err) => {
+                        errors.push(format!("{} を読み込めません: {}", rel, err));
+                        Vec::new()
+                    }
                 }
+            } else if let Some(dir) = mod_dir.filter(|dir| dir.is_dir()) {
+                let mut paths = Vec::new();
+                if let Err(err) = collect_rs_files(&dir, &mut paths) {
+                    errors.push(format!("{} を読み込めません: {}", dir.display(), err));
+                    Vec::new()
+                } else {
+                    paths.sort();
+                    if paths.is_empty() {
+                        errors.push(format!("{} 配下に .rs ファイルがありません", dir.display()));
+                        Vec::new()
+                    } else {
+                        let mut chunks = Vec::new();
+                        for path in paths {
+                            match fs::read_to_string(&path) {
+                                Ok(text) => chunks.push(text),
+                                Err(err) => {
+                                    let path_rel = path
+                                        .strip_prefix(&root)
+                                        .map(|p| p.display().to_string())
+                                        .unwrap_or_else(|_| path.display().to_string());
+                                    errors.push(format!("{} を読み込めません: {}", path_rel, err));
+                                }
+                            }
+                        }
+                        parse_structs(&chunks.join("\n"), rel, expected, &mut errors)
+                    }
+                }
+            } else {
+                errors.push(format!("{} を読み込めません: ファイルまたはモジュールディレクトリが存在しません", rel));
+                Vec::new()
             }
         };
         sources.push((rel.clone(), parsed));

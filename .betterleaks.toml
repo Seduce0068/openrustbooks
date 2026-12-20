@@ -73,6 +73,7 @@ isInstructionalPlaceholder
 || (
   (
     attributes["path"] == "core/src/ai_markdown/client.rs"
+    || attributes["path"] == "core/src/ai_markdown/client/tests/url_and_factory.rs"
     || attributes["path"] == ".betterleaks.toml"
   )
   && filter.matchesAny(finding["match"], [
