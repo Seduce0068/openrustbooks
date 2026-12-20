@@ -22,6 +22,7 @@ use crate::reader_navigation::{
 use crate::reader_progress::{
     content_horizontal_scroll_metrics, content_scroll_left, content_scroll_metrics,
     content_scroll_top, current_reading_progress, saved_scroll_left,
+    vertical_swipe_scrolls_content, vertical_wheel_scroll_left,
 };
 use crate::reader_search::reader_selection_is_non_empty;
 use crate::reader_tap::{ReaderTapZone, classify_reader_tap_zone, reader_tap_zones_enabled};
@@ -59,6 +60,7 @@ pub(crate) fn build_navigation_handlers(
         current,
         swipe_threshold,
         vertical_scroll_threshold,
+        vertical,
         landmarks,
         chapter_hrefs,
         page_list,
@@ -154,6 +156,12 @@ pub(crate) fn build_navigation_handlers(
             };
             let dx = touch.client_x() as f64 - start_x;
             let dy = touch.client_y() as f64 - start_y;
+            if vertical.get_untracked() {
+                let (_, scroll_width, client_width) = content_horizontal_scroll_metrics();
+                if vertical_swipe_scrolls_content(true, scroll_width, client_width) {
+                    return;
+                }
+            }
             // 縦移動が大きい場合はスクロールとみなして無視する。
             if (dy.abs() as usize) >= vertical_scroll_threshold.get_untracked() {
                 return;
@@ -282,10 +290,19 @@ pub(crate) fn build_navigation_handlers(
                 .get_attribute("data-chapter-fragment")
                 .filter(|value| !value.is_empty());
             navigate_to(index, fragment);
-            let is_mobile = web_sys::window()
-                .and_then(|window| window.inner_width().ok())
-                .and_then(|width| width.as_f64())
-                .is_some_and(|width| width <= 768.0);
+            let is_mobile = web_sys::window().is_some_and(|window| {
+                let width = window
+                    .inner_width()
+                    .ok()
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(f64::INFINITY);
+                let height = window
+                    .inner_height()
+                    .ok()
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(f64::INFINITY);
+                width <= 768.0 || height <= 540.0
+            });
             if is_mobile {
                 set_toc_open.set(false);
             }
@@ -342,6 +359,7 @@ pub(crate) fn build_navigation_handlers(
 pub(crate) struct ReaderInteractionHandlers {
     pub(crate) on_content_click: Rc<dyn Fn(web_sys::MouseEvent)>,
     pub(crate) on_scroll: Rc<dyn Fn(web_sys::Event)>,
+    pub(crate) on_content_wheel: Rc<dyn Fn(web_sys::WheelEvent)>,
     pub(crate) disable_continuous_mode: Rc<dyn Fn()>,
 }
 
@@ -749,6 +767,40 @@ pub(crate) fn build_interaction_handlers(
         })
     };
 
+    // 縦書き時は通常マウスの縦ホイール（deltaY）を横方向の読み進めへ変換する。
+    let on_content_wheel: Rc<dyn Fn(web_sys::WheelEvent)> =
+        Rc::new(move |event: web_sys::WheelEvent| {
+            if !vertical.get_untracked() {
+                return;
+            }
+            let dx = event.delta_x();
+            let dy = event.delta_y();
+            if dy == 0.0 || dx != 0.0 {
+                return;
+            }
+            event.prevent_default();
+            let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+                return;
+            };
+            let Ok(Some(element)) = document.query_selector(".reader-content") else {
+                return;
+            };
+            let delta_y = match event.delta_mode() {
+                web_sys::WheelEvent::DOM_DELTA_LINE => dy * 16.0,
+                web_sys::WheelEvent::DOM_DELTA_PAGE => {
+                    dy * f64::from(element.client_height().max(1))
+                }
+                _ => dy,
+            };
+            let next = vertical_wheel_scroll_left(
+                element.scroll_left(),
+                delta_y,
+                element.scroll_width(),
+                element.client_width(),
+            );
+            element.set_scroll_left(next);
+        });
+
     // 連続スクロールを無効にしたとき、連結表示を解除して単一章へ戻す。
     // 起点の章を表示中なら DOM を保ったまま追記セクションだけを取り除く。
     let disable_continuous_mode: Rc<dyn Fn()> = {
@@ -789,6 +841,7 @@ pub(crate) fn build_interaction_handlers(
     ReaderInteractionHandlers {
         on_content_click,
         on_scroll,
+        on_content_wheel,
         disable_continuous_mode,
     }
 }

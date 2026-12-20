@@ -101,6 +101,7 @@ pub(crate) fn reader_view(
     let ReaderInteractionHandlers {
         on_content_click,
         on_scroll,
+        on_content_wheel,
         ..
     } = interaction;
     let ReaderControlsHandlers {
@@ -159,6 +160,7 @@ pub(crate) fn reader_view(
     let on_chapter_filter_keydown = callback(on_chapter_filter_keydown);
     let on_content_click = callback(on_content_click);
     let on_scroll = callback(on_scroll);
+    let on_content_wheel = callback(on_content_wheel);
     let on_font_smaller = callback(on_font_smaller);
     let on_font_larger = callback(on_font_larger);
     let on_line_spacing = callback(on_line_spacing);
@@ -258,7 +260,10 @@ pub(crate) fn reader_view(
                 title="集中モードを終了 (f)"
                 aria-label="集中モードを終了"
                 on:click=on_focus_mode_exit
-            >"集中モードを終了"</button>
+            >
+                <span class="reader-label-long">"集中モードを終了"</span>
+                <span class="reader-label-short">"終了"</span>
+            </button>
             <div class="reader-toolbar">
                 <div class="reader-toolbar-primary">
                     <button id="reader-back" class="btn" aria-label="前の履歴へ戻る" title="前の履歴へ戻る" aria-keyshortcuts="Alt+ArrowLeft" on:click=on_history_back disabled=move || !can_back.get()>"戻る"</button>
@@ -504,7 +509,7 @@ pub(crate) fn reader_view(
                         </ol>
                     </nav>
                 </aside>
-                <div class="reader-content" role="region" aria-labelledby="reader-chapter-title" tabindex="0" on:click=on_content_click on:scroll=on_scroll on:touchstart=on_touch_start on:touchend=on_touch_end>
+                <div class="reader-content" role="region" aria-labelledby="reader-chapter-title" tabindex="0" on:click=on_content_click on:scroll=on_scroll on:wheel=on_content_wheel on:touchstart=on_touch_start on:touchend=on_touch_end>
                     <div class="document-content reader-html" inner_html=move || content.get() lang=move || content_lang.get()></div>
                 </div>
             </div>

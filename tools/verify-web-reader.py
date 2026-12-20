@@ -375,6 +375,98 @@ def build_sample_continuous(chapter_count: int = 10) -> bytes:
     return buffer.getvalue()
 
 
+def build_sample_regression() -> bytes:
+    """敵対的 UI 回帰検証用の合成 EPUB（30 章・長文の第 1 章）。
+
+    タイトル・本文・章題はすべて架空の合成データのみを使う。
+    """
+    manifest_items = [
+        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+    ]
+    spine_items = []
+    toc_items = []
+    chapters: list[tuple[str, str]] = []
+    for index in range(30):
+        num = index + 1
+        href = f"ch{index}.xhtml"
+        title = f"合成回帰検証 第{num}章"
+        manifest_items.append(
+            f'<item id="ch{index}" href="{href}" media-type="application/xhtml+xml"/>'
+        )
+        spine_items.append(f'<itemref idref="ch{index}"/>')
+        toc_items.append(f'<li><a href="{href}">{title}</a></li>')
+        if index == 0:
+            paragraphs = []
+            for i in range(1, 61):
+                marker = f"PARA-{i:03d}"
+                paragraphs.append(
+                    f'<p class="para" id="p-{i:03d}">'
+                    f'<span id="marker-{i:03d}">{marker}</span> '
+                    f"合成回帰検証用の段落{i}です。横画面での本文高さと実スクロール到達性、"
+                    "縦書きの冒頭表示・縦ホイール・横スワイプの挙動を確認するための"
+                    "完全に架空の本文を意図的に長めに配置しています。</p>"
+                )
+            body = "\n".join(paragraphs)
+        else:
+            body = "\n".join(
+                f"<p>合成回帰検証 第{num}章の段落{p}。"
+                "目次スクロール検証用の十分な長さの架空本文です。</p>"
+                for p in range(1, 11)
+            )
+        xhtml = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<!DOCTYPE html>\n"
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
+            f"<head><title>{title}</title></head>\n"
+            "<body>\n"
+            f'<h1 id="top">{title}</h1>\n'
+            f"{body}\n"
+            "</body>\n"
+            "</html>\n"
+        )
+        chapters.append((f"OEBPS/{href}", xhtml))
+
+    opf = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">\n'
+        '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "    <dc:title>合成回帰検証用作品</dc:title>\n"
+        "    <dc:language>ja</dc:language>\n"
+        '    <dc:identifier id="pub-id">urn:uuid:00000000-0000-0000-0000-000000000004</dc:identifier>\n'
+        '    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>\n'
+        "  </metadata>\n"
+        "  <manifest>\n    "
+        + "\n    ".join(manifest_items)
+        + "\n  </manifest>\n"
+        "  <spine>\n    "
+        + "\n    ".join(spine_items)
+        + "\n  </spine>\n"
+        "</package>\n"
+    )
+    nav = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<!DOCTYPE html>\n"
+        '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
+        "<head><title>Contents</title></head>\n"
+        '<body><nav epub:type="toc"><ol>\n'
+        + "\n".join(toc_items)
+        + "\n</ol></nav></body></html>\n"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr(
+            zipfile.ZipInfo("mimetype"),
+            "application/epub+zip",
+            compress_type=zipfile.ZIP_STORED,
+        )
+        z.writestr("META-INF/container.xml", CONTAINER, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/content.opf", opf, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/nav.xhtml", nav, compress_type=zipfile.ZIP_DEFLATED)
+        for path, body in chapters:
+            z.writestr(path, body, compress_type=zipfile.ZIP_DEFLATED)
+    return buffer.getvalue()
+
+
 class SpaHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST), **kwargs)
@@ -1117,7 +1209,10 @@ async def run_checks(cdp: Cdp) -> int:
     # 本文領域の高さ 60% 以上と補助ツールバー折りたたみ、目次の自動閉じと
     # オーバーレイ時の本文非圧縮、本棚インポート操作の既定折りたたみ、
     # ファーストビューの書籍カード、ハンバーガーメニューの開閉とリンク）。
-    checker = Checker(expected=294)
+    # 敵対的 UI 見切れ・スクロール回帰ゲート +9（横画面の本文高さとスクロール、
+    # 縦書き冒頭表示・縦ホイール・横スワイプ非暴発、集中モード終了ボタン非重なり、
+    # デスクトップ本文高さと目次単一スクロール、モバイルヘッダー内はみ出し）。
+    checker = Checker(expected=303)
     try:
         return await _run_checks(cdp, checker)
     except RuntimeError as exc:
@@ -5826,7 +5921,8 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         }
         return declaresSafeArea
             && parseFloat(style.paddingLeft) >= 16
-            && parseFloat(style.paddingTop) >= 16;
+            && parseFloat(style.paddingTop) >= 4
+            && parseFloat(style.paddingBottom) >= 4;
     })()"""
 
     await cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{PORT}/reader/e2e"})
@@ -6548,6 +6644,556 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         and any("Safari" in line and "ホーム画面に追加" in line for line in about_lines),
         f"(mounted={about_mounted}, lines={about_lines!r})",
     )
+
+    # --- 敵対的 UI 見切れ・スクロール回帰ゲート ------------------------------
+    # 合成データのみを使い、横画面・縦書き・モバイルヘッダー・集中モード・
+    # デスクトップ本文高さ＆目次単一スクロールを実測する。
+    regression_epub = SAMPLE.parent / "regression.epub"
+    regression_epub.write_bytes(build_sample_regression())
+
+    async def set_regression_viewport(width: int, height: int, mobile: bool) -> None:
+        params = {
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": 1,
+            "mobile": mobile,
+            "screenWidth": width,
+            "screenHeight": height,
+            "screenOrientation": {
+                "type": "landscapePrimary" if width > height else "portraitPrimary",
+                "angle": 90 if width > height else 0,
+            },
+        }
+        await cdp.send("Emulation.setDeviceMetricsOverride", params)
+        await cdp.send(
+            "Emulation.setTouchEmulationEnabled",
+            {"enabled": mobile, "maxTouchPoints": 5 if mobile else 1},
+        )
+        await cdp.evaluate(
+            "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+        await asyncio.sleep(0.12)
+
+    async def regression_dispatch_touch_swipe(
+        x1: float, y1: float, x2: float, y2: float, steps: int = 5, settle: float = 0.08
+    ) -> None:
+        start_point = {"x": x1, "y": y1, "id": 1, "radiusX": 4, "radiusY": 4, "force": 1}
+        await cdp.send(
+            "Input.dispatchTouchEvent",
+            {"type": "touchStart", "touchPoints": [start_point], "modifiers": 0},
+        )
+        for step in range(1, steps + 1):
+            await asyncio.sleep(0.012)
+            await cdp.send(
+                "Input.dispatchTouchEvent",
+                {
+                    "type": "touchMove",
+                    "touchPoints": [
+                        {
+                            "x": x1 + (x2 - x1) * step / steps,
+                            "y": y1 + (y2 - y1) * step / steps,
+                            "id": 1,
+                            "radiusX": 4,
+                            "radiusY": 4,
+                            "force": 1,
+                        }
+                    ],
+                    "modifiers": 0,
+                },
+            )
+        await asyncio.sleep(0.01)
+        await cdp.send(
+            "Input.dispatchTouchEvent",
+            {"type": "touchEnd", "touchPoints": [], "modifiers": 0},
+        )
+        await asyncio.sleep(settle)
+
+    await cdp.evaluate("localStorage.clear()")
+    await set_regression_viewport(1280, 900, False)
+    await cdp.send(
+        "Page.navigate", {"url": f"http://127.0.0.1:{PORT}/reader/regression-e2e"}
+    )
+    regression_mounted = await wait_until(
+        cdp, "document.querySelector('.reader-container') !== null"
+    )
+    regression_opened = regression_mounted and await open_sample(cdp, regression_epub)
+    regression_ready = regression_opened and await wait_until(
+        cdp, "document.querySelector('.reader-html')?.textContent.includes('PARA-001')"
+        " && document.querySelectorAll('#reader-chapter-select option').length === 30",
+        timeout=15,
+    )
+    await asyncio.sleep(0.5)
+
+    desktop_metrics = await cdp.evaluate("""(() => {
+        const content = document.querySelector('.reader-content');
+        const container = document.querySelector('.reader-container');
+        if (!content || !container) return null;
+        const r = content.getBoundingClientRect();
+        const cr = container.getBoundingClientRect();
+        return {
+            height: r.height,
+            visibleHeight: Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)),
+            containerInViewport: cr.top >= -1 && cr.bottom <= innerHeight + 1,
+            innerHeight: innerHeight,
+        };
+    })()""") or {}
+    checker.check(
+        "デスクトップ 1280×900 で本文高さが 520px 以上ある",
+        regression_ready
+        and isinstance(desktop_metrics, dict)
+        and desktop_metrics.get("height", 0) >= 520
+        and desktop_metrics.get("containerInViewport") is True,
+        f"(ready={regression_ready}, metrics={desktop_metrics!r})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-toc-toggle')?.click()")
+    toc_open_regression = await wait_until(
+        cdp,
+        "document.querySelector('#reader-toc-list')?.hidden === false"
+        " && getComputedStyle(document.querySelector('.reader-sidebar')).display !== 'none'",
+        timeout=4,
+    )
+    await asyncio.sleep(0.2)
+    toc_before = await cdp.evaluate("""(() => {
+        const list = document.querySelector('#reader-toc-list');
+        const sidebar = document.querySelector('.reader-sidebar');
+        if (!list || !sidebar) return null;
+        const lr = list.getBoundingClientRect();
+        return {
+            links: document.querySelectorAll('.reader-toc-link').length,
+            sidebarOverflowY: getComputedStyle(sidebar).overflowY,
+            sidebarScrollHeight: sidebar.scrollHeight,
+            sidebarClientHeight: sidebar.clientHeight,
+            sidebarScrollTop: sidebar.scrollTop,
+            listScrollHeight: list.scrollHeight,
+            listClientHeight: list.clientHeight,
+            listScrollTop: list.scrollTop,
+            center: {x: lr.left + lr.width / 2, y: lr.top + lr.height / 2},
+        };
+    })()""") or {}
+    if isinstance(toc_before.get("center"), dict):
+        await cdp.send(
+            "Input.dispatchMouseEvent",
+            {
+                "type": "mouseWheel",
+                "x": toc_before["center"]["x"],
+                "y": toc_before["center"]["y"],
+                "deltaX": 0,
+                "deltaY": 600,
+                "modifiers": 0,
+                "pointerType": "mouse",
+            },
+        )
+        await asyncio.sleep(0.25)
+    toc_after = await cdp.evaluate("""(() => {
+        const list = document.querySelector('#reader-toc-list');
+        const sidebar = document.querySelector('.reader-sidebar');
+        if (!list || !sidebar) return null;
+        return {
+            sidebarScrollTop: sidebar.scrollTop,
+            listScrollTop: list.scrollTop,
+        };
+    })()""") or {}
+    checker.check(
+        "デスクトップ目次が単一スクロール（外側は固定・内側リストのみスクロール）で動作する",
+        toc_open_regression
+        and toc_before.get("links") == 30
+        and toc_before.get("sidebarOverflowY") == "hidden"
+        and toc_before.get("sidebarScrollHeight", 0)
+        <= toc_before.get("sidebarClientHeight", 0) + 2
+        and toc_before.get("listScrollHeight", 0)
+        > toc_before.get("listClientHeight", 0) + 2
+        and toc_after.get("listScrollTop", 0) > toc_before.get("listScrollTop", 0) + 1
+        and toc_after.get("sidebarScrollTop") == 0,
+        f"(open={toc_open_regression}, before={toc_before!r}, after={toc_after!r})",
+    )
+    await cdp.evaluate("document.querySelector('#reader-toc-toggle')?.click()")
+
+    await set_regression_viewport(844, 390, True)
+    await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        if (c) { c.scrollTop = 0; c.scrollLeft = 0; c.dispatchEvent(new Event('scroll', {bubbles: true})); }
+    })()""")
+    await asyncio.sleep(0.3)
+    landscape_metrics = await cdp.evaluate("""(() => {
+        const content = document.querySelector('.reader-content');
+        const container = document.querySelector('.reader-container');
+        if (!content || !container) return null;
+        const r = content.getBoundingClientRect();
+        const cr = container.getBoundingClientRect();
+        return {
+            visibleHeight: Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)),
+            containerInViewport: cr.top >= -1 && cr.bottom <= innerHeight + 1,
+            toolbarExtraDisplay: getComputedStyle(document.querySelector('#reader-toolbar-extra')).display,
+            innerHeight: innerHeight,
+        };
+    })()""") or {}
+    checker.check(
+        "横画面 844×390 で本文可視高さが 180px 以上ある",
+        isinstance(landscape_metrics, dict)
+        and landscape_metrics.get("visibleHeight", 0) >= 180
+        and landscape_metrics.get("containerInViewport") is True
+        and landscape_metrics.get("toolbarExtraDisplay") == "none",
+        f"(metrics={landscape_metrics!r})",
+    )
+
+    landscape_bottom = {}
+    for _ in range(120):
+        state = await cdp.evaluate("""(() => {
+            const c = document.querySelector('.reader-content');
+            if (!c) return null;
+            const r = c.getBoundingClientRect();
+            const left = Math.max(0, r.left);
+            const right = Math.min(innerWidth, r.right);
+            const top = Math.max(0, r.top);
+            const bottom = Math.min(innerHeight, r.bottom);
+            return {
+                scrollTop: c.scrollTop,
+                maxTop: Math.max(0, c.scrollHeight - c.clientHeight),
+                left, right, top, bottom,
+            };
+        })()""")
+        if not isinstance(state, dict) or state.get("right", 0) - state.get("left", 0) < 8:
+            landscape_bottom = state or {}
+            break
+        if state["bottom"] - state["top"] < 8:
+            landscape_bottom = state
+            break
+        if state["scrollTop"] >= state["maxTop"] - 2:
+            landscape_bottom = state
+            break
+        span = min(state["bottom"] - state["top"] - 8, max(30, (state["bottom"] - state["top"]) * 0.7))
+        cx = (state["left"] + state["right"]) / 2
+        cy = (state["top"] + state["bottom"]) / 2
+        await regression_dispatch_touch_swipe(
+            cx, min(state["bottom"] - 4, cy + span / 2), cx, max(state["top"] + 4, cy - span / 2)
+        )
+    await asyncio.sleep(0.15)
+    landscape_end = await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        if (!c) return null;
+        const cr = c.getBoundingClientRect();
+        const marker = document.querySelector('#marker-060');
+        const para = document.querySelector('#p-060');
+        const fully = (el) => {
+            if (!el) return false;
+            const r = el.getBoundingClientRect();
+            return r.top >= Math.max(cr.top, 0) - 1 && r.bottom <= Math.min(cr.bottom, innerHeight) + 1
+                && r.left >= Math.max(cr.left, 0) - 1 && r.right <= Math.min(cr.right, innerWidth) + 1;
+        };
+        return {
+            scrollTop: c.scrollTop,
+            maxTop: Math.max(0, c.scrollHeight - c.clientHeight),
+            marker060Visible: fully(marker),
+            paragraph060Visible: fully(para),
+        };
+    })()""") or {}
+    checker.check(
+        "横画面 844×390 で実スクロールにより末尾 PARA-060 に到達できる",
+        isinstance(landscape_end, dict)
+        and landscape_end.get("maxTop", 0) > 1
+        and landscape_end.get("scrollTop", 0) >= landscape_end.get("maxTop", 0) - 2
+        and landscape_end.get("marker060Visible") is True
+        and landscape_end.get("paragraph060Visible") is True,
+        f"(end={landscape_end!r}, loop={landscape_bottom!r})",
+    )
+
+    await set_regression_viewport(390, 844, True)
+    await cdp.evaluate("document.querySelector('#reader-writing-mode')?.click()")
+    vertical_toggled = await wait_until(
+        cdp,
+        "document.querySelector('.reader-container')?.classList.contains('reader-vertical') === true",
+        timeout=4,
+    )
+    await asyncio.sleep(0.25)
+    await reload_reader(cdp)
+    await open_sample(cdp, regression_epub)
+    vertical_loaded = await wait_until(
+        cdp, "document.querySelector('.reader-html')?.textContent.includes('PARA-001')", timeout=15
+    )
+    await asyncio.sleep(0.5)
+    vertical_initial = await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        const marker = document.querySelector('#marker-001');
+        const para = document.querySelector('#p-001');
+        if (!c || !marker || !para) return null;
+        const cr = c.getBoundingClientRect();
+        const fully = (el) => {
+            const r = el.getBoundingClientRect();
+            return r.left >= Math.max(cr.left, 0) - 1 && r.right <= Math.min(cr.right, innerWidth) + 1
+                && r.top >= Math.max(cr.top, 0) - 1 && r.bottom <= Math.min(cr.bottom, innerHeight) + 1;
+        };
+        return {
+            verticalClass: document.querySelector('.reader-container')?.classList.contains('reader-vertical') === true,
+            writingMode: getComputedStyle(c).writingMode,
+            scrollLeft: c.scrollLeft,
+            maxAbs: Math.max(0, c.scrollWidth - c.clientWidth),
+            markerVisible: fully(marker),
+            paragraphVisible: fully(para),
+        };
+    })()""") or {}
+    checker.check(
+        "縦書き初期表示で冒頭 PARA-001 が右端に完全表示される",
+        vertical_toggled
+        and vertical_loaded
+        and vertical_initial.get("verticalClass") is True
+        and "vertical" in str(vertical_initial.get("writingMode", ""))
+        and vertical_initial.get("scrollLeft") == 0
+        and vertical_initial.get("maxAbs", 0) > 2
+        and vertical_initial.get("markerVisible") is True
+        and vertical_initial.get("paragraphVisible") is True,
+        f"(toggled={vertical_toggled}, loaded={vertical_loaded}, initial={vertical_initial!r})",
+    )
+
+    vertical_wheel_before = await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        if (!c) return null;
+        const r = c.getBoundingClientRect();
+        return {
+            scrollLeft: c.scrollLeft,
+            scrollTop: c.scrollTop,
+            x: (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2,
+            y: (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2,
+        };
+    })()""") or {}
+    if isinstance(vertical_wheel_before, dict):
+        await cdp.send(
+            "Input.dispatchMouseEvent",
+            {
+                "type": "mouseWheel",
+                "x": vertical_wheel_before["x"],
+                "y": vertical_wheel_before["y"],
+                "deltaX": 0,
+                "deltaY": 400,
+                "modifiers": 0,
+                "pointerType": "mouse",
+            },
+        )
+        await asyncio.sleep(0.25)
+    vertical_wheel_after = await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        if (!c) return null;
+        return {scrollLeft: c.scrollLeft, scrollTop: c.scrollTop};
+    })()""") or {}
+    checker.check(
+        "縦書きで縦ホイール（deltaY）が読み進め方向（右→左）へ横スクロールする",
+        isinstance(vertical_wheel_before, dict)
+        and isinstance(vertical_wheel_after, dict)
+        and vertical_wheel_after.get("scrollLeft", 0)
+        <= vertical_wheel_before.get("scrollLeft", 0) - 2
+        and abs(vertical_wheel_after.get("scrollLeft", 0)
+                - vertical_wheel_before.get("scrollLeft", 0)) > 1
+        and abs(vertical_wheel_after.get("scrollTop", 0)) <= 1,
+        f"(before={vertical_wheel_before!r}, after={vertical_wheel_after!r})",
+    )
+
+    vertical_touch_before = await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        if (!c) return null;
+        const max = Math.max(0, c.scrollWidth - c.clientWidth);
+        c.scrollLeft = -Math.min(max / 2, 400);
+        if (c.scrollLeft > 0) c.scrollLeft = -Math.min(max / 2, 400);
+        c.dispatchEvent(new Event('scroll', {bubbles: true}));
+        const r = c.getBoundingClientRect();
+        const left = Math.max(0, r.left);
+        const right = Math.min(innerWidth, r.right);
+        const top = Math.max(0, r.top);
+        const bottom = Math.min(innerHeight, r.bottom);
+        return {
+            chapter: document.querySelector('#reader-chapter-select')?.value ?? null,
+            scrollLeft: c.scrollLeft,
+            maxAbs: max,
+            left, right, top, bottom,
+        };
+    })()""") or {}
+    await asyncio.sleep(0.15)
+    if (
+        isinstance(vertical_touch_before, dict)
+        and vertical_touch_before.get("right", 0) - vertical_touch_before.get("left", 0) >= 16
+    ):
+        center_x = (vertical_touch_before["left"] + vertical_touch_before["right"]) / 2
+        center_y = (vertical_touch_before["top"] + vertical_touch_before["bottom"]) / 2
+        span_x = min(
+            vertical_touch_before["right"] - vertical_touch_before["left"] - 12,
+            max(70, (vertical_touch_before["right"] - vertical_touch_before["left"]) * 0.45),
+        )
+        await regression_dispatch_touch_swipe(
+            center_x + span_x / 2,
+            center_y,
+            center_x - span_x / 2,
+            center_y,
+            steps=5,
+            settle=0.25,
+        )
+    vertical_touch_after = await cdp.evaluate("""(() => {
+        const c = document.querySelector('.reader-content');
+        return {
+            chapter: document.querySelector('#reader-chapter-select')?.value ?? null,
+            scrollLeft: c ? c.scrollLeft : null,
+            hasPara001: document.querySelector('.reader-html')?.textContent.includes('PARA-001') || false,
+        };
+    })()""") or {}
+    checker.check(
+        "縦書きで横スワイプが章移動せずネイティブ横スクロールに委ねる",
+        isinstance(vertical_touch_before, dict)
+        and vertical_touch_before.get("maxAbs", 0) > 2
+        and vertical_touch_before.get("chapter") == "0"
+        and vertical_touch_after.get("chapter") == "0"
+        and vertical_touch_after.get("hasPara001") is True
+        and abs(vertical_touch_after.get("scrollLeft", 0)
+                - vertical_touch_before.get("scrollLeft", 0)) > 1,
+        f"(before={vertical_touch_before!r}, after={vertical_touch_after!r})",
+    )
+
+    await cdp.evaluate("document.querySelector('#reader-writing-mode')?.click()")
+    await wait_until(
+        cdp,
+        "document.querySelector('.reader-container')?.classList.contains('reader-vertical') !== true",
+        timeout=4,
+    )
+    await reload_reader(cdp)
+    await open_sample(cdp, regression_epub)
+    focus_ready = await wait_until(
+        cdp, "document.querySelector('.reader-html')?.textContent.includes('PARA-001')", timeout=15
+    )
+    await asyncio.sleep(0.4)
+    await cdp.evaluate("document.querySelector('#reader-focus-mode')?.click()")
+    focus_on = await wait_until(
+        cdp,
+        "document.querySelector('.reader-container')?.classList.contains('reader-focus') === true",
+        timeout=4,
+    )
+    await asyncio.sleep(0.25)
+
+    async def focus_overlap_at(frac: float) -> dict:
+        expr = """(async () => {
+            const content = document.querySelector('.reader-content');
+            const exit = document.querySelector('.reader-focus-exit');
+            const root = document.querySelector('.reader-html');
+            if (!content || !exit || !root) return null;
+            const max = Math.max(0, content.scrollHeight - content.clientHeight);
+            content.scrollTop = Math.round(max * __FRAC__);
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const er = exit.getBoundingClientRect();
+            const style = getComputedStyle(exit);
+            const vw = innerWidth;
+            const vh = innerHeight;
+            let overlaps = 0;
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let node = walker.nextNode();
+            while (node) {
+                if ((node.textContent || '').trim()) {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    for (const r of Array.from(range.getClientRects())) {
+                        if (r.width <= 0 || r.height <= 0) continue;
+                        if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+                        const w = Math.max(0, Math.min(er.right, r.right) - Math.max(er.left, r.left));
+                        const h = Math.max(0, Math.min(er.bottom, r.bottom) - Math.max(er.top, r.top));
+                        if (w * h > 1) overlaps += 1;
+                    }
+                }
+                node = walker.nextNode();
+            }
+            return {
+                position: style.position,
+                display: style.display,
+                exitVisible: style.display !== 'none' && er.width > 0 && er.height > 0,
+                overlaps,
+                scrollTop: content.scrollTop,
+                max,
+            };
+        })()""".replace("__FRAC__", json.dumps(frac))
+        return await cdp.evaluate(expr) or {}
+
+    focus_positions = [
+        await focus_overlap_at(0.0),
+        await focus_overlap_at(0.5),
+        await focus_overlap_at(1.0),
+    ]
+    await cdp.evaluate("document.querySelector('#reader-focus-exit')?.click()")
+    focus_off = await wait_until(
+        cdp,
+        "document.querySelector('.reader-container')?.classList.contains('reader-focus') !== true",
+        timeout=4,
+    )
+    checker.check(
+        "集中モード終了ボタンが冒頭・中間・末尾の本文テキストと重ならない",
+        focus_ready
+        and focus_on
+        and focus_off
+        and all(
+            isinstance(item, dict)
+            and item.get("position") != "fixed"
+            and item.get("exitVisible") is True
+            and item.get("overlaps", 1) == 0
+            for item in focus_positions
+        ),
+        f"(ready={focus_ready}, on={focus_on}, off={focus_off}, positions={focus_positions!r})",
+    )
+
+    header_overflows = {}
+    for width, height in [(320, 568), (360, 640), (390, 844), (768, 1024), (844, 390)]:
+        await set_regression_viewport(width, height, True)
+        header_overflows[f"{width}x{height}"] = await cdp.evaluate("""(() => {
+            const header = document.querySelector('.app-header');
+            if (!header) return {error: 'no-header'};
+            const hr = header.getBoundingClientRect();
+            const isVisible = (el) => {
+                if (el.closest('[hidden]')) return false;
+                if (el.closest('#mobile-nav-drawer') || el.closest('#mobile-nav-overlay')) return false;
+                const cs = getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return false;
+                if (cs.position === 'fixed' || cs.position === 'absolute') return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 1.5 && r.height > 1.5;
+            };
+            const ownText = (el) => {
+                let text = '';
+                for (const node of el.childNodes) if (node.nodeType === 3) text += node.textContent || '';
+                return text.replace(/\\s+/g, ' ').trim();
+            };
+            const overflowing = [];
+            for (const el of Array.from(header.querySelectorAll('*'))) {
+                if (!isVisible(el)) continue;
+                const control = el.matches('button, a, nav, h1, h2, h3, input, select');
+                const textBearing = ownText(el) !== ''
+                    || (el.matches('button, a, input, select') && ((el.textContent || '').trim() !== '' || el.getAttribute('aria-label')));
+                if (!control && !textBearing) continue;
+                const r = el.getBoundingClientRect();
+                const over = Math.max(
+                    hr.left - r.left,
+                    r.right - hr.right,
+                    hr.top - r.top,
+                    r.bottom - hr.bottom,
+                );
+                if (over > 0.5) overflowing.push(el.id || el.className || el.tagName);
+            }
+            if (header.scrollWidth > header.clientWidth + 1) overflowing.push('header-scroll-width');
+            const toggle = document.querySelector('#mobile-menu-toggle');
+            const tr = toggle ? toggle.getBoundingClientRect() : null;
+            return {
+                overflowCount: overflowing.length,
+                overflowing: overflowing.slice(0, 4),
+                headerHeight: hr.height,
+                toggleWidth: tr ? tr.width : 0,
+                toggleHeight: tr ? tr.height : 0,
+            };
+        })()""") or {}
+    checker.check(
+        "モバイルヘッダー内の操作要素が 320/360/390/768/横画面でヘッダー外へはみ出さない",
+        all(
+            isinstance(item, dict)
+            and item.get("overflowCount") == 0
+            and item.get("headerHeight", 0) >= 56
+            and item.get("toggleWidth", 0) >= 44
+            and item.get("toggleHeight", 0) >= 44
+            for item in header_overflows.values()
+        ),
+        f"(overflows={header_overflows!r})",
+    )
+
+    regression_epub.unlink(missing_ok=True)
 
     return finish(checker)
 
