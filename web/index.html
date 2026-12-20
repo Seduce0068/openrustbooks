@@ -277,14 +277,14 @@
         }
 
         /* 320px でもナビゲーションが折り返し、横溢れしない。 */
-        .app-header nav {
+        .app-header > nav {
             display: flex;
             flex-wrap: wrap;
             gap: var(--spacing-xs) var(--spacing-md);
         }
 
         /* リンクは色だけでなく下線でも識別する（WCAG 1.4.1 / modern-web-guidance）。 */
-        .app-header nav a {
+        .app-header > nav a {
             color: var(--color-muted);
             text-decoration: underline;
             text-underline-offset: 0.2em;
@@ -292,7 +292,7 @@
             transition: color 0.2s;
         }
 
-        .app-header nav a:hover {
+        .app-header > nav a:hover {
             color: var(--color-primary);
         }
 
@@ -1248,8 +1248,14 @@
                 white-space: nowrap;
             }
 
-            .app-header nav {
+            .app-header > nav {
                 display: none;
+            }
+
+            .app-header .mobile-nav-links {
+                display: flex;
+                flex-direction: column;
+                gap: var(--spacing-sm);
             }
 
             .mobile-menu-toggle {
@@ -2312,6 +2318,68 @@
             gap: var(--spacing-xs);
         }
 
+        @media (max-width: 768px) {
+            .bookshelf-controls {
+                gap: var(--spacing-xs);
+                margin-bottom: var(--spacing-sm);
+            }
+
+            .bookshelf-search-wrap {
+                flex: 1 1 100%;
+                order: -1;
+            }
+
+            .bookshelf-search-input {
+                padding: var(--spacing-xs) var(--spacing-sm);
+            }
+
+            .bookshelf-view-toggle {
+                gap: 2px;
+            }
+
+            .bookshelf-controls .btn {
+                padding: var(--spacing-xs) var(--spacing-sm);
+                font-size: 0.8125rem;
+            }
+
+            .bookshelf-fav-filter {
+                flex: 0 1 auto;
+                white-space: nowrap;
+            }
+
+            .bookshelf-sort-label {
+                flex: 1 1 4rem;
+                gap: 2px;
+                font-size: 0.8125rem;
+            }
+
+            .bookshelf-sort-label[for="bookshelf-sort"] > span {
+                position: absolute;
+                clip-path: inset(50%);
+                overflow: hidden;
+                width: 1px;
+                height: 1px;
+                white-space: nowrap;
+            }
+
+            .bookshelf-sort-select {
+                flex: 1 1 auto;
+                max-inline-size: 100%;
+                padding: var(--spacing-xs);
+                font-size: 0.8125rem;
+            }
+
+            .bookshelf-batch-controls {
+                display: inline-flex;
+                gap: var(--spacing-xs);
+                min-inline-size: 0;
+            }
+
+            .bookshelf-batch-controls .btn {
+                white-space: nowrap;
+            }
+        }
+
         @media (max-width: 480px) {
             .bookshelf {
                 padding: var(--spacing-md);
@@ -2437,6 +2505,19 @@
             .bookshelf-import-controls,
             .bookshelf-controls {
                 width: 100%;
+            }
+
+            .bookshelf-controls {
+                gap: 4px;
+            }
+
+            .bookshelf-controls .btn {
+                padding: 4px 6px;
+            }
+
+            .bookshelf-sort-label,
+            .bookshelf-sort-select {
+                font-size: 0.75rem;
             }
 
             .bookshelf-import-limit-label {
