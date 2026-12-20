@@ -931,6 +931,13 @@ impl HostRateLimiter {
         self.session_requests += 1;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn remaining_session_requests(&self) -> usize {
+        self.policy
+            .max_episodes_per_session
+            .saturating_sub(self.session_requests)
+    }
+
     /// HTTP 応答ステータスに応じてサーキットブレーカーを閉じる（`429`/`503`/`403` は即時、連続 5xx はしきい値到達時）。
     pub fn record_response_status(
         &mut self,
@@ -1188,11 +1195,15 @@ fn extract_attr_value(tag_header: &str, attr_name: &str) -> Option<String> {
     None
 }
 
-fn extract_matching_element_inner(html: &str, open_pos: usize, tag_name: &str) -> Option<String> {
+fn extract_matching_element_span(
+    html: &str,
+    open_pos: usize,
+    tag_name: &str,
+) -> Option<(String, usize)> {
     let open_end = find_tag_close(html, open_pos)?;
     let header = &html[open_pos..=open_end];
     if header.trim_end().ends_with("/>") {
-        return Some(String::new());
+        return Some((String::new(), open_end + 1));
     }
     let content_start = open_end + 1;
     let lower = html.to_ascii_lowercase();
@@ -1222,7 +1233,8 @@ fn extract_matching_element_inner(html: &str, open_pos: usize, tag_name: &str) -
                 if matches!(after, Some('>' | ' ' | '\t' | '\n' | '\r')) {
                     depth -= 1;
                     if depth == 0 {
-                        return Some(html[content_start..c].to_string());
+                        let end = find_tag_close(html, c).map_or(html.len(), |e| e + 1);
+                        return Some((html[content_start..c].to_string(), end));
                     }
                     cursor = find_tag_close(html, c).map_or(html.len(), |e| e + 1);
                 } else {
@@ -1233,6 +1245,10 @@ fn extract_matching_element_inner(html: &str, open_pos: usize, tag_name: &str) -
         }
     }
     None
+}
+
+fn extract_matching_element_inner(html: &str, open_pos: usize, tag_name: &str) -> Option<String> {
+    extract_matching_element_span(html, open_pos, tag_name).map(|(inner, _)| inner)
 }
 
 fn extract_element_by_attr(html: &str, attr_name: &str, token: &str) -> Option<String> {
@@ -1271,6 +1287,79 @@ fn extract_element_by_attr(html: &str, attr_name: &str, token: &str) -> Option<S
         cursor = open_end + 1;
     }
     None
+}
+
+fn extract_all_elements_by_attr(html: &str, attr_name: &str, token: &str) -> Vec<String> {
+    let bytes = html.as_bytes();
+    let mut cursor = 0;
+    let mut elements = Vec::new();
+    while cursor < bytes.len() {
+        let Some(rel) = html[cursor..].find('<') else {
+            break;
+        };
+        let open_pos = cursor + rel;
+        let Some(open_end) = find_tag_close(html, open_pos) else {
+            break;
+        };
+        let tag_header = &html[open_pos + 1..open_end];
+        if !tag_header.starts_with('/') && !tag_header.starts_with('!') {
+            let tag_name = tag_header
+                .split(|c: char| c.is_ascii_whitespace() || c == '/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !tag_name.is_empty()
+                && let Some(val) = extract_attr_value(tag_header, attr_name)
+            {
+                let matched = if attr_name.eq_ignore_ascii_case("class") {
+                    val.split_whitespace().any(|cls| cls == token)
+                } else {
+                    val.trim() == token
+                };
+                if matched
+                    && let Some((inner, end)) =
+                        extract_matching_element_span(html, open_pos, &tag_name)
+                {
+                    elements.push(inner);
+                    cursor = end;
+                    continue;
+                }
+            }
+        }
+        cursor = open_end + 1;
+    }
+    elements
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn contains_element_attr_token(html: &str, attr_name: &str, token: &str) -> bool {
+    let bytes = html.as_bytes();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let Some(rel) = html[cursor..].find('<') else {
+            break;
+        };
+        let open_pos = cursor + rel;
+        let Some(open_end) = find_tag_close(html, open_pos) else {
+            break;
+        };
+        let tag_header = &html[open_pos + 1..open_end];
+        if !tag_header.starts_with('/')
+            && !tag_header.starts_with('!')
+            && let Some(val) = extract_attr_value(tag_header, attr_name)
+        {
+            let matched = if attr_name.eq_ignore_ascii_case("class") {
+                val.split_whitespace().any(|cls| cls == token)
+            } else {
+                val.trim() == token
+            };
+            if matched {
+                return true;
+            }
+        }
+        cursor = open_end + 1;
+    }
+    false
 }
 
 fn extract_first_tag_inner(html: &str, tag_name: &str) -> Option<String> {
@@ -1441,6 +1530,81 @@ fn is_kakuyomu_episode_path(base_path: &str, candidate_path: &str) -> bool {
     true
 }
 
+const TOC_CONTAINER_ATTRS: [(&str, &str); 8] = [
+    ("class", "p-eplist"),
+    ("class", "index_box"),
+    ("class", "widget-toc-items"),
+    ("class", "toc-episodes"),
+    ("id", "p-eplist"),
+    ("id", "index_box"),
+    ("id", "widget-toc-items"),
+    ("id", "toc-episodes"),
+];
+
+const EPISODE_BODY_ATTRS: [(&str, &str); 5] = [
+    ("class", "p-novel__body"),
+    ("class", "novel_honbun"),
+    ("id", "novel_honbun"),
+    ("class", "widget-episodeBody"),
+    ("class", "episode-body"),
+];
+
+/// 目次ページの特徴（目次コンテナあり・本文コンテナなし）を判定する。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn looks_like_toc_page_without_body(html: &str) -> bool {
+    let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
+    let has_toc = TOC_CONTAINER_ATTRS
+        .into_iter()
+        .any(|(attr, token)| contains_element_attr_token(&cleaned, attr, token));
+    let has_body = EPISODE_BODY_ATTRS
+        .into_iter()
+        .any(|(attr, token)| contains_element_attr_token(&cleaned, attr, token));
+    has_toc && !has_body
+}
+
+/// 同一作品パスの `?p=2` 以降の目次ページネーション URL を page 番号順で抽出する。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn extract_toc_pagination_urls(base_url: &Url, html: &str) -> Vec<Url> {
+    let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
+    let mut pages = Vec::new();
+    let mut seen = HashSet::new();
+    for (href, _) in extract_anchor_links(&cleaned) {
+        let href_trimmed = href.trim();
+        if href_trimmed.is_empty() || href_trimmed.starts_with('#') {
+            continue;
+        }
+        let Ok(mut resolved) = base_url.join(href_trimmed) else {
+            continue;
+        };
+        resolved.set_fragment(None);
+        let Ok(validated) = validate_public_https_url(resolved.as_str()) else {
+            continue;
+        };
+        if validated.host_str() != base_url.host_str() {
+            continue;
+        }
+        if validated.path().trim_end_matches('/') != base_url.path().trim_end_matches('/') {
+            continue;
+        }
+        let page_no = validated.query_pairs().find_map(|(key, value)| {
+            if key == "p" {
+                value.parse::<u32>().ok()
+            } else {
+                None
+            }
+        });
+        let Some(page_no) = page_no.filter(|page| *page > 1) else {
+            continue;
+        };
+        let key = validated.to_string();
+        if seen.insert(key) {
+            pages.push((page_no, validated));
+        }
+    }
+    pages.sort_by_key(|(page_no, _)| *page_no);
+    pages.into_iter().map(|(_, url)| url).collect()
+}
+
 /// Web 小説の目次 HTML からタイトル・著者・エピソードリンク一覧を抽出する（オフライン純粋関数）。
 pub fn parse_novel_toc(base_url: &Url, html: &str) -> ExtractedNovelToc {
     let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
@@ -1476,19 +1640,19 @@ pub fn parse_novel_toc(base_url: &Url, html: &str) -> ExtractedNovelToc {
     let is_syosetu = host == "ncode.syosetu.com" || host == "novel18.syosetu.com";
     let is_kakuyomu = host == "kakuyomu.jp" || host.ends_with(".kakuyomu.jp");
 
-    // 目次専用コンテナがあれば優先的にそこからリンクを抽出する。
-    let toc_fragment = [
-        ("class", "p-eplist"),
-        ("class", "index_box"),
-        ("class", "widget-toc-items"),
-        ("class", "toc-episodes"),
-    ]
-    .into_iter()
-    .find_map(|(attr, token)| extract_element_by_attr(&cleaned, attr, token));
-
-    let raw_links = match toc_fragment.as_deref() {
-        Some(frag) => extract_anchor_links(frag),
-        None => extract_anchor_links(&cleaned),
+    // 目次専用コンテナがあれば、一致するすべての目次コンテナからリンクを抽出する。
+    let toc_fragments: Vec<String> = TOC_CONTAINER_ATTRS
+        .into_iter()
+        .flat_map(|(attr, token)| extract_all_elements_by_attr(&cleaned, attr, token))
+        .collect();
+    let toc_found = !toc_fragments.is_empty();
+    let raw_links = if toc_found {
+        toc_fragments
+            .iter()
+            .flat_map(|fragment| extract_anchor_links(fragment))
+            .collect()
+    } else {
+        extract_anchor_links(&cleaned)
     };
 
     let base_normalized = base_url.as_str().trim_end_matches('/');
@@ -1522,7 +1686,7 @@ pub fn parse_novel_toc(base_url: &Url, html: &str) -> ExtractedNovelToc {
             is_syosetu_episode_path(base_url.path(), validated.path())
         } else if is_kakuyomu {
             is_kakuyomu_episode_path(base_url.path(), validated.path())
-        } else if toc_fragment.is_some() {
+        } else if toc_found {
             true
         } else {
             is_syosetu_episode_path(base_url.path(), validated.path())
@@ -1580,18 +1744,12 @@ pub fn extract_episode_content(html: &str, fallback_title: &str) -> NovelChapter
         }
     });
 
-    let body_fragment = [
-        ("class", "p-novel__body"),
-        ("class", "novel_honbun"),
-        ("id", "novel_honbun"),
-        ("class", "widget-episodeBody"),
-        ("class", "episode-body"),
-    ]
-    .into_iter()
-    .find_map(|(attr, token)| extract_element_by_attr(&cleaned, attr, token))
-    .or_else(|| extract_first_tag_inner(&cleaned, "article"))
-    .or_else(|| extract_first_tag_inner(&cleaned, "main"))
-    .unwrap_or(cleaned);
+    let body_fragment = EPISODE_BODY_ATTRS
+        .into_iter()
+        .find_map(|(attr, token)| extract_element_by_attr(&cleaned, attr, token))
+        .or_else(|| extract_first_tag_inner(&cleaned, "article"))
+        .or_else(|| extract_first_tag_inner(&cleaned, "main"))
+        .unwrap_or(cleaned);
 
     let with_aozora_ruby = convert_html_ruby_to_aozora(&body_fragment);
     let body_text = extract_text_from_local_html(&with_aozora_ruby);
@@ -1603,6 +1761,7 @@ pub fn extract_episode_content(html: &str, fallback_title: &str) -> NovelChapter
 pub mod native_fetch {
     //! ネイティブ環境専用のレート制限付き Web 小説フェッチャー（ADR-0371）。
 
+    use std::collections::{HashSet, VecDeque};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use async_trait::async_trait;
@@ -1611,12 +1770,13 @@ pub mod native_fetch {
     use crate::epub::EpubBook;
 
     use super::{
-        DEFAULT_FETCH_TIMEOUT_SECS, DEFAULT_MAX_EPISODES_PER_SESSION, FetchDecision,
-        FetchedWebNovel, HostRateLimiter, MAX_CHAPTERS, MAX_REDIRECTS, MAX_RESPONSE_BYTES,
-        MIN_HOST_INTERVAL_MS, NovelChapter, NovelMetadata, PoliteFetchPolicy, USER_AGENT,
-        WebNovelError, WritingDirection, build_epub3_bytes, compute_new_episode_slice,
+        DEFAULT_FETCH_TIMEOUT_SECS, DEFAULT_MAX_EPISODES_PER_SESSION, ExtractedNovelToc,
+        FetchDecision, FetchedWebNovel, HostRateLimiter, MAX_CHAPTERS, MAX_REDIRECTS,
+        MAX_RESPONSE_BYTES, MIN_HOST_INTERVAL_MS, NovelChapter, NovelMetadata, PoliteFetchPolicy,
+        USER_AGENT, WebNovelError, WritingDirection, build_epub3_bytes, compute_new_episode_slice,
         convert_html_ruby_to_aozora, extract_episode_content, extract_text_from_local_html,
-        is_disallowed_ip, parse_novel_toc, validate_public_https_url,
+        extract_toc_pagination_urls, is_disallowed_ip, looks_like_toc_page_without_body,
+        parse_novel_toc, validate_public_https_url,
     };
 
     /// HTTP GET の抽象レスポンス。
@@ -1758,6 +1918,10 @@ pub mod native_fetch {
             }
         }
 
+        fn remaining_requests(&self) -> usize {
+            self.limiter.remaining_session_requests()
+        }
+
         async fn fetch_html(&mut self, initial_url: &Url) -> Result<(Url, String), WebNovelError> {
             let mut current = validate_public_https_url(initial_url.as_str())?;
 
@@ -1852,6 +2016,66 @@ pub mod native_fetch {
         Some(chapters)
     }
 
+    async fn collect_toc_with_pagination<C: WebNovelHttpClient>(
+        session: &mut PoliteSession<'_, C>,
+        resolved_url: &Url,
+        index_html: &str,
+        max_ep: usize,
+        target_episodes: usize,
+    ) -> Result<(ExtractedNovelToc, bool), WebNovelError> {
+        let mut toc = parse_novel_toc(resolved_url, index_html);
+        let mut seen_episode_urls: HashSet<String> =
+            toc.episodes.iter().map(|ep| ep.url.clone()).collect();
+        let mut visited_pages: HashSet<String> = HashSet::from([resolved_url.to_string()]);
+        let mut pending: VecDeque<Url> =
+            extract_toc_pagination_urls(resolved_url, index_html).into();
+        let mut has_more_pages = false;
+
+        while toc.episodes.len() < target_episodes {
+            let next_page = loop {
+                let Some(candidate) = pending.pop_front() else {
+                    break None;
+                };
+                if visited_pages.insert(candidate.to_string()) {
+                    break Some(candidate);
+                }
+            };
+            let Some(page_url) = next_page else {
+                break;
+            };
+            // 話本文取得用の予算を必ず残し、目次ページ取得はその範囲内に収める。
+            if session.remaining_requests() <= max_ep {
+                has_more_pages = true;
+                break;
+            }
+            let (page_resolved, page_html) = match session.fetch_html(&page_url).await {
+                Ok(value) => value,
+                Err(WebNovelError::SessionLimitReached) => {
+                    has_more_pages = true;
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            let page_toc = parse_novel_toc(&page_resolved, &page_html);
+            for episode in page_toc.episodes {
+                if seen_episode_urls.insert(episode.url.clone()) {
+                    toc.episodes.push(episode);
+                }
+            }
+            for next_page in extract_toc_pagination_urls(&page_resolved, &page_html) {
+                let key = next_page.to_string();
+                if !visited_pages.contains(&key) && !pending.iter().any(|url| url.as_str() == key) {
+                    pending.push_back(next_page);
+                }
+            }
+        }
+
+        if toc.episodes.len() >= target_episodes && !pending.is_empty() {
+            has_more_pages = true;
+        }
+        Ok((toc, has_more_pages))
+    }
+
     /// URL から Web 小説を取得し、EPUB3 を生成する（本番用）。
     pub async fn fetch_web_novel_from_url(
         url: &str,
@@ -1900,7 +2124,9 @@ pub mod native_fetch {
         let mut session = PoliteSession::new(client, session_budget, enforce_sleep);
 
         let (resolved_url, index_html) = session.fetch_html(&validated).await?;
-        let toc = parse_novel_toc(&resolved_url, &index_html);
+        let (toc, has_more_toc_pages) =
+            collect_toc_with_pagination(&mut session, &resolved_url, &index_html, max_ep, max_ep)
+                .await?;
 
         let direction = if vertical {
             WritingDirection::VerticalRtl
@@ -1913,6 +2139,9 @@ pub mod native_fetch {
         let truncated;
 
         if toc.episodes.is_empty() {
+            if looks_like_toc_page_without_body(&index_html) {
+                return Err(WebNovelError::ParseFailed);
+            }
             // 単一ページ小説（短編・汎用 HTML）のフォールバック抽出。
             let single = extract_episode_content(&index_html, &toc.title);
             if single.body_text.trim().is_empty() {
@@ -1925,7 +2154,7 @@ pub mod native_fetch {
             total_available = toc.episodes.len();
             let (_, fetch_count, is_truncated) =
                 compute_new_episode_slice(total_available, 0, max_ep);
-            truncated = is_truncated;
+            truncated = is_truncated || has_more_toc_pages;
             for ep in toc.episodes.iter().take(fetch_count) {
                 let ep_url = validate_public_https_url(&ep.url)?;
                 let (_, ep_html) = session.fetch_html(&ep_url).await?;
@@ -1976,9 +2205,20 @@ pub mod native_fetch {
         let mut session = PoliteSession::new(client, session_budget, enforce_sleep);
 
         let (resolved_url, index_html) = session.fetch_html(&validated).await?;
-        let toc = parse_novel_toc(&resolved_url, &index_html);
+        let target_episodes = existing_chapters.saturating_add(max_ep);
+        let (toc, has_more_toc_pages) = collect_toc_with_pagination(
+            &mut session,
+            &resolved_url,
+            &index_html,
+            max_ep,
+            target_episodes,
+        )
+        .await?;
 
         if toc.episodes.is_empty() {
+            if looks_like_toc_page_without_body(&index_html) {
+                return Err(WebNovelError::ParseFailed);
+            }
             // 単一ページ作品: 既存章数が 1 以上なら新着なし扱い。
             if existing_chapters >= 1 {
                 return Ok(FetchedWebNovel {
@@ -1989,7 +2229,7 @@ pub mod native_fetch {
                     total_available_chapters: 1,
                     new_chapters_count: 0,
                     has_updates: false,
-                    truncated: false,
+                    truncated: has_more_toc_pages,
                     epub_bytes: Vec::new(),
                 });
             }
@@ -2037,7 +2277,7 @@ pub mod native_fetch {
                 total_available_chapters: total_available,
                 new_chapters_count: 0,
                 has_updates: false,
-                truncated: false,
+                truncated: has_more_toc_pages,
                 epub_bytes: Vec::new(),
             });
         }
@@ -2103,7 +2343,7 @@ pub mod native_fetch {
             total_available_chapters: total_available,
             new_chapters_count: fetch_count,
             has_updates: true,
-            truncated,
+            truncated: truncated || has_more_toc_pages,
             epub_bytes,
         })
     }
@@ -2516,6 +2756,80 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn parse_novel_toc_merges_all_matching_toc_containers() {
+        let base = Url::parse("https://ncode.syosetu.com/n0000aa/").unwrap();
+        let html = r#"<html><body>
+            <h1 class="p-novel__title">合成作品</h1>
+            <div class="p-eplist">
+                <a href="/n0000aa/1/">第1話 はじまり</a>
+                <a href="/n0000aa/2/">第2話 つづき</a>
+            </div>
+            <div class="index_box">
+                <a href="/n0000aa/3/">第3話 さらに</a>
+            </div>
+            <div class="widget-toc-items">
+                <a href="/n0000aa/4/">第4話 後半</a>
+            </div>
+            <div class="toc-episodes">
+                <a href="/n0000aa/5/">第5話 結末</a>
+            </div>
+        </body></html>"#;
+        let toc = parse_novel_toc(&base, html);
+        assert_eq!(toc.title, "合成作品");
+        let urls: Vec<&str> = toc.episodes.iter().map(|ep| ep.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://ncode.syosetu.com/n0000aa/1/",
+                "https://ncode.syosetu.com/n0000aa/2/",
+                "https://ncode.syosetu.com/n0000aa/3/",
+                "https://ncode.syosetu.com/n0000aa/4/",
+                "https://ncode.syosetu.com/n0000aa/5/",
+            ]
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn extract_toc_pagination_urls_only_keeps_same_work_page_links() {
+        let base = Url::parse("https://ncode.syosetu.com/n0000aa/").unwrap();
+        let html = r#"<html><body>
+            <a href="/n0000aa/?p=3">3</a>
+            <a href="/n0000aa/?p=2">2</a>
+            <a href="/n0000aa/?p=1">1</a>
+            <a href="/n0000aa/1/">1</a>
+            <a href="/n9999zz/?p=2">別作品</a>
+            <a href="https://127.0.0.1/n0000aa/?p=4">ローカル</a>
+        </body></html>"#;
+        let pages = extract_toc_pagination_urls(&base, html);
+        let urls: Vec<&str> = pages.iter().map(Url::as_str).collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://ncode.syosetu.com/n0000aa/?p=2",
+                "https://ncode.syosetu.com/n0000aa/?p=3",
+            ]
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn toc_page_without_body_markers_is_detected() {
+        assert!(looks_like_toc_page_without_body(
+            r#"<html><body><div class="p-eplist"></div></body></html>"#
+        ));
+        assert!(looks_like_toc_page_without_body(
+            r#"<html><body><div id="index_box"><a href="/x/1/">1</a></div></body></html>"#
+        ));
+        assert!(!looks_like_toc_page_without_body(
+            r#"<html><body><div class="p-eplist"></div><div class="p-novel__body"><p>本文</p></div></body></html>"#
+        ));
+        assert!(!looks_like_toc_page_without_body(
+            r#"<html><body><article><p>本文</p></article></body></html>"#
+        ));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     mod native_fetch_tests {
         use std::collections::HashMap;
@@ -2734,6 +3048,182 @@ mod tests {
             .await
             .expect_err("429 should trigger circuit breaker");
             assert!(matches!(err, WebNovelError::CircuitOpen { .. }));
+        }
+
+        #[tokio::test]
+        async fn follows_syosetu_toc_pagination_within_max_episodes() {
+            let toc_page1 = r#"<html><body>
+                <h1 class="p-novel__title">合成連載</h1>
+                <div class="p-novel__author">作者：合成著者</div>
+                <div class="p-eplist">
+                    <a href="/n0000ab/1/">第1話</a>
+                </div>
+                <a href="/n0000ab/?p=2">2</a>
+            </body></html>"#;
+            let toc_page2 = r#"<html><body>
+                <h1 class="p-novel__title">合成連載</h1>
+                <div class="p-eplist">
+                    <a href="/n0000ab/2/">第2話</a>
+                    <a href="/n0000ab/3/">第3話</a>
+                </div>
+            </body></html>"#;
+            let ep1 =
+                r#"<html><body><div class="p-novel__body"><p>一話本文。</p></div></body></html>"#;
+            let ep2 =
+                r#"<html><body><div class="p-novel__body"><p>二話本文。</p></div></body></html>"#;
+            let ep3 =
+                r#"<html><body><div class="p-novel__body"><p>三話本文。</p></div></body></html>"#;
+            let client = MockHttpClient::new(vec![
+                ("https://ncode.syosetu.com/n0000ab/", ok_html(toc_page1)),
+                ("https://ncode.syosetu.com/n0000ab/?p=2", ok_html(toc_page2)),
+                ("https://ncode.syosetu.com/n0000ab/1/", ok_html(ep1)),
+                ("https://ncode.syosetu.com/n0000ab/2/", ok_html(ep2)),
+                ("https://ncode.syosetu.com/n0000ab/3/", ok_html(ep3)),
+            ]);
+            let fetched = fetch_web_novel_with_client(
+                &client,
+                "https://ncode.syosetu.com/n0000ab/",
+                false,
+                Some(10),
+                false,
+            )
+            .await
+            .expect("paginated fetch should succeed");
+            assert_eq!(fetched.chapter_count, 3);
+            assert_eq!(fetched.total_available_chapters, 3);
+            assert!(!fetched.truncated);
+            assert!(
+                client
+                    .requested()
+                    .contains(&"https://ncode.syosetu.com/n0000ab/?p=2".to_string())
+            );
+            let book = EpubBook::open(&fetched.epub_bytes).expect("valid epub");
+            assert_eq!(book.chapters().len(), 3);
+            assert!(book.chapter_text(2).unwrap().contains("三話本文。"));
+
+            let limited = MockHttpClient::new(vec![
+                ("https://ncode.syosetu.com/n0000ab/", ok_html(toc_page1)),
+                ("https://ncode.syosetu.com/n0000ab/1/", ok_html(ep1)),
+                ("https://ncode.syosetu.com/n0000ab/?p=2", ok_html(toc_page2)),
+            ]);
+            let limited_fetch = fetch_web_novel_with_client(
+                &limited,
+                "https://ncode.syosetu.com/n0000ab/",
+                false,
+                Some(1),
+                false,
+            )
+            .await
+            .expect("max episode limited fetch");
+            assert_eq!(limited_fetch.chapter_count, 1);
+            assert!(limited_fetch.truncated);
+            assert!(
+                !limited
+                    .requested()
+                    .contains(&"https://ncode.syosetu.com/n0000ab/?p=2".to_string())
+            );
+        }
+
+        #[tokio::test]
+        async fn update_check_follows_toc_pagination_for_new_chapters() {
+            let toc_page1 = r#"<html><body>
+                <h1 class="p-novel__title">合成連載</h1>
+                <div class="p-eplist">
+                    <a href="/n0000ac/1/">第1話</a>
+                </div>
+                <a href="/n0000ac/?p=2">2</a>
+            </body></html>"#;
+            let toc_page2 = r#"<html><body>
+                <h1 class="p-novel__title">合成連載</h1>
+                <div class="p-eplist">
+                    <a href="/n0000ac/2/">第2話</a>
+                </div>
+            </body></html>"#;
+            let ep1 =
+                r#"<html><body><div class="p-novel__body"><p>既存本文。</p></div></body></html>"#;
+            let ep2 =
+                r#"<html><body><div class="p-novel__body"><p>新着本文。</p></div></body></html>"#;
+            let initial = MockHttpClient::new(vec![
+                ("https://ncode.syosetu.com/n0000ac/", ok_html(toc_page1)),
+                ("https://ncode.syosetu.com/n0000ac/1/", ok_html(ep1)),
+                ("https://ncode.syosetu.com/n0000ac/?p=2", ok_html(toc_page2)),
+                ("https://ncode.syosetu.com/n0000ac/2/", ok_html(ep2)),
+            ]);
+            let base_epub = fetch_web_novel_with_client(
+                &initial,
+                "https://ncode.syosetu.com/n0000ac/",
+                false,
+                Some(1),
+                false,
+            )
+            .await
+            .expect("initial paginated fetch")
+            .epub_bytes;
+
+            let update_client = MockHttpClient::new(vec![
+                ("https://ncode.syosetu.com/n0000ac/", ok_html(toc_page1)),
+                ("https://ncode.syosetu.com/n0000ac/?p=2", ok_html(toc_page2)),
+                ("https://ncode.syosetu.com/n0000ac/2/", ok_html(ep2)),
+            ]);
+            let updated = check_web_novel_updates_with_client(
+                &update_client,
+                "https://ncode.syosetu.com/n0000ac/",
+                1,
+                Some(&base_epub),
+                false,
+                Some(10),
+                false,
+            )
+            .await
+            .expect("paginated update check");
+            assert!(updated.has_updates);
+            assert_eq!(updated.new_chapters_count, 1);
+            assert_eq!(updated.chapter_count, 2);
+            assert_eq!(updated.total_available_chapters, 2);
+            assert!(
+                update_client
+                    .requested()
+                    .contains(&"https://ncode.syosetu.com/n0000ac/?p=2".to_string())
+            );
+        }
+
+        #[tokio::test]
+        async fn toc_html_without_episode_body_returns_parse_failed_instead_of_fallback() {
+            let toc_only = r#"<html><body>
+                <h1 class="p-novel__title">合成目次</h1>
+                <div class="p-eplist"></div>
+            </body></html>"#;
+            let client = MockHttpClient::new(vec![(
+                "https://ncode.syosetu.com/n0000ad/",
+                ok_html(toc_only),
+            )]);
+            let err = fetch_web_novel_with_client(
+                &client,
+                "https://ncode.syosetu.com/n0000ad/",
+                false,
+                Some(5),
+                false,
+            )
+            .await
+            .expect_err("toc page must not become plain text chapter");
+            assert_eq!(err, WebNovelError::ParseFailed);
+
+            let update_client = MockHttpClient::new(vec![(
+                "https://ncode.syosetu.com/n0000ad/",
+                ok_html(toc_only),
+            )]);
+            let update_err = check_web_novel_updates_with_client(
+                &update_client,
+                "https://ncode.syosetu.com/n0000ad/",
+                0,
+                None,
+                false,
+                Some(5),
+                false,
+            )
+            .await
+            .expect_err("toc page must fail update check too");
+            assert_eq!(update_err, WebNovelError::ParseFailed);
         }
     }
 }

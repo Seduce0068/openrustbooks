@@ -335,11 +335,10 @@ fn decode_basic_html_entities(input: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// HTML からエピソード本文を抽出する。
-///
-/// `metadata_element_id` が指定された場合、該当 ID を持つ要素内の JSON（`"content"` キー）を
-/// 優先抽出し、見つからないか解析不能な場合は通常のローカル HTML テキスト抽出へフォールバックする。
-pub fn extract_episode_body_from_html(html: &str, metadata_element_id: Option<&str>) -> String {
+fn extract_episode_metadata_content(
+    html: &str,
+    metadata_element_id: Option<&str>,
+) -> Option<String> {
     if let Some(element_id) = metadata_element_id.map(str::trim).filter(|s| !s.is_empty()) {
         let double_quoted = format!("id=\"{element_id}\"");
         let single_quoted = format!("id='{element_id}'");
@@ -361,11 +360,49 @@ pub fn extract_episode_body_from_html(html: &str, metadata_element_id: Option<&s
                 {
                     let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
                     if !normalized.trim().is_empty() {
-                        return normalized;
+                        return Some(normalized);
                     }
                 }
             }
         }
+    }
+    None
+}
+
+fn looks_like_toc_page_html(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    if lower.contains("p-eplist") || lower.contains("index_box") {
+        return true;
+    }
+    let text = extract_text_from_local_html(html);
+    text.lines().filter(|line| line.contains("改：")).count() >= 2
+}
+
+fn looks_like_toc_text(body: &str) -> bool {
+    body.lines().filter(|line| line.contains("改：")).count() >= 2
+}
+
+fn extract_episode_body_skipping_toc(
+    html: &str,
+    metadata_element_id: Option<&str>,
+) -> Option<String> {
+    if let Some(content) = extract_episode_metadata_content(html, metadata_element_id) {
+        return Some(content);
+    }
+    if looks_like_toc_page_html(html) {
+        return None;
+    }
+    let body = extract_text_from_local_html(html);
+    (!body.trim().is_empty()).then_some(body)
+}
+
+/// HTML からエピソード本文を抽出する。
+///
+/// `metadata_element_id` が指定された場合、該当 ID を持つ要素内の JSON（`"content"` キー）を
+/// 優先抽出し、見つからないか解析不能な場合は通常のローカル HTML テキスト抽出へフォールバックする。
+pub fn extract_episode_body_from_html(html: &str, metadata_element_id: Option<&str>) -> String {
+    if let Some(content) = extract_episode_metadata_content(html, metadata_element_id) {
+        return content;
     }
 
     extract_text_from_local_html(html)
@@ -486,8 +523,7 @@ pub fn extract_nested_episode_zip(
             limits.max_total_bytes,
         )?;
         let html = extract_nested_html(&raw, &clean, limits, &mut remaining_total)?;
-        let body = extract_episode_body_from_html(&html, metadata_element_id);
-        if !body.trim().is_empty() {
+        if let Some(body) = extract_episode_body_skipping_toc(&html, metadata_element_id) {
             episodes.push((ep_no, body));
         }
     }
@@ -1139,6 +1175,9 @@ fn build_db_book_from_plan(
                     let mut leftover: Vec<(i64, String)> = body_by_id.into_iter().collect();
                     leftover.sort_by_key(|(id, _)| *id);
                     for (_, body) in leftover {
+                        if looks_like_toc_text(&body) {
+                            continue;
+                        }
                         let ch_no = chapters.len() + 1;
                         chapters.push(NovelChapter {
                             title: format!("第{ch_no}話"),
@@ -1810,8 +1849,7 @@ fn extract_numeric_entries_from_archive(
             limits.max_total_bytes,
         )?;
         let html = extract_nested_html(&raw, clean, limits, &mut remaining_total)?;
-        let body = extract_episode_body_from_html(&html, Some("novel_metadata"));
-        if !body.trim().is_empty() {
+        if let Some(body) = extract_episode_body_skipping_toc(&html, Some("novel_metadata")) {
             episodes.push((ep_no, body));
         }
     }
@@ -1959,6 +1997,35 @@ mod tests {
         assert!(episodes[0].1.contains("第一話本文"));
         assert_eq!(episodes[1].0, 2);
         assert_eq!(episodes[1].1, "第二話本文");
+    }
+
+    #[test]
+    fn extract_nested_episode_zip_skips_toc_page_entries() {
+        let toc_with_markers = r#"<html><body>
+            <div class="p-eplist">
+                <a href="/work/1/">第1話</a>
+                <a href="/work/2/">第2話</a>
+            </div>
+        </body></html>"#;
+        let toc_with_timestamps = r#"<html><body>
+            <p>(改：2026/01/01 10:00)</p>
+            <p>(改：2026/01/02 11:00)</p>
+        </body></html>"#;
+        let real_episode = r#"<html><body><div id="novel_metadata">{"content":"合成した本文テキスト"}</div></body></html>"#;
+        let inner0 = make_zip(&[("0", toc_with_markers.as_bytes())]);
+        let inner1 = make_zip(&[("1", real_episode.as_bytes())]);
+        let inner3 = make_zip(&[("3", toc_with_timestamps.as_bytes())]);
+        let outer = make_zip(&[("/0", &inner0), ("/1", &inner1), ("/3", &inner3)]);
+
+        let episodes = extract_nested_episode_zip(
+            &outer,
+            &ArchiveImportLimits::default(),
+            Some("novel_metadata"),
+        )
+        .expect("extract");
+        assert_eq!(episodes.len(), 1);
+        assert_eq!(episodes[0].0, 1);
+        assert_eq!(episodes[0].1, "合成した本文テキスト");
     }
 
     #[test]
@@ -2473,6 +2540,81 @@ mod tests {
         assert_eq!(book2.stable_source_key.as_deref(), Some("db:20"));
         assert_eq!(book2.chapter_count, 0);
         assert!(book2.epub_bytes.is_none());
+    }
+
+    #[test]
+    fn import_web_novel_backup_zip_skips_toc_page_in_ep_data_and_hidden_extra_entries() {
+        let db = build_test_webnovel_db(
+            &[(
+                30,
+                vec![
+                    TestSqlVal::Null,
+                    TestSqlVal::Text("https://example.invalid/novels/synthetic-target"),
+                    TestSqlVal::Text("合成バックアップ作品"),
+                    TestSqlVal::Null,
+                    TestSqlVal::Int(1),
+                    TestSqlVal::Text("合成著者"),
+                    TestSqlVal::Null,
+                ],
+            )],
+            &[
+                (
+                    301,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(30),
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Text("第1話 本文"),
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Int(1),
+                        TestSqlVal::Null,
+                    ],
+                ),
+                (
+                    302,
+                    vec![
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(30),
+                        TestSqlVal::Int(2),
+                        TestSqlVal::Text("非表示の余剰話"),
+                        TestSqlVal::Null,
+                        TestSqlVal::Int(0),
+                        TestSqlVal::Int(0),
+                        TestSqlVal::Null,
+                    ],
+                ),
+            ],
+        );
+
+        let toc_html = r#"<html><body><div class="p-eplist">
+            <a href="/novels/30/1/">第1話 本文</a>
+            <a href="/novels/30/2/">第2話 本文</a>
+        </div></body></html>"#;
+        let toc_timestamps = r#"<html><body>
+            <p>(改：2026/02/01 09:00)</p>
+            <p>(改：2026/02/02 09:00)</p>
+        </body></html>"#;
+        let real_episode = r#"<html><body><div id="novel_metadata">{"content":"第1話の本文だけが入る"}</div></body></html>"#;
+        let inner0 = make_zip(&[("0", toc_html.as_bytes())]);
+        let inner301 = make_zip(&[("301", real_episode.as_bytes())]);
+        let inner302 = make_zip(&[("302", toc_timestamps.as_bytes())]);
+        let all_zip = make_zip(&[("/0", &inner0), ("/301", &inner301), ("/302", &inner302)]);
+        let backup_zip = make_zip(&[("webnovel.db", &db), ("ep_data/30/all.zip", &all_zip)]);
+
+        let report =
+            import_web_novel_backup_zip(&backup_zip, "fallback", false).expect("backup import");
+        assert_eq!(report.failed_count, 0);
+        assert_eq!(report.books.len(), 1);
+        let book = &report.books[0];
+        assert_eq!(book.chapter_count, 1);
+        let epub = book.epub_bytes.as_ref().expect("epub generated");
+        let reopened = EpubBook::open_owned(epub.clone()).expect("valid epub");
+        assert_eq!(reopened.chapters().len(), 1);
+        let chapter_html = reopened.chapter_html(0).unwrap();
+        assert!(chapter_html.contains("第1話の本文だけが入る"));
+        assert!(!chapter_html.contains("p-eplist"));
+        assert!(!chapter_html.contains("改："));
     }
 
     #[test]

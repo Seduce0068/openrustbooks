@@ -86,6 +86,10 @@ pub(crate) struct ReaderSettings {
     /// 連続スクロール（次の章を自動連結）。既定オフ。
     #[serde(rename = "continuousScroll", default)]
     pub(crate) continuous_scroll: bool,
+    /// 本文のタップゾーン操作（左右で章移動・中央で集中モード切替）を有効にするか。
+    /// 誤操作防止のため既定オフ。
+    #[serde(rename = "tapZonesEnabled", default)]
+    pub(crate) tap_zones_enabled: bool,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -140,6 +144,7 @@ impl Default for ReaderSettings {
             sepia: false,
             vertical: false,
             continuous_scroll: false,
+            tap_zones_enabled: false,
         }
     }
 }
@@ -179,6 +184,7 @@ impl ReaderSettings {
             sepia: self.sepia,
             vertical: self.vertical,
             continuous_scroll: self.continuous_scroll,
+            tap_zones_enabled: self.tap_zones_enabled,
         }
     }
 }
@@ -505,6 +511,7 @@ mod reader_settings_mapping_tests {
             sepia: true,
             vertical: true,
             continuous_scroll: false,
+            tap_zones_enabled: true,
         };
         assert!(reader_settings_for_first_run(true, &reader_view(), base).is_none());
     }
@@ -528,6 +535,7 @@ mod reader_settings_mapping_tests {
         assert_eq!(settings.font_family, 0);
         assert_eq!(settings.reader_width, 1);
         assert!(!settings.sepia);
+        assert!(!settings.tap_zones_enabled);
     }
 
     #[test]
@@ -540,6 +548,7 @@ mod reader_settings_mapping_tests {
         assert_eq!(settings.reader_width, DEFAULT_READER_WIDTH);
         assert!(!settings.sepia);
         assert!(!settings.vertical);
+        assert!(!settings.tap_zones_enabled);
     }
 
     #[test]
@@ -557,6 +566,7 @@ mod reader_settings_mapping_tests {
         assert!(restored.vertical);
         assert_eq!(restored.font_scale, settings.font_scale);
         assert!(!restored.continuous_scroll);
+        assert!(!restored.tap_zones_enabled);
     }
 
     #[test]
@@ -574,6 +584,23 @@ mod reader_settings_mapping_tests {
         let restored: ReaderSettings = serde_json::from_str(&raw).unwrap();
         assert!(restored.continuous_scroll);
         assert!(!ReaderSettings::default().continuous_scroll);
+    }
+
+    #[test]
+    fn reader_settings_tap_zones_default_off_and_roundtrip() {
+        let legacy: ReaderSettings =
+            serde_json::from_str(r#"{"fontScale":2,"lineHeight":0,"dark":true}"#).unwrap();
+        assert!(!legacy.tap_zones_enabled);
+
+        let settings = ReaderSettings {
+            tap_zones_enabled: true,
+            ..ReaderSettings::default()
+        };
+        let raw = serde_json::to_string(&settings).unwrap();
+        assert!(raw.contains("\"tapZonesEnabled\":true"));
+        let restored: ReaderSettings = serde_json::from_str(&raw).unwrap();
+        assert!(restored.tap_zones_enabled);
+        assert!(!ReaderSettings::default().tap_zones_enabled);
     }
 }
 

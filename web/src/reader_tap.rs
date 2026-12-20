@@ -28,6 +28,17 @@ pub(crate) fn reader_tap_zones_active(viewport_width: f64, max_touch_points: i32
         || max_touch_points > 0
 }
 
+/// 設定で明示的にオプトインされ、かつモバイル幅またはタッチ端末の場合のみ
+/// タップゾーン操作を有効にする。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn reader_tap_zones_enabled(
+    opt_in: bool,
+    viewport_width: f64,
+    max_touch_points: i32,
+) -> bool {
+    opt_in && reader_tap_zones_active(viewport_width, max_touch_points)
+}
+
 /// 本文領域内の x 座標からタップゾーンを判定する。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn classify_reader_tap_zone(width: f64, x: f64, active: bool) -> ReaderTapZone {

@@ -41,6 +41,7 @@ pub(crate) fn reader_view(
         search_active,
         search_total,
         continuous_scroll,
+        tap_zones_enabled,
         downscale_images,
         jpeg_quality,
         swipe_threshold,
@@ -113,6 +114,7 @@ pub(crate) fn reader_view(
         on_focus_mode_exit,
         on_toggle_vertical,
         on_toggle_continuous_scroll,
+        on_toggle_tap_zones,
         on_search_input,
         on_search_prev,
         on_search_next,
@@ -167,6 +169,7 @@ pub(crate) fn reader_view(
     let on_focus_mode_exit = callback(on_focus_mode_exit);
     let on_toggle_vertical = callback(on_toggle_vertical);
     let on_toggle_continuous_scroll = callback(on_toggle_continuous_scroll);
+    let on_toggle_tap_zones = callback(on_toggle_tap_zones);
     let on_search_input = callback(on_search_input);
     let on_search_prev = callback(on_search_prev);
     let on_search_next = callback(on_search_next);
@@ -285,6 +288,7 @@ pub(crate) fn reader_view(
                         <button id="reader-sepia" class="btn" title="セピア表示を切り替える" aria-label="セピア表示を切り替える" aria-pressed=move || if sepia.get() { "true" } else { "false" } on:click=on_toggle_sepia>"セピア"</button>
                         <button id="reader-writing-mode" class="btn" title="縦書き／横書きを切り替える" aria-label=move || if vertical.get() { "横書きにする" } else { "縦書きにする" } aria-pressed=move || if vertical.get() { "true" } else { "false" } on:click=on_toggle_vertical>{move || if vertical.get() { "横書き" } else { "縦書き" }}</button>
                         <button id="reader-continuous-scroll" class="btn" title="連続スクロール（次の章を自動連結）" aria-label="連続スクロール（次の章を自動連結）" aria-pressed=move || if continuous_scroll.get() { "true" } else { "false" } on:click=on_toggle_continuous_scroll>"連続スクロール（次の章を自動連結）"</button>
+                        <button id="reader-tap-zones" class="btn" title="本文タップゾーン操作（左右端で章移動・中央で集中モード切替）" aria-label="本文タップゾーン操作" aria-pressed=move || if tap_zones_enabled.get() { "true" } else { "false" } on:click=on_toggle_tap_zones>{move || if tap_zones_enabled.get() { "タップ操作:on" } else { "タップ操作:off" }}</button>
                         <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
                         <input id="reader-jpeg-quality" class="reader-chapter-select reader-input-short" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change prop:value=move || jpeg_quality.get().to_string()/>
                         <input id="reader-swipe-threshold" class="reader-chapter-select reader-input-short" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change prop:value=move || swipe_threshold.get().to_string()/>

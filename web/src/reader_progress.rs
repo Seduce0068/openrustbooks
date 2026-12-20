@@ -32,6 +32,77 @@ pub(crate) fn set_content_scroll_top(offset: i32) {
     element.set_scroll_top(offset);
 }
 
+/// 集中モード切替前の本文スクロール状態（スクロール量とスクロール可能量）。
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+pub(crate) struct ReaderScrollSnapshot {
+    scroll_top: i32,
+    scroll_left: i32,
+    scrollable_top: i32,
+    scrollable_left: i32,
+}
+
+/// 集中モード切替前に現在の本文スクロール位置を記録する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn capture_reader_scroll_snapshot() -> Option<ReaderScrollSnapshot> {
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let element = document.query_selector(".reader-content").ok().flatten()?;
+    Some(ReaderScrollSnapshot {
+        scroll_top: element.scroll_top(),
+        scroll_left: element.scroll_left(),
+        scrollable_top: element
+            .scroll_height()
+            .saturating_sub(element.client_height())
+            .max(0),
+        scrollable_left: element
+            .scroll_width()
+            .saturating_sub(element.client_width())
+            .max(0),
+    })
+}
+
+/// 集中モード切替後の DOM 更新を待ってスクロール位置を可能な限り復元する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn restore_reader_scroll_snapshot(snapshot: ReaderScrollSnapshot) {
+    use wasm_bindgen::JsCast;
+
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Some(document) = window.document() else {
+            return;
+        };
+        let Ok(Some(element)) = document.query_selector(".reader-content") else {
+            return;
+        };
+        let next_scrollable_top = element
+            .scroll_height()
+            .saturating_sub(element.client_height())
+            .max(0);
+        let next_scrollable_left = element
+            .scroll_width()
+            .saturating_sub(element.client_width())
+            .max(0);
+        element.set_scroll_top(preserved_scroll_offset(
+            snapshot.scroll_top,
+            snapshot.scrollable_top,
+            next_scrollable_top,
+        ));
+        element.set_scroll_left(preserved_signed_scroll_offset(
+            snapshot.scroll_left,
+            snapshot.scrollable_left,
+            next_scrollable_left,
+        ));
+    });
+    let _ =
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+}
+
 /// 本文の現在の横スクロール位置を返す（縦書き用）。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn content_scroll_left() -> i32 {
@@ -81,6 +152,46 @@ pub(crate) fn scroll_position_matches(
     } else {
         actual_top == wanted_top
     }
+}
+
+/// スクロール可能量の変化に合わせて縦スクロール位置の比率を維持する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn preserved_scroll_offset(
+    previous: i32,
+    previous_scrollable: i32,
+    next_scrollable: i32,
+) -> i32 {
+    if next_scrollable <= 0 {
+        return 0;
+    }
+    if previous_scrollable <= 0 {
+        return previous.clamp(0, next_scrollable);
+    }
+    let ratio = f64::from(previous.clamp(0, previous_scrollable)) / f64::from(previous_scrollable);
+    (ratio * f64::from(next_scrollable))
+        .round()
+        .clamp(0.0, f64::from(next_scrollable)) as i32
+}
+
+/// 縦書きの横スクロール位置（負方向を含む）の比率を維持する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn preserved_signed_scroll_offset(
+    previous: i32,
+    previous_scrollable: i32,
+    next_scrollable: i32,
+) -> i32 {
+    if next_scrollable <= 0 {
+        return 0;
+    }
+    if previous_scrollable <= 0 {
+        return previous.clamp(-next_scrollable, next_scrollable);
+    }
+    let ratio = (f64::from(previous.abs().min(previous_scrollable))
+        / f64::from(previous_scrollable))
+    .clamp(0.0, 1.0);
+    let magnitude = (ratio * f64::from(next_scrollable)).round();
+    let signed = if previous < 0 { -magnitude } else { magnitude };
+    (signed as i32).clamp(-next_scrollable, next_scrollable)
 }
 
 /// 本文の横スクロール位置を設定する（縦書き用）。
@@ -251,9 +362,9 @@ pub(crate) fn current_reading_progress(
 #[cfg(test)]
 mod reading_progress_tests {
     use super::{
-        clamp_vertical_scroll_left, reading_progress_percent, saved_scroll_left,
-        scroll_position_matches, vertical_chapter_progress_percent,
-        vertical_reading_progress_percent,
+        clamp_vertical_scroll_left, preserved_scroll_offset, preserved_signed_scroll_offset,
+        reading_progress_percent, saved_scroll_left, scroll_position_matches,
+        vertical_chapter_progress_percent, vertical_reading_progress_percent,
     };
 
     #[test]
@@ -367,5 +478,20 @@ mod reading_progress_tests {
         assert_eq!(clamp_vertical_scroll_left(100, i32::MIN, 1), 0);
         assert_eq!(reading_progress_percent(0, 2, 0, i32::MAX, -1), 0);
         assert_eq!(reading_progress_percent(1, 2, 0, i32::MIN, 1), 50);
+    }
+
+    #[test]
+    fn focus_mode_scroll_preservation_keeps_ratio_and_clamps() {
+        assert_eq!(preserved_scroll_offset(250, 1000, 500), 125);
+        assert_eq!(preserved_scroll_offset(1000, 1000, 500), 500);
+        assert_eq!(preserved_scroll_offset(0, 1000, 500), 0);
+        assert_eq!(preserved_scroll_offset(120, 0, 500), 120);
+        assert_eq!(preserved_scroll_offset(120, 1000, 0), 0);
+        assert_eq!(preserved_scroll_offset(-50, 1000, 500), 0);
+
+        assert_eq!(preserved_signed_scroll_offset(-250, 1000, 500), -125);
+        assert_eq!(preserved_signed_scroll_offset(250, 1000, 500), 125);
+        assert_eq!(preserved_signed_scroll_offset(-500, 1000, 500), -250);
+        assert_eq!(preserved_signed_scroll_offset(-250, 1000, 0), 0);
     }
 }

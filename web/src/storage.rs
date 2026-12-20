@@ -640,6 +640,10 @@ pub(crate) fn import_positions(
                     .get("continuousScroll")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
+                tap_zones_enabled: settings
+                    .get("tapZonesEnabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             }
             .normalized();
             save_settings(&merged);

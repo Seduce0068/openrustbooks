@@ -2144,79 +2144,86 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                         </div>
 
                                         <footer class="bookshelf-card-actions">
-                                            <button
-                                                type="button"
-                                                class="btn btn-primary"
-                                                on:click=move |_| open_in_reader.run(book_id_open.clone())
-                                            >
-                                                {move || {
-                                                    let _ = cache_revision.get();
-                                                    if has_bookshelf_epub_available(&book_id_cached) {
-                                                        "リーダーで開く"
-                                                    } else {
-                                                        "リーダーを開く"
-                                                    }
-                                                }}
-                                            </button>
-                                            <Show when=move || book_for_update_show.get().source_url.is_some()>
-                                                {
-                                                    let id_for_click = book_id_update.clone();
-                                                    let id_for_busy = book_id_update.clone();
-                                                    let id_for_label = book_id_update.clone();
-                                                view! {
-                                                    <button
-                                                        type="button"
-                                                        class="btn btn-secondary bookshelf-update-btn"
-                                                        disabled=move || {
-                                                            batch_fetching.get()
-                                                                || updating_book_id.get().as_deref()
-                                                                    == Some(id_for_busy.as_str())
-                                                        }
-                                                        on:click=move |_| {
-                                                            if updating_book_id
-                                                                .get_untracked()
-                                                                .is_some()
-                                                                || batch_fetching.get_untracked()
-                                                            {
-                                                                return;
-                                                            }
-                                                            let book = book_for_update_click.get_untracked();
-                                                            let Some(src_url) = book.source_url else {
-                                                                return;
-                                                            };
-                                                            handle_check_book_updates(
-                                                                id_for_click.clone(),
-                                                                src_url,
-                                                                book.chapter_count,
-                                                                book.title,
-                                                                items,
-                                                                set_items,
-                                                                set_updating_book_id,
-                                                                set_cache_revision,
-                                                                set_status,
-                                                            );
-                                                        }
-                                                    >
+                                            <div class="bookshelf-primary-action">
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-primary"
+                                                    on:click=move |_| open_in_reader.run(book_id_open.clone())
+                                                >
+                                                    <span class="bookshelf-open-label-long">
                                                         {move || {
-                                                            if updating_book_id.get().as_deref()
-                                                                == Some(id_for_label.as_str())
-                                                            {
-                                                                "確認中…"
+                                                            let _ = cache_revision.get();
+                                                            if has_bookshelf_epub_available(&book_id_cached) {
+                                                                "リーダーで開く"
                                                             } else {
-                                                                "新着確認"
+                                                                "リーダーを開く"
                                                             }
                                                         }}
-                                                    </button>
-                                                }
-                                                }
-                                            </Show>
-                                            <button
-                                                type="button"
-                                                class="btn btn-secondary"
-                                                on:click=move |_| remove_book(book_id_del.clone())
-                                            >
-                                                "削除"
-                                            </button>
+                                                    </span>
+                                                    <span class="bookshelf-open-label-short">"開く"</span>
+                                                </button>
+                                            </div>
+                                            <div class="bookshelf-secondary-actions">
+                                                <Show when=move || book_for_update_show.get().source_url.is_some()>
+                                                    {
+                                                        let id_for_click = book_id_update.clone();
+                                                        let id_for_busy = book_id_update.clone();
+                                                        let id_for_label = book_id_update.clone();
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="btn btn-secondary bookshelf-update-btn"
+                                                            disabled=move || {
+                                                                batch_fetching.get()
+                                                                    || updating_book_id.get().as_deref()
+                                                                        == Some(id_for_busy.as_str())
+                                                            }
+                                                            on:click=move |_| {
+                                                                if updating_book_id
+                                                                    .get_untracked()
+                                                                    .is_some()
+                                                                || batch_fetching.get_untracked()
+                                                                {
+                                                                    return;
+                                                                }
+                                                                let book = book_for_update_click.get_untracked();
+                                                                let Some(src_url) = book.source_url else {
+                                                                    return;
+                                                                };
+                                                                handle_check_book_updates(
+                                                                    id_for_click.clone(),
+                                                                    src_url,
+                                                                    book.chapter_count,
+                                                                    book.title,
+                                                                    items,
+                                                                    set_items,
+                                                                    set_updating_book_id,
+                                                                    set_cache_revision,
+                                                                    set_status,
+                                                                );
+                                                            }
+                                                        >
+                                                            {move || {
+                                                                if updating_book_id.get().as_deref()
+                                                                    == Some(id_for_label.as_str())
+                                                                {
+                                                                    "確認中…"
+                                                                } else {
+                                                                    "新着確認"
+                                                                }
+                                                            }}
+                                                        </button>
+                                                    }
+                                                    }
+                                                </Show>
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-secondary"
+                                                    on:click=move |_| remove_book(book_id_del.clone())
+                                                >
+                                                    "削除"
+                                                </button>
+                                            </div>
                                         </footer>
                                     </article>
                                 }

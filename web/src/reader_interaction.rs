@@ -24,7 +24,7 @@ use crate::reader_progress::{
     content_scroll_top, current_reading_progress, saved_scroll_left,
 };
 use crate::reader_search::reader_selection_is_non_empty;
-use crate::reader_tap::{ReaderTapZone, classify_reader_tap_zone, reader_tap_zones_active};
+use crate::reader_tap::{ReaderTapZone, classify_reader_tap_zone, reader_tap_zones_enabled};
 use crate::storage::{RenderChapter, SavedPosition, now_millis, save_position};
 
 use super::reader_history::ReaderHistoryActions;
@@ -363,6 +363,7 @@ pub(crate) fn build_interaction_handlers(
         chapters,
         set_status,
         continuous_scroll,
+        tap_zones_enabled,
         downscale_images,
         jpeg_quality,
         vertical,
@@ -520,8 +521,11 @@ pub(crate) fn build_interaction_handlers(
                 .ok()
                 .and_then(|value| value.as_f64())
                 .unwrap_or(0.0);
-            let active =
-                reader_tap_zones_active(viewport_width, window.navigator().max_touch_points());
+            let active = reader_tap_zones_enabled(
+                tap_zones_enabled.get_untracked(),
+                viewport_width,
+                window.navigator().max_touch_points(),
+            );
             let zone = classify_reader_tap_zone(
                 rect.width(),
                 event.client_x() as f64 - rect.left(),

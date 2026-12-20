@@ -1,7 +1,9 @@
 //! reader_search module (split from web/src/lib.rs).
 
 #[cfg(test)]
-use crate::reader_tap::{ReaderTapZone, classify_reader_tap_zone, reader_tap_zones_active};
+use crate::reader_tap::{
+    ReaderTapZone, classify_reader_tap_zone, reader_tap_zones_active, reader_tap_zones_enabled,
+};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 // Shared crate-level imports used by this module.
@@ -290,7 +292,8 @@ pub(crate) fn activate_reader_search_hit(index: usize) {
 mod reader_search_and_tap_tests {
     use super::{
         ReaderTapZone, classify_reader_tap_zone, find_reader_search_ranges,
-        reader_tap_zones_active, search_count_label, wrapped_search_hit_index,
+        reader_tap_zones_active, reader_tap_zones_enabled, search_count_label,
+        wrapped_search_hit_index,
     };
 
     #[test]
@@ -360,6 +363,16 @@ mod reader_search_and_tap_tests {
         assert!(reader_tap_zones_active(1280.0, 1));
         assert!(!reader_tap_zones_active(f64::NAN, 0));
         assert!(!reader_tap_zones_active(0.0, 0));
+    }
+
+    #[test]
+    fn tap_zones_require_explicit_opt_in() {
+        assert!(!reader_tap_zones_enabled(false, 320.0, 1));
+        assert!(!reader_tap_zones_enabled(false, 768.0, 0));
+        assert!(reader_tap_zones_enabled(true, 320.0, 0));
+        assert!(reader_tap_zones_enabled(true, 1280.0, 1));
+        assert!(!reader_tap_zones_enabled(true, 769.0, 0));
+        assert!(!reader_tap_zones_enabled(true, f64::NAN, 0));
     }
 
     #[test]

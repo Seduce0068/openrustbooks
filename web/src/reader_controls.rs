@@ -37,6 +37,7 @@ pub(crate) struct ReaderControlsHandlers {
     pub(crate) on_focus_mode_exit: Rc<dyn Fn(web_sys::MouseEvent)>,
     pub(crate) on_toggle_vertical: Rc<dyn Fn(web_sys::MouseEvent)>,
     pub(crate) on_toggle_continuous_scroll: Rc<dyn Fn(web_sys::MouseEvent)>,
+    pub(crate) on_toggle_tap_zones: Rc<dyn Fn(web_sys::MouseEvent)>,
     pub(crate) on_search_input: Rc<dyn Fn(web_sys::Event)>,
     pub(crate) on_search_prev: Rc<dyn Fn(web_sys::MouseEvent)>,
     pub(crate) on_search_next: Rc<dyn Fn(web_sys::MouseEvent)>,
@@ -95,6 +96,8 @@ pub(crate) fn build_controls_handlers(
         set_vertical,
         continuous_scroll,
         set_continuous_scroll,
+        tap_zones_enabled,
+        set_tap_zones_enabled,
         set_system_dark,
         set_status,
         current,
@@ -123,6 +126,7 @@ pub(crate) fn build_controls_handlers(
             sepia: sepia.get_untracked(),
             vertical: vertical.get_untracked(),
             continuous_scroll: continuous_scroll.get_untracked(),
+            tap_zones_enabled: tap_zones_enabled.get_untracked(),
         });
     });
 
@@ -336,6 +340,13 @@ pub(crate) fn build_controls_handlers(
         let action = Rc::clone(&continuous_scroll_action);
         Rc::new(move |_: web_sys::MouseEvent| action())
     };
+    let on_toggle_tap_zones: Rc<dyn Fn(web_sys::MouseEvent)> = {
+        let persist = Rc::clone(&persist_settings);
+        Rc::new(move |_: web_sys::MouseEvent| {
+            set_tap_zones_enabled.set(!tap_zones_enabled.get_untracked());
+            persist();
+        })
+    };
     let on_search_input: Rc<dyn Fn(web_sys::Event)> = Rc::new(move |event: web_sys::Event| {
         let Some(input) = event
             .target()
@@ -412,6 +423,7 @@ pub(crate) fn build_controls_handlers(
             set_reader_width.set(DEFAULT_READER_WIDTH);
             set_sepia.set(false);
             set_vertical.set(false);
+            set_tap_zones_enabled.set(false);
             // 失敗時は report_save_failure のリスナーが status を更新済みなので
             // 成功文言で上書きしない（ADR-0165）。
             if save_settings(&ReaderSettings::default()) {
@@ -657,6 +669,7 @@ pub(crate) fn build_controls_handlers(
         on_focus_mode_exit,
         on_toggle_vertical,
         on_toggle_continuous_scroll,
+        on_toggle_tap_zones,
         on_search_input,
         on_search_prev,
         on_search_next,
