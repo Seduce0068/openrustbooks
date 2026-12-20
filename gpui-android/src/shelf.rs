@@ -1,7 +1,9 @@
 //! UI-independent shelf model for the GPUI Android reader.
 
 use crate::book::{BookSummary, summarize_epub};
+use crate::reader::progress_percent_for;
 use openrustbooks_core::{CoreError, CoreResult, DocumentId};
+use std::time::SystemTime;
 
 pub const UNTITLED: &str = "（無題）";
 pub const UNKNOWN_AUTHOR: &str = "（著者不明）";
@@ -14,16 +16,20 @@ pub struct ShelfBook {
     pub authors: Vec<String>,
     pub chapter_count: usize,
     pub chapter_index: usize,
+    pub last_viewed_at: Option<SystemTime>,
+    pub(crate) epub_bytes: Vec<u8>,
 }
 
 impl ShelfBook {
-    fn from_summary(id: DocumentId, summary: BookSummary) -> Self {
+    fn from_summary(id: DocumentId, summary: BookSummary, epub_bytes: &[u8]) -> Self {
         Self {
             id,
             title: summary.title,
             authors: summary.authors,
             chapter_count: summary.chapter_count,
             chapter_index: 0,
+            last_viewed_at: None,
+            epub_bytes: epub_bytes.to_vec(),
         }
     }
 
@@ -59,6 +65,10 @@ impl ShelfBook {
             .saturating_add(1);
         format!("{current} / {}", self.chapter_count)
     }
+
+    pub fn progress_percent(&self) -> u8 {
+        progress_percent_for(self.chapter_index, self.chapter_count)
+    }
 }
 
 /// In-memory shelf with fail-closed EPUB import and chapter progress updates.
@@ -88,12 +98,20 @@ impl Shelf {
         self.books.iter().find(|book| &book.id == id)
     }
 
+    /// Original EPUB bytes retained for opening the reader session.
+    pub fn epub_bytes(&self, id: &DocumentId) -> CoreResult<&[u8]> {
+        let book = self
+            .get(id)
+            .ok_or_else(|| CoreError::DocumentNotFound(id.as_str().to_string()))?;
+        Ok(&book.epub_bytes)
+    }
+
     pub fn import_epub(&mut self, id: DocumentId, bytes: &[u8]) -> CoreResult<()> {
         if self.get(&id).is_some() {
             return Err(CoreError::validation("同じ本棚 ID の本が既に存在します"));
         }
         let summary = summarize_epub(bytes)?;
-        self.books.push(ShelfBook::from_summary(id, summary));
+        self.books.push(ShelfBook::from_summary(id, summary, bytes));
         Ok(())
     }
 
@@ -113,6 +131,7 @@ impl Shelf {
             return Err(CoreError::validation("章 index が範囲外です"));
         }
         book.chapter_index = index;
+        book.last_viewed_at = Some(SystemTime::now());
         Ok(())
     }
 }

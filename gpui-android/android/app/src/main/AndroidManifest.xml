@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  M2 host contract: package com.openrustbooks.gpui, native library
+  openrustbooks_gpui_android (built from gpui-android with the mobile feature
+  via cargo-ndk into android/app/src/main/jniLibs). See gpui-android/README.md
+  for the cargo-ndk and Gradle debug APK steps and verification status.
+-->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:hasCode="false"
