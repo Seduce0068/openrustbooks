@@ -75,6 +75,11 @@ impl GpuiAndroidRoot {
                     UiEffect::OpenEpubPicker => open_epub_picker(),
                     UiEffect::ShowSoftInput => show_soft_input(),
                     UiEffect::HideSoftInput => hide_soft_input(),
+                    UiEffect::SpeakTts { text, rate, pitch } => {
+                        speak_tts(&text, rate, pitch);
+                    }
+                    UiEffect::PauseTts => pause_tts(),
+                    UiEffect::StopTts => stop_tts(),
                 }
             }
         }
@@ -92,6 +97,9 @@ fn apply_bridge_event(model: &mut AppViewModel, event: BridgeEvent) {
         BridgeEvent::SharedText(text) => {
             let _ = model.dispatch(UiAction::ReceiveSharedText { text });
         }
+        BridgeEvent::TtsStatus(status) => {
+            let _ = model.dispatch(UiAction::SyncTtsStatus(status));
+        }
     }
 }
 
@@ -105,6 +113,18 @@ fn show_soft_input() {
 
 fn hide_soft_input() {
     crate::mobile::jni_bridge::hide_soft_input();
+}
+
+fn speak_tts(text: &str, rate: f32, pitch: f32) {
+    crate::mobile::jni_bridge::speak_text(text, rate, pitch);
+}
+
+fn pause_tts() {
+    crate::mobile::jni_bridge::pause_speaking();
+}
+
+fn stop_tts() {
+    crate::mobile::jni_bridge::stop_speaking();
 }
 
 impl Render for GpuiAndroidRoot {
@@ -617,6 +637,124 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
                 })),
         );
 
+    let bookmark_label = format!("しおり {}", view.chapter_index + 1);
+    let bookmark_book_id = view.book_id.clone();
+    let bookmark_chapter = view.chapter_index;
+    let bookmark_cards: Vec<Div> = snapshot
+        .bookmarks
+        .iter()
+        .enumerate()
+        .map(|(index, bookmark)| {
+            let jump_book_id = bookmark.book_id.clone();
+            let jump_chapter = bookmark.chapter_index;
+            let remove_book_id = bookmark.book_id.clone();
+            let remove_chapter = bookmark.chapter_index;
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.muted_text))
+                        .child(format!(
+                            "{} ({}章)",
+                            bookmark.label,
+                            bookmark.chapter_index + 1
+                        )),
+                )
+                .child(
+                    action_button(
+                        SharedString::from(format!("bookmark-jump-{index}")),
+                        crate::ui::bookmark_tts::JUMP_BOOKMARK_LABEL,
+                        palette,
+                    )
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.handle_action(
+                            UiAction::JumpToBookmark {
+                                book_id: jump_book_id.clone(),
+                                chapter_index: jump_chapter,
+                            },
+                            cx,
+                        );
+                    })),
+                )
+                .child(
+                    action_button(
+                        SharedString::from(format!("bookmark-remove-{index}")),
+                        crate::ui::bookmark_tts::REMOVE_BOOKMARK_LABEL,
+                        palette,
+                    )
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.handle_action(
+                            UiAction::RemoveBookmark {
+                                book_id: remove_book_id.clone(),
+                                chapter_index: remove_chapter,
+                            },
+                            cx,
+                        );
+                    })),
+                )
+        })
+        .collect();
+    let bookmark_bar =
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(8.))
+                    .child(
+                        action_button(
+                            "reader-add-bookmark",
+                            crate::ui::bookmark_tts::ADD_BOOKMARK_LABEL,
+                            palette,
+                        )
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            root.handle_action(
+                                UiAction::AddBookmark {
+                                    book_id: bookmark_book_id.clone(),
+                                    chapter_index: bookmark_chapter,
+                                    label: bookmark_label.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                    )
+                    .child(
+                        action_button("reader-tts-speak", snapshot.tts.speak_label, palette)
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                root.handle_action(UiAction::TtsSpeak, cx);
+                            })),
+                    )
+                    .child(
+                        action_button("reader-tts-pause", snapshot.tts.pause_label, palette)
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                root.handle_action(UiAction::TtsPause, cx);
+                            })),
+                    )
+                    .child(
+                        action_button("reader-tts-stop", snapshot.tts.stop_label, palette)
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                root.handle_action(UiAction::TtsStop, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(palette.muted_text))
+                            .child(format!("TTS: {}", snapshot.tts.playback_label)),
+                    ),
+            )
+            .children(bookmark_cards);
+
     let mut column = div()
         .flex()
         .flex_col()
@@ -626,6 +764,7 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
         .p(px(12.))
         .child(top_bar)
         .child(title_row)
+        .child(bookmark_bar)
         .child(toc)
         .child(search_bar)
         .child(search_nav)

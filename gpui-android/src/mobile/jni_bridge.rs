@@ -11,6 +11,7 @@ use crate::mobile::saf::{
     SafDocumentSelection, SafError, ValidatedSafDocument, validate_saf_byte_len,
     validate_saf_selection,
 };
+use crate::tts::TtsPlaybackStatus;
 use crate::web_novel::{NovelUrlError, resolve_public_novel_url};
 use std::collections::VecDeque;
 use std::fmt;
@@ -34,6 +35,7 @@ pub enum BridgeEvent {
     ImeHeight(u32),
     SafPicked(ValidatedSafDocument),
     SharedText(String),
+    TtsStatus(TtsPlaybackStatus),
 }
 
 /// Fail-closed validation errors for shared intent text.
@@ -63,6 +65,7 @@ impl std::error::Error for SharedTextError {}
 pub struct BridgeSnapshot {
     pub insets: WindowInsets,
     pub ime_bottom: u32,
+    pub tts_status: TtsPlaybackStatus,
     pub pending_events: usize,
     pub accepted_events: u64,
     pub rejected_events: u64,
@@ -76,6 +79,7 @@ pub enum BridgeError {
     SharedText(SharedTextError),
     NegativeImeBottom(i32),
     NegativeSize(i64),
+    InvalidTtsStatus(i32),
     QueueFull { limit: usize },
 }
 
@@ -87,6 +91,7 @@ impl fmt::Display for BridgeError {
             Self::SharedText(error) => write!(f, "{error}"),
             Self::NegativeImeBottom(value) => write!(f, "negative IME bottom: {value}"),
             Self::NegativeSize(value) => write!(f, "negative SAF document size: {value}"),
+            Self::InvalidTtsStatus(value) => write!(f, "invalid TTS playback status: {value}"),
             Self::QueueFull { limit } => {
                 write!(f, "JNI bridge event queue is full (limit: {limit})")
             }
@@ -119,6 +124,7 @@ struct BridgeState {
     events: VecDeque<BridgeEvent>,
     latest_insets: WindowInsets,
     latest_ime_bottom: u32,
+    latest_tts_status: TtsPlaybackStatus,
     accepted_events: u64,
     rejected_events: u64,
 }
@@ -129,6 +135,7 @@ impl Default for BridgeState {
             events: VecDeque::new(),
             latest_insets: WindowInsets::ZERO,
             latest_ime_bottom: 0,
+            latest_tts_status: TtsPlaybackStatus::Idle,
             accepted_events: 0,
             rejected_events: 0,
         }
@@ -319,6 +326,20 @@ impl JniBridge {
         Ok(trimmed.to_string())
     }
 
+    /// Validate a numeric Android playback status and enqueue it fail-closed.
+    pub fn push_tts_status(&self, status_code: i32) -> Result<TtsPlaybackStatus, BridgeError> {
+        let Some(status) = TtsPlaybackStatus::from_code(status_code) else {
+            let mut state = self.lock_state();
+            state.rejected_events = state.rejected_events.saturating_add(1);
+            return Err(BridgeError::InvalidTtsStatus(status_code));
+        };
+        let mut state = self.lock_state();
+        Self::push_event(&mut state, BridgeEvent::TtsStatus(status), |state| {
+            state.latest_tts_status = status
+        })?;
+        Ok(status)
+    }
+
     pub fn pop_event(&self) -> Option<BridgeEvent> {
         self.lock_state().events.pop_front()
     }
@@ -341,6 +362,7 @@ impl JniBridge {
         BridgeSnapshot {
             insets: state.latest_insets,
             ime_bottom: state.latest_ime_bottom,
+            tts_status: state.latest_tts_status,
             pending_events: state.events.len(),
             accepted_events: state.accepted_events,
             rejected_events: state.rejected_events,
@@ -437,6 +459,18 @@ mod android {
         let _ = outcome.resolve::<jni::errors::LogErrorAndDefault>();
     }
 
+    /// Kotlin `MainActivity.nativeOnTtsStatusChanged(status)`.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_openrustbooks_gpui_MainActivity_nativeOnTtsStatusChanged<
+        'caller,
+    >(
+        _env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+        status: i32,
+    ) {
+        let _ = global_bridge().push_tts_status(status);
+    }
+
     pub fn open_epub_picker() {
         let _ = gpui_mobile::android::jni::with_env(|env| {
             let activity = gpui_mobile::android::jni::activity(env)?;
@@ -487,10 +521,70 @@ mod android {
             Ok(())
         });
     }
+
+    pub fn speak_text(text: &str, rate: f32, pitch: f32) {
+        let rate = crate::tts::clamp_tts_rate(rate);
+        let pitch = crate::tts::clamp_tts_pitch(pitch);
+        let _ = gpui_mobile::android::jni::with_env(|env| {
+            let activity = gpui_mobile::android::jni::activity(env)?;
+            let arg = env.new_string(text).map_err(|error| error.to_string())?;
+            let result = env.call_method(
+                &activity,
+                jni::jni_str!("speakText"),
+                jni::jni_sig!("(Ljava/lang/String;FF)V"),
+                &[
+                    jni::JValue::Object(&arg),
+                    jni::JValue::Float(rate),
+                    jni::JValue::Float(pitch),
+                ],
+            );
+            if result.is_err() {
+                env.exception_clear();
+            }
+            result.map_err(|error| error.to_string())?;
+            Ok(())
+        });
+    }
+
+    pub fn pause_speaking() {
+        let _ = gpui_mobile::android::jni::with_env(|env| {
+            let activity = gpui_mobile::android::jni::activity(env)?;
+            let result = env.call_method(
+                &activity,
+                jni::jni_str!("pauseSpeaking"),
+                jni::jni_sig!("()V"),
+                &[],
+            );
+            if result.is_err() {
+                env.exception_clear();
+            }
+            result.map_err(|error| error.to_string())?;
+            Ok(())
+        });
+    }
+
+    pub fn stop_speaking() {
+        let _ = gpui_mobile::android::jni::with_env(|env| {
+            let activity = gpui_mobile::android::jni::activity(env)?;
+            let result = env.call_method(
+                &activity,
+                jni::jni_str!("stopSpeaking"),
+                jni::jni_sig!("()V"),
+                &[],
+            );
+            if result.is_err() {
+                env.exception_clear();
+            }
+            result.map_err(|error| error.to_string())?;
+            Ok(())
+        });
+    }
 }
 
 #[cfg(target_os = "android")]
-pub use android::{hide_soft_input, open_epub_picker, show_soft_input};
+pub use android::{
+    hide_soft_input, open_epub_picker, pause_speaking, show_soft_input, speak_text, stop_speaking,
+};
 
 #[cfg(not(target_os = "android"))]
 pub fn open_epub_picker() {}
@@ -500,6 +594,15 @@ pub fn show_soft_input() {}
 
 #[cfg(not(target_os = "android"))]
 pub fn hide_soft_input() {}
+
+#[cfg(not(target_os = "android"))]
+pub fn speak_text(_text: &str, _rate: f32, _pitch: f32) {}
+
+#[cfg(not(target_os = "android"))]
+pub fn pause_speaking() {}
+
+#[cfg(not(target_os = "android"))]
+pub fn stop_speaking() {}
 
 #[cfg(test)]
 mod tests {
@@ -785,5 +888,53 @@ mod tests {
         let snapshot = bridge.snapshot();
         assert_eq!(snapshot.accepted_events, MAX_PENDING_BRIDGE_EVENTS as u64);
         assert_eq!(snapshot.rejected_events, 1);
+    }
+
+    #[test]
+    fn tts_status_is_validated_and_enqueued_in_fifo_order() {
+        let bridge = JniBridge::new();
+        let valid = [
+            (TtsPlaybackStatus::IDLE_CODE, TtsPlaybackStatus::Idle),
+            (TtsPlaybackStatus::PLAYING_CODE, TtsPlaybackStatus::Playing),
+            (TtsPlaybackStatus::PAUSED_CODE, TtsPlaybackStatus::Paused),
+        ];
+        for (code, status) in valid {
+            assert_eq!(bridge.push_tts_status(code), Ok(status));
+            assert_eq!(bridge.snapshot().tts_status, status);
+        }
+        for invalid in [-1, 3, i32::MIN, i32::MAX] {
+            assert_eq!(
+                bridge.push_tts_status(invalid),
+                Err(BridgeError::InvalidTtsStatus(invalid))
+            );
+        }
+        assert_eq!(
+            bridge.drain_events(),
+            vec![
+                BridgeEvent::TtsStatus(TtsPlaybackStatus::Idle),
+                BridgeEvent::TtsStatus(TtsPlaybackStatus::Playing),
+                BridgeEvent::TtsStatus(TtsPlaybackStatus::Paused),
+            ]
+        );
+        let snapshot = bridge.snapshot();
+        assert_eq!(snapshot.accepted_events, 3);
+        assert_eq!(snapshot.rejected_events, 4);
+    }
+
+    #[test]
+    fn tts_status_queue_is_bounded_fail_closed() {
+        let bridge = JniBridge::new();
+        for index in 0..MAX_PENDING_BRIDGE_EVENTS {
+            let code = [0, 1, 2][index % 3];
+            assert!(bridge.push_tts_status(code).is_ok());
+        }
+        assert_eq!(
+            bridge.push_tts_status(TtsPlaybackStatus::IDLE_CODE),
+            Err(BridgeError::QueueFull {
+                limit: MAX_PENDING_BRIDGE_EVENTS
+            })
+        );
+        assert_eq!(bridge.len(), MAX_PENDING_BRIDGE_EVENTS);
+        assert_eq!(bridge.snapshot().rejected_events, 1);
     }
 }

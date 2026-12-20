@@ -3,6 +3,7 @@
 //! Host tests drive the same actions and snapshots the Android GPUI root view
 //! consumes, without requiring Android SDK/NDK or `gpui-pre`.
 
+use crate::bookmarks::Bookmark;
 use crate::mobile::insets::{InsetsError, RawWindowInsets, ViewportSize, WindowInsets};
 use crate::mobile::saf::{
     SafDocumentSelection, SafError, ValidatedSafDocument, validate_saf_byte_len,
@@ -10,6 +11,8 @@ use crate::mobile::saf::{
 };
 use crate::persistence::{PersistedState, Theme};
 use crate::state::{AppState, Screen};
+use crate::tts::{TtsPlaybackStatus, TtsState};
+use crate::ui::bookmark_tts::TtsView;
 use crate::ui::bookshelf_view::{BookshelfView, WebNovelView};
 use crate::ui::reader_view::ReaderView;
 use crate::web_novel::{
@@ -21,7 +24,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// Actions emitted by the bookshelf, reader, and search bar controls.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UiAction {
     ImportEpub {
         id: String,
@@ -65,14 +68,40 @@ pub enum UiAction {
     ReceiveSharedText {
         text: String,
     },
+    AddBookmark {
+        book_id: String,
+        chapter_index: usize,
+        label: String,
+    },
+    RemoveBookmark {
+        book_id: String,
+        chapter_index: usize,
+    },
+    JumpToBookmark {
+        book_id: String,
+        chapter_index: usize,
+    },
+    UpdateTtsSettings {
+        rate: f32,
+        pitch: f32,
+        auto_next_chapter: bool,
+    },
+    SaveTtsSettings,
+    TtsSpeak,
+    TtsPause,
+    TtsStop,
+    SyncTtsStatus(TtsPlaybackStatus),
 }
 
 /// Side effects the Android host executes after a successful dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UiEffect {
     OpenEpubPicker,
     ShowSoftInput,
     HideSoftInput,
+    SpeakTts { text: String, rate: f32, pitch: f32 },
+    PauseTts,
+    StopTts,
 }
 
 /// Fail-closed view model error.
@@ -176,16 +205,19 @@ pub struct UiSnapshot {
     pub error_message: Option<String>,
     pub saf_document: Option<ValidatedSafDocument>,
     pub persisted_state: PersistedState,
+    pub bookmarks: Vec<Bookmark>,
+    pub reading_history: Vec<String>,
+    pub tts: TtsView,
 }
 
 /// Host-testable view model driving the existing `AppState` and Android models.
 pub struct AppViewModel {
-    state: AppState,
+    pub(crate) state: AppState,
     insets: WindowInsets,
     ime_bottom: u32,
     viewport: Option<ViewportSize>,
     search_query: String,
-    status_message: Option<String>,
+    pub(crate) status_message: Option<String>,
     error_message: Option<String>,
     saf_document: Option<ValidatedSafDocument>,
     web_novel_session: WebNovelSession<LocalHtmlNovelSource>,
@@ -193,6 +225,7 @@ pub struct AppViewModel {
     web_novel_last_shared_url: Option<String>,
     web_novel_last_registered_id: Option<String>,
     web_novel_last_updated_id: Option<String>,
+    pub(crate) tts: TtsState,
 }
 
 impl Default for AppViewModel {
@@ -217,6 +250,7 @@ impl AppViewModel {
             web_novel_last_shared_url: None,
             web_novel_last_registered_id: None,
             web_novel_last_updated_id: None,
+            tts: TtsState::default(),
         }
     }
 
@@ -247,6 +281,7 @@ impl AppViewModel {
 
     pub fn enable_persistence(&mut self, path: PathBuf) {
         self.state.enable_persistence(path);
+        self.sync_tts_settings_from_state();
     }
 
     pub fn state(&self) -> &AppState {
@@ -379,6 +414,9 @@ impl AppViewModel {
             error_message: self.error_message.clone(),
             saf_document: self.saf_document.clone(),
             persisted_state: self.state.persisted_state(),
+            bookmarks: self.state.bookmarks().to_vec(),
+            reading_history: self.state.reading_history().to_vec(),
+            tts: self.tts_view(),
         }
     }
 
@@ -546,6 +584,7 @@ impl AppViewModel {
                 }
                 Ok(Vec::new())
             }
+            other => self.apply_bookmark_tts_action(other),
         }
     }
 
