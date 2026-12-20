@@ -351,6 +351,68 @@ Tauri 2 Android / Web / Desktop / リリース経路は変更していません�
     Kotlin / JNI は静的整備とホスト契約テストまでで、実機 TTS 音声出力は
     未確認です。
 
+## Phase 4 実装内容と検証結果（ロックファイル同期・ドキュメント統合）
+
+2026-12-21 に `origin/master`（`d598436`: PR #103 Phase 3 マージ後）から
+Phase 4 を実装しました。独立ワークスペース・パッケージ ID
+（`com.openrustbooks.gpui`）・ネイティブライブラリ名
+（`openrustbooks_gpui_android`）は維持し、ルート workspace のソースコードや
+Tauri 2 Android / Web / Desktop のリリース経路は変更していません。変更対象は
+`gpui-android/` と `gpui/Cargo.lock` のみです。
+
+- **Cargo.lock バージョン同期**
+  - `gpui/Cargo.lock` の `openrustbooks-core` を `0.6.2` から `0.7.0` へ
+    最小差分（1 行）で更新し、ルート `Cargo.toml` / `Cargo.lock` と整合させました。
+    他の外部クレートの版・依存は変更していません。
+  - `gpui-android/Cargo.lock` は既に `openrustbooks-core 0.7.0` と一致しており
+    変更なしです（`cargo metadata --locked` 通過）。
+  - `gpui-android/src/` と `gpui/src/` の全 `.rs` は 50,000 バイト未満
+    （最大は `gpui-android/src/ui/view_model.rs` の 39,063 B）で、未整理コメントも
+    ないため既存 `.rs` は無変更です。
+- **ドキュメント統合・APK CI 整合**
+  - `gpui-android/README.md` に Phase 1〜4 の完了一覧、APK CI
+    （`.github/workflows/gpui-android-apk.yml`）との整合、残る実機確認項目を
+    集約しました。APK CI ワークフロー定義は変更していません。
+  - APK CI の host 検証 5 コマンドと Android の `--locked` ビルド
+    （`cargo ndk ... build --release --features mobile --locked`）は、同期済み
+    `gpui-android/Cargo.lock` とルート workspace に影響しない構成で整合しています。
+- **検証結果（2026-12-21、Rust 1.100.1 ホスト）**
+  - `cargo fmt --all -- --check`: PASS
+  - `cargo clippy --workspace --all-targets -- -D warnings`: PASS
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: PASS
+    （`CARGO_HOME=/tmp/cargo-home`）
+  - `cargo test --workspace`: PASS（83 tests）
+  - `cargo test --workspace --all-features`: PASS（83 tests、`CARGO_HOME=/tmp/cargo-home`）
+  - `gpui/` とルートの `cargo metadata --no-deps --locked >/dev/null`: PASS
+  - `BETTERLEAKS_CONFIG=.betterleaks.toml betterleaks git --staged --no-banner --redact`: PASS
+- **未実機検証**
+  - Android 実 `.so` 生成（`cargo-ndk`）、debug APK ビルド・実機インストール、
+    手動検証ワークフローの実行は未実行です。ワークフロー定義とロックファイル整合は
+    確認済みですが、実機での APK 起動確認は残っています。
+
+## Phase 1〜4 完了一覧と残る実機確認項目
+
+| Phase | 実装完了内容 |
+| --- | --- |
+| Phase 1 | UI shell / `AppViewModel`（本棚・リーダー・テーマ・検索・SafeArea）、Android GPUI View、Kotlin `MainActivity`、JNI bridge（WindowInsets / SAF / IME）、Gradle / Manifest 整備 |
+| Phase 2 | Web 小説 URL 抽出・検証・登録、EPUB3 生成、差分更新、ViewModel / 本棚スナップショット / GPUI 配線、`ACTION_SEND` 共有テキスト受信 JNI |
+| Phase 3 | しおり・読書履歴・TTS 設定の後方互換永続化、TTS コントローラ、GPUI 最小操作配線、Android `TextToSpeech` JNI ブリッジ |
+| Phase 4 | `gpui/Cargo.lock` の `openrustbooks-core 0.7.0` 同期、`gpui-android` ロックファイル整合確認、APK CI 整合確認、Phase 1〜4 ドキュメント統合 |
+
+残る実機確認項目:
+
+- **Android 実ビルド・実行**: `cargo-ndk` による `libopenrustbooks_gpui_android.so`
+  生成、debug APK ビルド、手動検証ワークフローの実行、実機インストールと起動。
+- **GPUI 描画とモバイル機能**: 実機での GPUI ルート View 描画・WindowInsets /
+  Edge-to-Edge・日本語 IME（現状 `GpuiInputActivity` 未同梱）・SAF EPUB
+  ピッカー/取り込み・`ACTION_SEND` 共有受信。
+- **TTS**: 実機 `TextToSpeech` の発話・一時停止・停止・`onDestroy` 解放、
+  速度／ピッチ反映。
+- **Web 小説**: 実機での外部 HTTP 取得クライアント接続（Phase 2 は
+  `LocalHtmlNovelSource` 契約までのため）と差分更新の実動確認。
+- **本番昇格条件（ADR-0373）**: TalkBack / アクセシビリティ、日本語 IME
+  composition、ルビ・縦書き、実機描画性能・メモリ使用量計測。
+
 ## 本番アプリとの役割分担
 
 | 項目 | 本番 Tauri 2 Android | 並行 GPUI Android |
