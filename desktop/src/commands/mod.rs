@@ -1,6 +1,7 @@
 //! Command modules for Tauri.
 
 pub mod ai;
+pub mod app_update;
 pub mod config;
 pub mod document;
 pub mod fs;

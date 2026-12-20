@@ -22,6 +22,15 @@ use crate::storage_bookshelf::{
     persist_bookshelf_epub, replace_persisted_bookshelf_epub_ids, stable_url_source_key,
     unmark_persisted_bookshelf_epub_id, upsert_bookshelf_item_with_outcome,
 };
+use crate::web_novel_schedule::{
+    ScheduledFetchInterval, ScheduledFetchSettings, load_scheduled_fetch_settings,
+    save_scheduled_fetch_settings,
+};
+#[cfg(target_arch = "wasm32")]
+use crate::web_novel_schedule::{
+    format_batch_fetch_cancelled, format_batch_fetch_progress, format_batch_fetch_summary,
+    scheduled_fetch_due, select_batch_fetch_targets,
+};
 
 #[cfg(target_arch = "wasm32")]
 use crate::storage::{format_saved_at, now_millis};
@@ -790,65 +799,28 @@ fn handle_check_book_updates(
     )));
 
     spawn_local(async move {
-        let vertical = crate::reader_settings::load_settings().vertical;
-        let existing_epub_bytes = get_cached_bookshelf_epub(&book_id).map(|(_, bytes)| bytes);
-        let args_dto = CheckWebNovelUpdatesCommandArgs {
-            request: CheckWebNovelUpdatesRequestDto {
-                source_url: source_url.clone(),
-                existing_chapters,
-                existing_epub_bytes,
-                vertical,
-                max_episodes: None,
-            },
-        };
-        let Ok(args_js) = serde_wasm_bindgen::to_value(&args_dto) else {
-            set_status.set(BookshelfStatus::error(
-                "リクエストの組み立てに失敗しました。",
-            ));
-            set_updating_book_id.set(None);
-            return;
-        };
-
-        match invoke_tauri_web_novel("check_web_novel_updates", &args_js).await {
-            Ok(resp) => {
-                let mut persistence_warning: Option<String> = None;
-                if resp.has_updates && !resp.epub_bytes.is_empty() {
-                    let epub_filename = web_novel_filename(&resp.title);
-                    if let Err(err) = persist_bookshelf_epub(&book_id, &resp.epub_bytes).await {
-                        persistence_warning = Some(err.user_message().to_string());
-                    }
-                    cache_bookshelf_epub(&book_id, epub_filename.clone(), resp.epub_bytes);
-                    let mut current = items.get_untracked();
-                    if let Some(book) = current.iter_mut().find(|item| item.id == book_id) {
-                        if !resp.title.is_empty() {
-                            book.title = resp.title.clone();
-                        }
-                        if !resp.author.is_empty() {
-                            book.author = resp.author.clone();
-                        }
-                        book.filename = epub_filename;
-                        book.chapter_count = resp.chapter_count;
-                        book.source_url = Some(resp.source_url.clone());
-                    }
-                    let _ = save_bookshelf(&current);
-                    set_items.set(current);
-                    set_cache_revision.update(|r| *r = r.wrapping_add(1));
-                }
-                let display_title = if resp.title.is_empty() {
-                    book_title
-                } else {
-                    resp.title
-                };
+        match check_book_updates_once(
+            book_id,
+            source_url,
+            existing_chapters,
+            book_title,
+            items,
+            set_items,
+            set_cache_revision,
+        )
+        .await
+        {
+            Ok(outcome) => {
                 let mut message = format_update_check_status(
-                    &display_title,
-                    resp.has_updates,
-                    resp.new_chapters_count,
-                    resp.chapter_count,
-                    resp.total_available_chapters,
-                    resp.truncated,
+                    &outcome.title,
+                    outcome.has_updates,
+                    outcome.new_chapters,
+                    outcome.chapter_count,
+                    outcome.total_available,
+                    outcome.truncated,
                 );
                 let mut kind = BookshelfStatusKind::Ok;
-                if let Some(warning) = persistence_warning {
+                if let Some(warning) = outcome.persistence_warning {
                     message.push(' ');
                     message.push_str(&warning);
                     kind = BookshelfStatusKind::Warning;
@@ -863,6 +835,300 @@ fn handle_check_book_updates(
         }
         set_updating_book_id.set(None);
     });
+}
+
+#[cfg(target_arch = "wasm32")]
+struct BookUpdateCheckOutcome {
+    title: String,
+    has_updates: bool,
+    new_chapters: usize,
+    chapter_count: usize,
+    total_available: usize,
+    truncated: bool,
+    persistence_warning: Option<String>,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+async fn check_book_updates_once(
+    book_id: String,
+    source_url: String,
+    existing_chapters: usize,
+    book_title: String,
+    items: ReadSignal<Vec<BookshelfItem>>,
+    set_items: WriteSignal<Vec<BookshelfItem>>,
+    set_cache_revision: WriteSignal<u64>,
+) -> Result<BookUpdateCheckOutcome, String> {
+    let vertical = crate::reader_settings::load_settings().vertical;
+    let existing_epub_bytes = get_cached_bookshelf_epub(&book_id).map(|(_, bytes)| bytes);
+    let args_dto = CheckWebNovelUpdatesCommandArgs {
+        request: CheckWebNovelUpdatesRequestDto {
+            source_url: source_url.clone(),
+            existing_chapters,
+            existing_epub_bytes,
+            vertical,
+            max_episodes: None,
+        },
+    };
+    let Ok(args_js) = serde_wasm_bindgen::to_value(&args_dto) else {
+        return Err("リクエストの組み立てに失敗しました。".to_string());
+    };
+
+    let resp = invoke_tauri_web_novel("check_web_novel_updates", &args_js).await?;
+    let mut persistence_warning: Option<String> = None;
+    if resp.has_updates && !resp.epub_bytes.is_empty() {
+        let epub_filename = web_novel_filename(&resp.title);
+        if let Err(err) = persist_bookshelf_epub(&book_id, &resp.epub_bytes).await {
+            persistence_warning = Some(err.user_message().to_string());
+        }
+        cache_bookshelf_epub(&book_id, epub_filename.clone(), resp.epub_bytes);
+        let mut current = items.get_untracked();
+        if let Some(book) = current.iter_mut().find(|item| item.id == book_id) {
+            if !resp.title.is_empty() {
+                book.title = resp.title.clone();
+            }
+            if !resp.author.is_empty() {
+                book.author = resp.author.clone();
+            }
+            book.filename = epub_filename;
+            book.chapter_count = resp.chapter_count;
+            book.source_url = Some(resp.source_url.clone());
+        }
+        let _ = save_bookshelf(&current);
+        set_items.set(current);
+        set_cache_revision.update(|revision| *revision = revision.wrapping_add(1));
+    }
+    let display_title = if resp.title.is_empty() {
+        book_title
+    } else {
+        resp.title
+    };
+    Ok(BookUpdateCheckOutcome {
+        title: display_title,
+        has_updates: resp.has_updates,
+        new_chapters: resp.new_chapters_count,
+        chapter_count: resp.chapter_count,
+        total_available: resp.total_available_chapters,
+        truncated: resp.truncated,
+        persistence_warning,
+    })
+}
+
+/// 一括新着確認のリクエスト間隔（外部サイトへの負荷を抑える）。
+#[cfg(target_arch = "wasm32")]
+const BATCH_FETCH_INTERVAL_MS: i32 = 1_500;
+
+#[cfg(target_arch = "wasm32")]
+async fn sleep_ms(ms: i32) {
+    use wasm_bindgen_futures::JsFuture;
+
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        if let Some(window) = web_sys::window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+        } else {
+            let _ = resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
+        }
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn is_online() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let navigator: wasm_bindgen::JsValue = window.navigator().into();
+    js_sys::Reflect::get(&navigator, &wasm_bindgen::JsValue::from_str("onLine"))
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+fn start_batch_fetch(
+    targets: Vec<BookshelfItem>,
+    items: ReadSignal<Vec<BookshelfItem>>,
+    set_items: WriteSignal<Vec<BookshelfItem>>,
+    set_updating_book_id: WriteSignal<Option<String>>,
+    set_batch_fetching: WriteSignal<bool>,
+    batch_cancel: RwSignal<bool>,
+    scheduled_settings: RwSignal<ScheduledFetchSettings>,
+    set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<BookshelfStatus>,
+) {
+    use wasm_bindgen_futures::spawn_local;
+
+    let total = targets.len();
+    if batch_cancel.get_untracked() {
+        batch_cancel.set(false);
+    }
+    set_batch_fetching.set(true);
+    set_status.set(BookshelfStatus::busy(format_batch_fetch_progress(
+        0, total, 0, 0,
+    )));
+
+    spawn_local(async move {
+        let mut processed = 0usize;
+        let mut updated = 0usize;
+        let mut failed = 0usize;
+        let mut cancelled = false;
+        for (index, target) in targets.into_iter().enumerate() {
+            if batch_cancel.get_untracked() {
+                cancelled = true;
+                break;
+            }
+            if index > 0 {
+                sleep_ms(BATCH_FETCH_INTERVAL_MS).await;
+                if batch_cancel.get_untracked() {
+                    cancelled = true;
+                    break;
+                }
+            }
+            let Some(source_url) = target.source_url.clone() else {
+                continue;
+            };
+            set_updating_book_id.set(Some(target.id.clone()));
+            match check_book_updates_once(
+                target.id.clone(),
+                source_url,
+                target.chapter_count,
+                target.title.clone(),
+                items,
+                set_items,
+                set_cache_revision,
+            )
+            .await
+            {
+                Ok(outcome) => {
+                    if outcome.has_updates {
+                        updated += 1;
+                    }
+                }
+                Err(_) => {
+                    failed += 1;
+                }
+            }
+            processed += 1;
+            set_status.set(BookshelfStatus::busy(format_batch_fetch_progress(
+                processed, total, updated, failed,
+            )));
+        }
+        set_updating_book_id.set(None);
+        scheduled_settings.update(|settings| {
+            settings.last_checked_at = Some(now_millis());
+        });
+        let updated_settings = scheduled_settings.get_untracked();
+        let _ = save_scheduled_fetch_settings(&updated_settings);
+        set_batch_fetching.set(false);
+        if cancelled {
+            set_status.set(BookshelfStatus::warning(format_batch_fetch_cancelled(
+                processed, total, updated, failed,
+            )));
+        } else {
+            let kind = if failed > 0 {
+                BookshelfStatusKind::Warning
+            } else {
+                BookshelfStatusKind::Ok
+            };
+            set_status.set(BookshelfStatus {
+                kind,
+                message: format_batch_fetch_summary(processed, updated, failed),
+            });
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+fn handle_batch_check(
+    items: ReadSignal<Vec<BookshelfItem>>,
+    set_items: WriteSignal<Vec<BookshelfItem>>,
+    updating_book_id: ReadSignal<Option<String>>,
+    set_updating_book_id: WriteSignal<Option<String>>,
+    batch_fetching: ReadSignal<bool>,
+    set_batch_fetching: WriteSignal<bool>,
+    batch_cancel: RwSignal<bool>,
+    scheduled_settings: RwSignal<ScheduledFetchSettings>,
+    set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<BookshelfStatus>,
+) {
+    if !is_tauri_runtime() {
+        set_status.set(BookshelfStatus::warning(
+            "一括新着確認はデスクトップ／Android アプリ版で利用できます。",
+        ));
+        return;
+    }
+    if batch_fetching.get_untracked() || updating_book_id.get_untracked().is_some() {
+        return;
+    }
+    let targets = select_batch_fetch_targets(&items.get_untracked());
+    if targets.is_empty() {
+        set_status.set(BookshelfStatus::warning(
+            "一括新着確認の対象となる Web 小説がありません。",
+        ));
+        return;
+    }
+    start_batch_fetch(
+        targets,
+        items,
+        set_items,
+        set_updating_book_id,
+        set_batch_fetching,
+        batch_cancel,
+        scheduled_settings,
+        set_cache_revision,
+        set_status,
+    );
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+fn run_scheduled_fetch_if_due(
+    scheduled_settings: RwSignal<ScheduledFetchSettings>,
+    items: ReadSignal<Vec<BookshelfItem>>,
+    set_items: WriteSignal<Vec<BookshelfItem>>,
+    updating_book_id: ReadSignal<Option<String>>,
+    set_updating_book_id: WriteSignal<Option<String>>,
+    batch_fetching: ReadSignal<bool>,
+    set_batch_fetching: WriteSignal<bool>,
+    batch_cancel: RwSignal<bool>,
+    set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<BookshelfStatus>,
+    startup_pending: RwSignal<bool>,
+) {
+    let startup = startup_pending.get_untracked();
+    if startup {
+        startup_pending.set(false);
+    }
+    let settings = scheduled_settings.get_untracked();
+    if !scheduled_fetch_due(&settings, now_millis(), startup) {
+        return;
+    }
+    if !is_tauri_runtime() {
+        return;
+    }
+    if batch_fetching.get_untracked() || updating_book_id.get_untracked().is_some() {
+        return;
+    }
+    if !is_online() {
+        return;
+    }
+    let targets = select_batch_fetch_targets(&items.get_untracked());
+    if targets.is_empty() {
+        return;
+    }
+    start_batch_fetch(
+        targets,
+        items,
+        set_items,
+        set_updating_book_id,
+        set_batch_fetching,
+        batch_cancel,
+        scheduled_settings,
+        set_cache_revision,
+        set_status,
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -880,6 +1146,25 @@ fn handle_check_book_updates(
 ) {
     set_status.set(BookshelfStatus::warning(
         "新着確認はデスクトップ／Android アプリ版で利用できます。",
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn handle_batch_check(
+    _items: ReadSignal<Vec<BookshelfItem>>,
+    _set_items: WriteSignal<Vec<BookshelfItem>>,
+    _updating_book_id: ReadSignal<Option<String>>,
+    _set_updating_book_id: WriteSignal<Option<String>>,
+    _batch_fetching: ReadSignal<bool>,
+    _set_batch_fetching: WriteSignal<bool>,
+    _batch_cancel: RwSignal<bool>,
+    _scheduled_settings: RwSignal<ScheduledFetchSettings>,
+    _set_cache_revision: WriteSignal<u64>,
+    set_status: WriteSignal<BookshelfStatus>,
+) {
+    set_status.set(BookshelfStatus::warning(
+        "一括新着確認はデスクトップ／Android アプリ版で利用できます。",
     ));
 }
 
@@ -913,6 +1198,9 @@ pub(crate) fn Bookshelf() -> impl IntoView {
     let (url_input_invalid, set_url_input_invalid) = signal(false);
     let (url_busy, set_url_busy) = signal(false);
     let (updating_book_id, set_updating_book_id) = signal::<Option<String>>(None);
+    let (batch_fetching, set_batch_fetching) = signal(false);
+    let batch_cancel = RwSignal::new(false);
+    let scheduled_settings = RwSignal::new(load_scheduled_fetch_settings());
     let (cache_revision, set_cache_revision) = signal(0u64);
     let (undo_entry, set_undo_entry) = signal(None::<DeletedBookUndo>);
 
@@ -926,6 +1214,64 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                 set_cache_revision.update(|revision| *revision = revision.wrapping_add(1));
             }
         });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use send_wrapper::SendWrapper;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use wasm_bindgen::JsCast;
+        use wasm_bindgen::closure::Closure;
+
+        let startup_pending = RwSignal::new(true);
+        Effect::new(move |_| {
+            run_scheduled_fetch_if_due(
+                scheduled_settings,
+                items,
+                set_items,
+                updating_book_id,
+                set_updating_book_id,
+                batch_fetching,
+                set_batch_fetching,
+                batch_cancel,
+                set_cache_revision,
+                set_status,
+                startup_pending,
+            );
+        });
+
+        let tick = Closure::wrap(Box::new(move || {
+            run_scheduled_fetch_if_due(
+                scheduled_settings,
+                items,
+                set_items,
+                updating_book_id,
+                set_updating_book_id,
+                batch_fetching,
+                set_batch_fetching,
+                batch_cancel,
+                set_cache_revision,
+                set_status,
+                startup_pending,
+            );
+        }) as Box<dyn FnMut()>);
+        if let Some(window) = web_sys::window()
+            && let Ok(handle) = window.set_interval_with_callback_and_timeout_and_arguments_0(
+                tick.as_ref().unchecked_ref(),
+                30_000,
+            )
+        {
+            let slot = Rc::new(RefCell::new(Some((handle, tick))));
+            let cleanup_slot = SendWrapper::new(Rc::clone(&slot));
+            on_cleanup(move || {
+                if let Some(window) = web_sys::window()
+                    && let Some((handle, _)) = (**cleanup_slot).borrow_mut().take()
+                {
+                    window.clear_interval_with_handle(handle);
+                }
+            });
+        }
     }
 
     let all_tags = Signal::derive(move || collect_all_tags(&items.get()));
@@ -1491,6 +1837,80 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                         <option value="added">"追加順"</option>
                     </select>
                 </label>
+
+                <label class="bookshelf-sort-label" for="bookshelf-scheduled-fetch">
+                    <span>"自動新着確認"</span>
+                    <select
+                        id="bookshelf-scheduled-fetch"
+                        class="bookshelf-sort-select"
+                        prop:value=move || scheduled_settings.get().interval.as_str()
+                        on:change=move |ev| {
+                            let next =
+                                ScheduledFetchInterval::from_value(&event_input_value(&ev));
+                            scheduled_settings.update(|settings| {
+                                settings.interval = next;
+                            });
+                            let updated = scheduled_settings.get_untracked();
+                            let _ = save_scheduled_fetch_settings(&updated);
+                        }
+                    >
+                        <option value=ScheduledFetchInterval::Off.as_str()>{ScheduledFetchInterval::Off.label()}</option>
+                        <option value=ScheduledFetchInterval::OnStartup.as_str()>{ScheduledFetchInterval::OnStartup.label()}</option>
+                        <option value=ScheduledFetchInterval::Hourly.as_str()>{ScheduledFetchInterval::Hourly.label()}</option>
+                        <option value=ScheduledFetchInterval::Every6Hours.as_str()>{ScheduledFetchInterval::Every6Hours.label()}</option>
+                        <option value=ScheduledFetchInterval::Daily.as_str()>{ScheduledFetchInterval::Daily.label()}</option>
+                    </select>
+                </label>
+
+                <div class="bookshelf-batch-controls">
+                    <button
+                        id="bookshelf-batch-check"
+                        type="button"
+                        class="btn btn-secondary"
+                        disabled=move || {
+                            batch_fetching.get() || updating_book_id.get().is_some()
+                        }
+                        on:click=move |_| {
+                            handle_batch_check(
+                                items,
+                                set_items,
+                                updating_book_id,
+                                set_updating_book_id,
+                                batch_fetching,
+                                set_batch_fetching,
+                                batch_cancel,
+                                scheduled_settings,
+                                set_cache_revision,
+                                set_status,
+                            );
+                        }
+                    >
+                        {move || {
+                            if batch_fetching.get() {
+                                "一括確認中…"
+                            } else {
+                                "一括新着確認"
+                            }
+                        }}
+                    </button>
+                    <Show when=move || batch_fetching.get()>
+                        <button
+                            id="bookshelf-batch-cancel"
+                            type="button"
+                            class="btn btn-secondary"
+                            on:click=move |_| {
+                                if !batch_cancel.get_untracked() {
+                                    batch_cancel.set(true);
+                                }
+                                set_status.set(BookshelfStatus::busy(
+                                    "一括新着確認を中止しています…",
+                                ));
+                            }
+                        >
+                            "中止"
+                        </button>
+                    </Show>
+                </div>
             </div>
 
             <Show when=move || !all_tags.get().is_empty()>
@@ -1748,11 +2168,16 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                         type="button"
                                                         class="btn btn-secondary bookshelf-update-btn"
                                                         disabled=move || {
-                                                            updating_book_id.get().as_deref()
-                                                                == Some(id_for_busy.as_str())
+                                                            batch_fetching.get()
+                                                                || updating_book_id.get().as_deref()
+                                                                    == Some(id_for_busy.as_str())
                                                         }
                                                         on:click=move |_| {
-                                                            if updating_book_id.get_untracked().is_some() {
+                                                            if updating_book_id
+                                                                .get_untracked()
+                                                                .is_some()
+                                                                || batch_fetching.get_untracked()
+                                                            {
                                                                 return;
                                                             }
                                                             let book = book_for_update_click.get_untracked();

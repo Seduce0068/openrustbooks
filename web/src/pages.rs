@@ -217,6 +217,13 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 /// About page
 #[component]
 pub(crate) fn AboutPage() -> impl IntoView {
+    let app_update_checking = RwSignal::new(false);
+    let app_update_status = RwSignal::new(String::new());
+    let app_update_release_url = RwSignal::new(Option::<String>::None);
+    let app_update_apk_url = RwSignal::new(Option::<String>::None);
+    let app_update_browser_guide = RwSignal::new(false);
+    let app_update_browser_only = !crate::app_update::is_tauri_runtime();
+
     view! {
         <div class="app about-page">
             <header class="app-header">
@@ -232,6 +239,67 @@ pub(crate) fn AboutPage() -> impl IntoView {
                     <p>"Rust で作られた文書リーダー / エディターです"</p>
                     <p>"EPUB reading: available"</p>
                     <p>"TXT / Markdown / PDF / ZIP: planned"</p>
+                    <div class="about-app-update">
+                        <button
+                            id="about-app-update-check"
+                            type="button"
+                            class="btn btn-secondary"
+                            disabled=move || app_update_checking.get()
+                            on:click=move |_| {
+                                crate::app_update::start_app_update_check(
+                                    app_update_checking,
+                                    app_update_status,
+                                    app_update_release_url,
+                                    app_update_apk_url,
+                                    app_update_browser_guide,
+                                );
+                            }
+                        >
+                            {move || if app_update_checking.get() { "確認中…" } else { "アップデートを確認" }}
+                        </button>
+                        <p
+                            id="about-app-update-status"
+                            role="status"
+                            aria-live="polite"
+                            data-browser-guide=move || if app_update_browser_guide.get() { "true" } else { "false" }
+                        >
+                            {move || app_update_status.get()}
+                        </p>
+                        <Show when=move || app_update_browser_only>
+                            <p>"ブラウザ単独環境ではアプリ内のアップデート確認は利用できません。GitHub Releases ページで最新版を確認してください。"</p>
+                            <p>
+                                <a
+                                    href=crate::app_update::GITHUB_RELEASES_URL
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    "GitHub Releases ページを開く"
+                                </a>
+                            </p>
+                        </Show>
+                        <Show when=move || !app_update_browser_only && app_update_release_url.get().is_some()>
+                            <p>
+                                <a
+                                    href=move || app_update_release_url.get().unwrap_or_default()
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    "GitHub Releases ページを開く"
+                                </a>
+                            </p>
+                        </Show>
+                        <Show when=move || app_update_apk_url.get().is_some()>
+                            <p>
+                                <a
+                                    href=move || app_update_apk_url.get().unwrap_or_default()
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    "Android APK をダウンロード"
+                                </a>
+                            </p>
+                        </Show>
+                    </div>
                     <p id="about-install-guide">{IOS_INSTALL_GUIDE}</p>
                     <hr/>
                     <p>"Built with: Tauri, Leptos, Rust"</p>

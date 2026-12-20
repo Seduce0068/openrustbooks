@@ -3838,6 +3838,7 @@ dependencies = [
  "log",
  "openrustbooks-core",
  "pretty_assertions",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
