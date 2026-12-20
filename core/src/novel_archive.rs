@@ -39,6 +39,9 @@ pub const MAX_BACKUP_CHAPTERS_PER_BOOK: usize = 5_000;
 /// UI 通知用に保持するエラー要約の最大件数。
 const MAX_BACKUP_ERRORS_REPORTED: usize = 20;
 
+/// 安定ソースキーに含めるメタデータ断片の最大文字数。
+const MAX_STABLE_KEY_COMPONENT_CHARS: usize = 160;
+
 /// 入れ子 ZIP 展開時の fail-closed 上限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchiveImportLimits {
@@ -123,6 +126,9 @@ pub struct ImportedBackupBook {
     pub author: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
+    /// 同じ作品を再取り込みした際に同一性を保つための安定キー。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stable_source_key: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -563,6 +569,49 @@ fn first_non_empty_str<'a>(
     None
 }
 
+fn stable_key_component(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_STABLE_KEY_COMPONENT_CHARS)
+        .collect()
+}
+
+fn stable_source_key_for_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    (!trimmed.is_empty()).then(|| format!("url:{trimmed}"))
+}
+
+fn json_backup_stable_source_key(
+    map: &serde_json::Map<String, Value>,
+    title: &str,
+    author: &str,
+    source_url: Option<&str>,
+) -> Option<String> {
+    for key in ["id", "_id", "bookId", "novelId"] {
+        let Some(value) = map.get(key) else {
+            continue;
+        };
+        let raw_id = match value {
+            Value::String(text) => text.trim().to_string(),
+            Value::Number(number) if number.is_i64() || number.is_u64() => number.to_string(),
+            _ => continue,
+        };
+        if !raw_id.is_empty() {
+            return Some(format!("json:{}", stable_key_component(&raw_id)));
+        }
+    }
+    if let Some(url) = source_url.and_then(stable_source_key_for_url) {
+        return Some(url);
+    }
+    let title_part = stable_key_component(title);
+    if title_part.is_empty() {
+        return None;
+    }
+    let author_part = stable_key_component(author);
+    Some(format!("json:title:{title_part}|{author_part}"))
+}
+
 fn collect_backup_tags(map: &serde_json::Map<String, Value>) -> Vec<String> {
     let mut tags = Vec::new();
     let mut push_unique = |raw: &str| {
@@ -725,6 +774,8 @@ fn parse_single_backup_book(
     let source_url = first_non_empty_str(map, &["sourceUrl", "source_url", "url"])
         .filter(|u| u.starts_with("https://"))
         .map(ToOwned::to_owned);
+    let stable_source_key =
+        json_backup_stable_source_key(map, title, &author, source_url.as_deref());
     let tags = collect_backup_tags(map);
     let favorite = map
         .get("favorite")
@@ -762,6 +813,7 @@ fn parse_single_backup_book(
         title: title.to_string(),
         author,
         source_url,
+        stable_source_key,
         tags,
         favorite,
         progress_percent,
@@ -1165,6 +1217,7 @@ fn import_webnovel_reader_db_backup(
             title: title.to_string(),
             author,
             source_url,
+            stable_source_key: Some(format!("db:{target_id}")),
             tags,
             favorite: false,
             progress_percent,
@@ -1333,6 +1386,7 @@ pub fn import_web_novel_backup_zip_with_limit(
                         title,
                         author: String::new(),
                         source_url: None,
+                        stable_source_key: Some(format!("ep_data:{target_id}")),
                         tags: vec!["WebNovelReader".to_string()],
                         favorite: false,
                         progress_percent: 0,
@@ -1422,10 +1476,23 @@ pub fn import_web_novel_backup_zip_with_limit(
                         let source_url = (!row.url.trim().is_empty()
                             && row.url.trim().starts_with("https://"))
                         .then(|| row.url.trim().to_string());
+                        let stable_source_key = source_url
+                            .as_deref()
+                            .and_then(stable_source_key_for_url)
+                            .or_else(|| {
+                                let title_part = stable_key_component(&row.title);
+                                (!title_part.is_empty()).then(|| {
+                                    format!(
+                                        "csv:title:{title_part}|{}",
+                                        stable_key_component(&row.folder)
+                                    )
+                                })
+                            });
                         report.books.push(ImportedBackupBook {
                             title: row.title,
                             author: String::new(),
                             source_url,
+                            stable_source_key,
                             tags,
                             favorite: false,
                             progress_percent,
@@ -1463,6 +1530,7 @@ pub fn import_web_novel_backup_zip_with_limit(
                 title: title.to_string(),
                 author: String::new(),
                 source_url: None,
+                stable_source_key: Some(format!("zip:title:{}", stable_key_component(title))),
                 tags: vec!["WebNovelReader".to_string()],
                 favorite: false,
                 progress_percent: 0,
@@ -2063,6 +2131,7 @@ mod tests {
             book1.source_url.as_deref(),
             Some("https://example.invalid/novels/moonlight")
         );
+        assert_eq!(book1.stable_source_key.as_deref(), Some("db:10"));
         assert_eq!(
             book1.tags,
             vec![
@@ -2087,8 +2156,47 @@ mod tests {
         let book2 = &report.books[1];
         assert_eq!(book2.title, "未取得テスト作品");
         assert_eq!(book2.source_url, None);
+        assert_eq!(book2.stable_source_key.as_deref(), Some("db:20"));
         assert_eq!(book2.chapter_count, 0);
         assert!(book2.epub_bytes.is_none());
+    }
+
+    #[test]
+    fn json_backup_stable_source_keys_prefer_explicit_ids_and_keep_same_url_items_distinct() {
+        let raw = r#"[
+            {"id":"n-1","title":"架空作品A","url":"https://example.invalid/shared"},
+            {"id":"n-2","title":"架空作品B","url":"https://example.invalid/shared"}
+        ]"#;
+        let report = import_web_novel_backup_json(raw, false).expect("parse backup json");
+        assert_eq!(report.books.len(), 2);
+        assert_eq!(
+            report.books[0].stable_source_key.as_deref(),
+            Some("json:n-1")
+        );
+        assert_eq!(
+            report.books[1].stable_source_key.as_deref(),
+            Some("json:n-2")
+        );
+
+        let url_only = r#"[{"title":"架空作品C","url":"https://example.invalid/shared"}]"#;
+        let first = import_web_novel_backup_json(url_only, false).expect("url stable key");
+        let second = import_web_novel_backup_json(url_only, false).expect("url stable key repeat");
+        assert_eq!(
+            first.books[0].stable_source_key.as_deref(),
+            Some("url:https://example.invalid/shared")
+        );
+        assert_eq!(
+            first.books[0].stable_source_key,
+            second.books[0].stable_source_key
+        );
+
+        let url_less = r#"[{"title":"架空作品D","author":"架空著者"}]"#;
+        let url_less_report =
+            import_web_novel_backup_json(url_less, false).expect("url-less stable key");
+        assert_eq!(
+            url_less_report.books[0].stable_source_key.as_deref(),
+            Some("json:title:架空作品D|架空著者")
+        );
     }
 
     #[test]
@@ -2111,6 +2219,10 @@ mod tests {
         assert_eq!(report.failed_count, 0);
         assert_eq!(report.books.len(), 1);
         assert_eq!(report.books[0].title, "アーカイブ (42)");
+        assert_eq!(
+            report.books[0].stable_source_key.as_deref(),
+            Some("ep_data:42")
+        );
         assert!(report.books[0].epub_bytes.is_some());
     }
 

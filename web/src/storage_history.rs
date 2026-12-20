@@ -4,7 +4,7 @@
 use crate::errors::{SaveErrorTarget, report_save_failure};
 
 /// 履歴を保存する localStorage のキーの接頭辞。
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const HISTORY_KEY_PREFIX: &str = "openrustbooks:history:";
 
 /// 履歴の 1 エントリを JSON に変換するための構造体。

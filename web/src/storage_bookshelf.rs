@@ -44,6 +44,13 @@ pub(crate) const MAX_TAGS_PER_BOOK: usize = 20;
 /// 1 タグの最大文字数。
 pub(crate) const MAX_TAG_CHARS: usize = 40;
 
+/// 安定ソースキーの最大文字数。
+#[cfg(any(target_arch = "wasm32", test))]
+const MAX_STABLE_SOURCE_KEY_CHARS: usize = 2048;
+
+/// 本棚項目 ID から導出する読書位置キーの接頭辞。
+pub(crate) const BOOKSHELF_POSITION_PREFIX: &str = "openrustbooks:position:bookshelf:";
+
 /// セッション内 EPUB キャッシュの合計サイズ下限（64 MiB）。
 #[cfg(any(target_arch = "wasm32", test))]
 const MAX_CACHED_EPUB_TOTAL_BYTES: usize = 64 * 1024 * 1024;
@@ -201,6 +208,12 @@ pub(crate) struct BookshelfItem {
     pub(crate) chapter_count: usize,
     #[serde(rename = "sourceUrl", default, skip_serializing_if = "Option::is_none")]
     pub(crate) source_url: Option<String>,
+    #[serde(
+        rename = "stableSourceKey",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) stable_source_key: Option<String>,
 }
 
 /// 本棚の並び順。
@@ -307,6 +320,14 @@ pub(crate) fn normalize_bookshelf_item(mut item: BookshelfItem) -> BookshelfItem
         .source_url
         .map(|u| u.trim().to_string())
         .filter(|u| u.starts_with("https://"));
+    item.stable_source_key = item
+        .stable_source_key
+        .map(|key| key.trim().to_string())
+        .filter(|key| {
+            !key.is_empty()
+                && !key.chars().any(|c| c.is_control())
+                && key.chars().count() <= MAX_STABLE_SOURCE_KEY_CHARS
+        });
     item
 }
 
@@ -319,6 +340,29 @@ fn strip_extension(filename: &str) -> String {
     } else {
         stem.to_string()
     }
+}
+
+/// 本棚項目 ID から安定した読書位置キーを作る。
+pub(crate) fn bookshelf_position_key(book_id: &str) -> String {
+    format!("{BOOKSHELF_POSITION_PREFIX}{book_id}")
+}
+
+/// `position_key` が空なら本棚項目 ID ベースの安定キーを割り当てる。
+/// 変更した場合は `true` を返す。
+pub(crate) fn assign_stable_position_key_if_missing(item: &mut BookshelfItem) -> bool {
+    if item.position_key.trim().is_empty() {
+        item.position_key = bookshelf_position_key(&item.id);
+        true
+    } else {
+        false
+    }
+}
+
+/// URL から安定ソースキーを作る。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn stable_url_source_key(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    (!trimmed.is_empty()).then(|| format!("url:{trimmed}"))
 }
 
 /// `openrustbooks:position:<name>:<size>:<mtime>` からファイル名を取り出す。
@@ -422,20 +466,76 @@ pub(crate) fn bookmark_title_from_url(url: &str) -> String {
     }
 }
 
-/// 既存リストへ本棚アイテムを追加またはマージ更新する。
+/// 本棚へ upsert した結果。
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BookshelfUpsertOutcome {
+    Inserted,
+    Updated,
+    DuplicateOrSkipped,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn bookshelf_identity_matches(existing: &BookshelfItem, incoming: &BookshelfItem) -> bool {
+    if existing.id == incoming.id {
+        return true;
+    }
+    if !incoming.position_key.is_empty() && existing.position_key == incoming.position_key {
+        return true;
+    }
+    match (
+        existing.stable_source_key.as_deref(),
+        incoming.stable_source_key.as_deref(),
+    ) {
+        (Some(left), Some(right)) => left == right,
+        _ => {
+            if incoming.source_url.is_some() && existing.source_url == incoming.source_url {
+                return true;
+            }
+            incoming.source_url.is_none()
+                && existing.source_url.is_none()
+                && existing.position_key.is_empty()
+                && incoming.position_key.is_empty()
+                && !incoming.filename.is_empty()
+                && existing.filename == incoming.filename
+                && !incoming.title.is_empty()
+                && existing.title == incoming.title
+        }
+    }
+}
+
+/// 既存リストで incoming と同一性が一致する最初のインデックスを返す。
 ///
-/// 同一 `id`、同一 `position_key`（非空）、または同一 `source_url`（非空）のアイテムがあれば、
+/// 安定ソースキーを持つ同士ではキー一致のみを採用し、異なるキーが同じ
+/// `source_url` を共有していても別作品として保持する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn find_bookshelf_match_index(
+    items: &[BookshelfItem],
+    incoming: &BookshelfItem,
+) -> Option<usize> {
+    let incoming = normalize_bookshelf_item(incoming.clone());
+    items
+        .iter()
+        .position(|item| bookshelf_identity_matches(item, &incoming))
+}
+
+/// 既存リストへ本棚アイテムを追加またはマージ更新し、結果種別を返す。
+///
+/// 同一 `id`、同一 `position_key`（非空）、同一安定ソースキー、または
+/// 安定キーを持たないレガシー項目の同一 `source_url` のアイテムがあれば、
 /// 既存の `favorite` / `tags` / `added_at` を保持しつつタイトル・著者・章数・進捗・最終閲覧日時を更新する。
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: BookshelfItem) {
+pub(crate) fn upsert_bookshelf_item_with_outcome(
+    items: &mut Vec<BookshelfItem>,
+    incoming: BookshelfItem,
+) -> BookshelfUpsertOutcome {
     let incoming = normalize_bookshelf_item(incoming);
-    let existing_idx = items.iter().position(|item| {
-        item.id == incoming.id
-            || (!incoming.position_key.is_empty() && item.position_key == incoming.position_key)
-            || (incoming.source_url.is_some() && item.source_url == incoming.source_url)
-    });
+    let existing_idx = items
+        .iter()
+        .position(|item| bookshelf_identity_matches(item, &incoming));
 
     if let Some(idx) = existing_idx {
+        let before = items[idx].clone();
         let existing = &mut items[idx];
         if !incoming.title.is_empty() && incoming.title != "無題の書籍" {
             existing.title = incoming.title;
@@ -452,8 +552,8 @@ pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: Bo
         if incoming.favorite {
             existing.favorite = true;
         }
-        for tag in incoming.tags {
-            add_tag_to_item(existing, &tag);
+        for tag in &incoming.tags {
+            add_tag_to_item(existing, tag);
         }
         if incoming.progress_percent > 0 || existing.progress_percent == 0 {
             existing.progress_percent = incoming.progress_percent;
@@ -469,6 +569,14 @@ pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: Bo
         }
         if incoming.source_url.is_some() {
             existing.source_url = incoming.source_url;
+        }
+        if existing.stable_source_key.is_none() {
+            existing.stable_source_key = incoming.stable_source_key;
+        }
+        if *existing == before {
+            BookshelfUpsertOutcome::DuplicateOrSkipped
+        } else {
+            BookshelfUpsertOutcome::Updated
         }
     } else {
         if items.len() >= MAX_BOOKSHELF_ITEMS {
@@ -486,11 +594,18 @@ pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: Bo
             {
                 items.remove(evict_idx);
             } else {
-                return;
+                return BookshelfUpsertOutcome::DuplicateOrSkipped;
             }
         }
         items.push(incoming);
+        BookshelfUpsertOutcome::Inserted
     }
+}
+
+/// 既存リストへ本棚アイテムを追加またはマージ更新する。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn upsert_bookshelf_item(items: &mut Vec<BookshelfItem>, incoming: BookshelfItem) {
+    let _ = upsert_bookshelf_item_with_outcome(items, incoming);
 }
 
 /// 検索クエリ・お気に入り・タグ・ソート順で本棚一覧を絞り込み＆並べ替える。
@@ -618,6 +733,7 @@ pub(crate) fn load_bookshelf() -> Vec<BookshelfItem> {
                 },
                 chapter_count: 0,
                 source_url: None,
+                stable_source_key: None,
             },
         );
         changed = true;
@@ -655,11 +771,18 @@ pub(crate) fn save_bookshelf(items: &[BookshelfItem]) -> bool {
 }
 
 /// 本棚アイテムを localStorage へ追加・更新する。
+/// 既存項目と一致した場合は既存の ID を保つため、解決後の ID を返す。
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn upsert_bookshelf_in_storage(item: BookshelfItem) {
+pub(crate) fn upsert_bookshelf_in_storage(item: BookshelfItem) -> String {
     let mut items = load_bookshelf();
-    upsert_bookshelf_item(&mut items, item);
+    let resolved_id = find_bookshelf_match_index(&items, &item)
+        .map(|idx| items[idx].id.clone())
+        .unwrap_or_else(|| item.id.clone());
+    let mut incoming = item;
+    incoming.id = resolved_id.clone();
+    let _ = upsert_bookshelf_item_with_outcome(&mut items, incoming);
     let _ = save_bookshelf(&items);
+    resolved_id
 }
 
 /// 読書位置キーに一致する本棚アイテムの進捗率・最終閲覧日時を更新する。
@@ -841,6 +964,7 @@ mod tests {
         assert_eq!(items[0].progress_percent, 0);
         assert_eq!(items[0].last_opened_at, 0.0);
         assert_eq!(items[0].added_at, 0.0);
+        assert!(items[0].stable_source_key.is_none());
     }
 
     #[test]
@@ -859,6 +983,7 @@ mod tests {
                 added_at: 1000.0,
                 chapter_count: 10,
                 source_url: None,
+                stable_source_key: None,
             },
             BookshelfItem {
                 id: "2".into(),
@@ -873,6 +998,7 @@ mod tests {
                 added_at: 3000.0,
                 chapter_count: 11,
                 source_url: None,
+                stable_source_key: None,
             },
         ];
 
@@ -923,6 +1049,7 @@ mod tests {
             added_at: 500.0,
             chapter_count: 5,
             source_url: None,
+            stable_source_key: None,
         }];
 
         upsert_bookshelf_item(
@@ -940,6 +1067,7 @@ mod tests {
                 added_at: 2000.0,
                 chapter_count: 5,
                 source_url: None,
+                stable_source_key: None,
             },
         );
 
@@ -975,6 +1103,7 @@ mod tests {
             added_at: -1.0,
             chapter_count: 0,
             source_url: Some("javascript:alert(1)".into()),
+            stable_source_key: None,
         });
         assert_eq!(item.progress_percent, 100);
         assert_eq!(item.last_opened_at, 0.0);
@@ -1016,6 +1145,7 @@ mod tests {
             added_at: 100.0,
             chapter_count: 2,
             source_url: Some("https://ncode.syosetu.com/n1234ab/".into()),
+            stable_source_key: None,
         }];
 
         upsert_bookshelf_item(
@@ -1033,6 +1163,7 @@ mod tests {
                 added_at: 200.0,
                 chapter_count: 5,
                 source_url: Some("https://ncode.syosetu.com/n1234ab/".into()),
+                stable_source_key: None,
             },
         );
 
@@ -1045,6 +1176,136 @@ mod tests {
             items[0].tags,
             vec!["連載中".to_string(), "Web小説".to_string()]
         );
+    }
+
+    fn fictional_item(id: &str, title: &str) -> BookshelfItem {
+        BookshelfItem {
+            id: id.into(),
+            title: title.into(),
+            author: String::new(),
+            filename: format!("{title}.epub"),
+            position_key: String::new(),
+            favorite: false,
+            tags: Vec::new(),
+            progress_percent: 0,
+            last_opened_at: 0.0,
+            added_at: 100.0,
+            chapter_count: 1,
+            source_url: None,
+            stable_source_key: None,
+        }
+    }
+
+    #[test]
+    fn upsert_bookshelf_item_keeps_same_url_items_with_different_stable_keys() {
+        let mut first = fictional_item("book-1", "架空作品A");
+        first.source_url = Some("https://example.invalid/shared".into());
+        first.stable_source_key = Some("db:10".into());
+        first.favorite = true;
+        first.tags = vec!["SF".into()];
+        let mut items = vec![first];
+
+        let mut second = fictional_item("book-2", "架空作品B");
+        second.source_url = Some("https://example.invalid/shared".into());
+        second.stable_source_key = Some("db:20".into());
+        assert_eq!(find_bookshelf_match_index(&items, &second), None);
+        assert_eq!(
+            upsert_bookshelf_item_with_outcome(&mut items, second),
+            BookshelfUpsertOutcome::Inserted
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "架空作品A");
+        assert_eq!(items[0].stable_source_key.as_deref(), Some("db:10"));
+        assert_eq!(items[1].title, "架空作品B");
+        assert_eq!(items[1].stable_source_key.as_deref(), Some("db:20"));
+
+        let mut update = fictional_item("book-new-id", "架空作品A（改）");
+        update.source_url = Some("https://example.invalid/shared".into());
+        update.stable_source_key = Some("db:10".into());
+        update.tags = vec!["長編".into()];
+        assert_eq!(find_bookshelf_match_index(&items, &update), Some(0));
+        assert_eq!(
+            upsert_bookshelf_item_with_outcome(&mut items, update.clone()),
+            BookshelfUpsertOutcome::Updated
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "book-1");
+        assert_eq!(items[0].title, "架空作品A（改）");
+        assert!(items[0].favorite);
+        assert_eq!(items[0].tags, vec!["SF".to_string(), "長編".to_string()]);
+        assert_eq!(
+            upsert_bookshelf_item_with_outcome(&mut items, update),
+            BookshelfUpsertOutcome::DuplicateOrSkipped
+        );
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn upsert_bookshelf_item_adopts_stable_key_for_legacy_url_and_url_less_items() {
+        let mut legacy_url = fictional_item("legacy-url", "架空作品C");
+        legacy_url.source_url = Some("https://example.invalid/legacy".into());
+        legacy_url.favorite = true;
+        let mut items = vec![legacy_url];
+
+        let mut incoming = fictional_item("new-id", "架空作品C（更新）");
+        incoming.source_url = Some("https://example.invalid/legacy".into());
+        incoming.stable_source_key = Some("url:https://example.invalid/legacy".into());
+        assert_eq!(
+            upsert_bookshelf_item_with_outcome(&mut items, incoming),
+            BookshelfUpsertOutcome::Updated
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "legacy-url");
+        assert_eq!(
+            items[0].stable_source_key.as_deref(),
+            Some("url:https://example.invalid/legacy")
+        );
+        assert!(items[0].favorite);
+
+        let legacy_url_less = fictional_item("legacy-local", "架空作品D");
+        let mut items = vec![legacy_url_less];
+        let mut incoming_url_less = fictional_item("new-local", "架空作品D");
+        incoming_url_less.stable_source_key = Some("csv:title:架空作品D|".into());
+        assert_eq!(
+            upsert_bookshelf_item_with_outcome(&mut items, incoming_url_less),
+            BookshelfUpsertOutcome::Updated
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "legacy-local");
+        assert_eq!(
+            items[0].stable_source_key.as_deref(),
+            Some("csv:title:架空作品D|")
+        );
+    }
+
+    #[test]
+    fn bookshelf_position_key_is_stable_and_assigned_only_when_missing() {
+        let mut item = fictional_item("book-1", "架空作品E");
+        assert_eq!(
+            bookshelf_position_key("book-1"),
+            "openrustbooks:position:bookshelf:book-1"
+        );
+        assert!(assign_stable_position_key_if_missing(&mut item));
+        assert_eq!(item.position_key, "openrustbooks:position:bookshelf:book-1");
+        assert!(!assign_stable_position_key_if_missing(&mut item));
+        assert_eq!(item.position_key, "openrustbooks:position:bookshelf:book-1");
+
+        let mut legacy = fictional_item("book-2", "架空作品F");
+        legacy.position_key = "openrustbooks:position:legacy.epub:10:20".into();
+        assert!(!assign_stable_position_key_if_missing(&mut legacy));
+        assert_eq!(
+            legacy.position_key,
+            "openrustbooks:position:legacy.epub:10:20"
+        );
+    }
+
+    #[test]
+    fn stable_url_source_key_matches_normalized_url() {
+        assert_eq!(
+            stable_url_source_key(" https://example.invalid/novel/ "),
+            Some("url:https://example.invalid/novel/".to_string())
+        );
+        assert_eq!(stable_url_source_key("   "), None);
     }
 
     #[test]
