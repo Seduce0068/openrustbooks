@@ -9,6 +9,15 @@
   "background_color": "#ffffff",
   "theme_color": "#2563eb",
   "lang": "ja",
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  },
   "icons": [
     {
       "src": "/icons/app-192.png",

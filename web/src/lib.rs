@@ -43,6 +43,8 @@ mod reader_tap;
 #[cfg(target_arch = "wasm32")]
 mod reader_view;
 mod settings;
+#[cfg(any(target_arch = "wasm32", test))]
+mod share_target;
 mod storage;
 mod storage_bookshelf;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -89,11 +91,26 @@ pub fn main() {
 #[component]
 fn App() -> impl IntoView {
     #[cfg(target_arch = "wasm32")]
-    reader_settings::apply_saved_theme_classes();
+    {
+        reader_settings::apply_saved_theme_classes();
+        provide_context(share_target::SharedUrlInbox::new());
+    }
 
     view! {
         <a class="skip-link" href="#main-content">"メインコンテンツへスキップ"</a>
         <Router>
+            <AppRoutes/>
+        </Router>
+    }
+}
+
+/// Router 配下で共有 URL ブリッジを初期化してルートを描画する。
+#[component]
+fn AppRoutes() -> impl IntoView {
+    #[cfg(target_arch = "wasm32")]
+    share_target::setup_share_target_bridge();
+
+    view! {
             <Routes fallback=|| view! { <p class="not-found">"ページが見つかりません"</p> }>
                 <Route path=path!("/") view=HomePage/>
                 <Route path=path!("/editor/:id") view=EditorPage/>
@@ -101,6 +118,5 @@ fn App() -> impl IntoView {
                 <Route path=path!("/settings") view=SettingsPage/>
                 <Route path=path!("/about") view=AboutPage/>
             </Routes>
-        </Router>
     }
 }

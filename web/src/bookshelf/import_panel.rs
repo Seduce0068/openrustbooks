@@ -30,6 +30,18 @@ pub(super) fn BookshelfImportPanel(
     let (url_input_invalid, set_url_input_invalid) = signal(false);
     let (url_busy, set_url_busy) = signal(false);
 
+    #[cfg(target_arch = "wasm32")]
+    super::share::initialize_shared_url_intake(
+        items,
+        set_items,
+        set_url_input,
+        set_url_input_invalid,
+        url_busy,
+        set_url_busy,
+        set_cache_revision,
+        set_status,
+    );
+
     view! {
         <div
             id="bookshelf-import-panel"

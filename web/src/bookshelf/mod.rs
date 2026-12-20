@@ -3,6 +3,8 @@
 mod card;
 mod import;
 mod import_panel;
+#[cfg(target_arch = "wasm32")]
+mod share;
 mod status;
 #[cfg(test)]
 mod tests;
