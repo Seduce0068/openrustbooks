@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Phase 1 host contract: package com.openrustbooks.gpui, native library
+  Phase 1/2 host contract: package com.openrustbooks.gpui, native library
   openrustbooks_gpui_android (built from gpui-android with the mobile feature
   via cargo-ndk into android/app/src/main/jniLibs). MainActivity extends
   NativeActivity to forward WindowInsets, IME height, and SAF picker results
-  to the Rust JNI bridge. See gpui-android/README.md for the cargo-ndk and
+  plus ACTION_SEND shared text to the Rust JNI bridge. See gpui-android/README.md for the cargo-ndk and
   Gradle debug APK steps and verification status.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -22,6 +22,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
             <meta-data
                 android:name="android.app.lib_name"

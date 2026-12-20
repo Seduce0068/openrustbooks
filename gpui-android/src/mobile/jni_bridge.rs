@@ -11,12 +11,15 @@ use crate::mobile::saf::{
     SafDocumentSelection, SafError, ValidatedSafDocument, validate_saf_byte_len,
     validate_saf_selection,
 };
+use crate::web_novel::{NovelUrlError, resolve_public_novel_url};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// Maximum queued bridge events before further pushes fail closed.
 pub const MAX_PENDING_BRIDGE_EVENTS: usize = 256;
+/// Maximum accepted shared-text payload size in bytes before fail-closed rejection.
+pub const MAX_SHARED_TEXT_BYTES: usize = 16 * 1024;
 
 /// Sentinel used by the Kotlin activity for `OpenableColumns.SIZE == null`.
 pub const UNKNOWN_SAF_SIZE: i64 = -1;
@@ -30,7 +33,30 @@ pub enum BridgeEvent {
     },
     ImeHeight(u32),
     SafPicked(ValidatedSafDocument),
+    SharedText(String),
 }
+
+/// Fail-closed validation errors for shared intent text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SharedTextError {
+    Empty,
+    TooLong { size: usize, limit: usize },
+    InvalidUrl(NovelUrlError),
+}
+
+impl fmt::Display for SharedTextError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => write!(f, "shared text is empty"),
+            Self::TooLong { size, limit } => {
+                write!(f, "shared text is too long ({size} bytes, limit: {limit})")
+            }
+            Self::InvalidUrl(error) => write!(f, "shared text URL is invalid: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for SharedTextError {}
 
 /// Latest validated bridge state for diagnostics and host wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,6 +73,7 @@ pub struct BridgeSnapshot {
 pub enum BridgeError {
     Insets(InsetsError),
     Saf(SafError),
+    SharedText(SharedTextError),
     NegativeImeBottom(i32),
     NegativeSize(i64),
     QueueFull { limit: usize },
@@ -57,6 +84,7 @@ impl fmt::Display for BridgeError {
         match self {
             Self::Insets(error) => write!(f, "{error}"),
             Self::Saf(error) => write!(f, "{error}"),
+            Self::SharedText(error) => write!(f, "{error}"),
             Self::NegativeImeBottom(value) => write!(f, "negative IME bottom: {value}"),
             Self::NegativeSize(value) => write!(f, "negative SAF document size: {value}"),
             Self::QueueFull { limit } => {
@@ -77,6 +105,12 @@ impl From<InsetsError> for BridgeError {
 impl From<SafError> for BridgeError {
     fn from(error: SafError) -> Self {
         Self::Saf(error)
+    }
+}
+
+impl From<SharedTextError> for BridgeError {
+    fn from(error: SharedTextError) -> Self {
+        Self::SharedText(error)
     }
 }
 
@@ -250,6 +284,41 @@ impl JniBridge {
         Ok(validated)
     }
 
+    /// Validate shared intent text fail-closed and enqueue it for the UI.
+    ///
+    /// Empty/blank input, oversized payloads, missing `https?://`, non-HTTPS
+    /// schemes, SSRF addresses, and denied hosts are rejected before the
+    /// bounded FIFO queue is touched.
+    pub fn push_shared_text(&self, text: &str) -> Result<String, BridgeError> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            let mut state = self.lock_state();
+            state.rejected_events = state.rejected_events.saturating_add(1);
+            return Err(BridgeError::SharedText(SharedTextError::Empty));
+        }
+        let size = text.len();
+        if size > MAX_SHARED_TEXT_BYTES {
+            let mut state = self.lock_state();
+            state.rejected_events = state.rejected_events.saturating_add(1);
+            return Err(BridgeError::SharedText(SharedTextError::TooLong {
+                size,
+                limit: MAX_SHARED_TEXT_BYTES,
+            }));
+        }
+        if let Err(error) = resolve_public_novel_url(trimmed) {
+            let mut state = self.lock_state();
+            state.rejected_events = state.rejected_events.saturating_add(1);
+            return Err(BridgeError::SharedText(SharedTextError::InvalidUrl(error)));
+        }
+        let mut state = self.lock_state();
+        Self::push_event(
+            &mut state,
+            BridgeEvent::SharedText(trimmed.to_string()),
+            |_| {},
+        )?;
+        Ok(trimmed.to_string())
+    }
+
     pub fn pop_event(&self) -> Option<BridgeEvent> {
         self.lock_state().events.pop_front()
     }
@@ -346,6 +415,23 @@ mod android {
             };
             let _: Result<_, BridgeError> =
                 global_bridge().push_saf_selection(&uri, &display_name, size);
+            Ok(())
+        });
+        let _ = outcome.resolve::<jni::errors::LogErrorAndDefault>();
+    }
+
+    /// Kotlin `MainActivity.nativeOnSharedTextReceived(text)`.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_openrustbooks_gpui_MainActivity_nativeOnSharedTextReceived<
+        'caller,
+    >(
+        mut env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+        text: JString<'caller>,
+    ) {
+        let outcome = env.with_env(|env| -> Result<(), jni::errors::Error> {
+            let text = text.try_to_string(&*env)?;
+            let _ = global_bridge().push_shared_text(&text);
             Ok(())
         });
         let _ = outcome.resolve::<jni::errors::LogErrorAndDefault>();
@@ -625,5 +711,79 @@ mod tests {
             assert_eq!(values, expected);
         }
         assert_eq!(bridge.snapshot().accepted_events, 40);
+    }
+
+    #[test]
+    fn shared_text_is_validated_fail_closed_before_enqueue() {
+        let bridge = JniBridge::new();
+        let mixed = "合成タイトル\nhttps://example.invalid/novel/001）";
+        assert_eq!(bridge.push_shared_text(mixed), Ok(mixed.trim().to_string()));
+        assert_eq!(
+            bridge.pop_event(),
+            Some(BridgeEvent::SharedText(mixed.trim().to_string()))
+        );
+
+        assert_eq!(
+            bridge.push_shared_text("   \n\t "),
+            Err(BridgeError::SharedText(SharedTextError::Empty))
+        );
+        let oversized = format!(
+            "https://example.invalid/novel/001/{}",
+            "a".repeat(MAX_SHARED_TEXT_BYTES)
+        );
+        assert_eq!(
+            bridge.push_shared_text(&oversized),
+            Err(BridgeError::SharedText(SharedTextError::TooLong {
+                size: oversized.len(),
+                limit: MAX_SHARED_TEXT_BYTES,
+            }))
+        );
+        for invalid in [
+            "URL を含まない共有テキスト",
+            "ftp://example.invalid/novel/001/",
+            "javascript:alert(1)",
+            "http://example.invalid/novel/001/",
+            "https://127.0.0.1/novel/001/",
+            "https://localhost/novel/001/",
+            "https://novel.pixiv.net/12345",
+        ] {
+            assert!(
+                matches!(
+                    bridge.push_shared_text(invalid),
+                    Err(BridgeError::SharedText(SharedTextError::InvalidUrl(_)))
+                ),
+                "{invalid:?} must fail closed"
+            );
+        }
+        assert!(bridge.is_empty());
+        let snapshot = bridge.snapshot();
+        assert_eq!(snapshot.accepted_events, 1);
+        assert_eq!(snapshot.rejected_events, 9);
+    }
+
+    #[test]
+    fn shared_text_queue_is_bounded_fifo_and_rejects_overflow() {
+        let bridge = JniBridge::new();
+        for index in 0..MAX_PENDING_BRIDGE_EVENTS {
+            let text = format!("https://example.invalid/novel/{index}");
+            assert_eq!(bridge.push_shared_text(&text), Ok(text));
+        }
+        assert_eq!(
+            bridge.push_shared_text("https://example.invalid/novel/overflow"),
+            Err(BridgeError::QueueFull {
+                limit: MAX_PENDING_BRIDGE_EVENTS
+            })
+        );
+        let events = bridge.drain_events();
+        assert_eq!(events.len(), MAX_PENDING_BRIDGE_EVENTS);
+        for (index, event) in events.iter().enumerate() {
+            assert_eq!(
+                event,
+                &BridgeEvent::SharedText(format!("https://example.invalid/novel/{index}"))
+            );
+        }
+        let snapshot = bridge.snapshot();
+        assert_eq!(snapshot.accepted_events, MAX_PENDING_BRIDGE_EVENTS as u64);
+        assert_eq!(snapshot.rejected_events, 1);
     }
 }

@@ -210,6 +210,79 @@ Tauri 2 Android / Web / Desktop / リリース経路は変更していません�
   - 既存の M4 未対応範囲（TalkBack、ルビ・縦書き、実機性能計測）は継続して
     ADR-0373 の本番昇格条件です。
 
+## Phase 2 実装内容と検証結果（Web 小説登録・EPUB3 生成・差分更新・ACTION_SEND 共有）
+
+2026-12-21 に `origin/master`（`ab1a47d`: PR #100 Phase 1 マージ後）から
+Phase 2 を実装しました。独立ワークスペース・パッケージ ID
+（`com.openrustbooks.gpui`）・ネイティブライブラリ名
+（`openrustbooks_gpui_android`）は維持し、ルート workspace や既存の
+Tauri 2 Android / Web / Desktop / リリース経路は変更していません。
+
+- **Web 小説取り込み・差分更新・EPUB3 生成（`src/web_novel/`）**
+  - `url.rs`: 共有テキスト／入力文字列から最初の `https?://` 候補を抽出
+    （タイトル混在テキスト対応、末尾の句読点・括弧を除去）し、
+    `openrustbooks_core::web_novel::validate_public_https_url` で
+    HTTPS のみ・userinfo 禁止・SSRF/ローカルアドレス・禁止ホストを
+    fail-closed に拒否します。
+  - `session.rs`: `NovelHtmlSource` 契約とオフライン用の
+    `LocalHtmlNovelSource`（`https://example.invalid/...` の合成 HTML
+    フィクスチャ、外部通信なし）を追加しました。`WebNovelSession` は core の
+    `PoliteFetchPolicy` / `HostRateLimiter` / `parse_novel_toc` /
+    `extract_episode_content` / `build_epub3_bytes` /
+    `compute_new_episode_slice` を再利用し、目次／話数 HTML から EPUB3 を
+    生成して `Shelf` へ登録します。既存登録には `compute_new_episode_slice` で
+    新着話だけを差分追加し、`Shelf::replace_epub` で読書進捗を保ったまま
+    更新します。ローカル検証では実時間スリープの代わりにポリシー間隔ぶんの
+    仮想時計を進めます。
+- **ViewModel / 本棚スナップショット / GPUI 配線**
+  - `src/ui/view_model.rs`: `SetWebNovelUrlInput`、`RegisterWebNovel`、
+    `RegisterWebNovelFromInput`、`UpdateWebNovel`、
+    `UpdateWebNovelFromInput`、`ReceiveSharedText` の `UiAction` を追加し、
+    URL 検証・登録・差分更新・共有テキスト受信時の登録トリガー
+    （登録済み URL の再共有時は差分更新）を実装しました。
+  - `src/ui/bookshelf_view.rs`: `WebNovelView` スナップショット（URL 入力、
+    プレースホルダ、登録／更新ラベル、共有 URL・登録済み ID・更新済み ID）を
+    `BookshelfView` に追加しました。
+  - `src/ui/gpui_view.rs`: Android＋`mobile` feature 限定で JNI
+    `BridgeEvent::SharedText` を `ReceiveSharedText` へ配送し、本棚の
+    Web 小説 URL 登録ボタンと Web 小説カードの新着確認ボタンを最小限で配線
+    しました。
+- **Android 共有インテント `ACTION_SEND` 連携**
+  - `AndroidManifest.xml`: `.MainActivity` の既存
+    `android:launchMode="singleTask"` を維持し、`ACTION_SEND` /
+    `CATEGORY_DEFAULT` / `mimeType="text/plain"` の `<intent-filter>` を追加。
+  - `MainActivity.kt`: `onCreate` / `onNewIntent` から
+    `EXTRA_TEXT`（空・欠落時は `EXTRA_SUBJECT`）を読み取り、
+    同一テキストの二重配送を抑制して `nativeOnSharedTextReceived(text)` を
+    呼び出します。
+  - `src/mobile/jni_bridge.rs`: `BridgeEvent::SharedText(String)` と
+    `push_shared_text` を追加。16 KiB 上限、空白のみ・`https?://` 不在・
+    不正スキーム・非 HTTPS・SSRF・禁止ホストを検証前に拒否し、有界 FIFO
+    （256 件）の上限超過も fail-closed で拒否します。
+    `#[cfg(target_os = "android")]` の
+    `Java_com_openrustbooks_gpui_MainActivity_nativeOnSharedTextReceived`
+    エントリポイントを追加しました。
+- **検証結果（2026-12-21、Rust 1.100.1 ホスト）**
+  - `cargo fmt --all -- --check`: PASS
+  - `cargo clippy --workspace --all-targets -- -D warnings`: PASS
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: PASS
+    （`~/.cargo/registry` 書き込み制限のため `CARGO_HOME=/tmp/cargo-home` を使用）
+  - `cargo test --workspace`: PASS（71 tests）
+  - `cargo test --workspace --all-features`: PASS（71 tests）
+  - ルート `cargo metadata --no-deps --locked >/dev/null`: PASS
+  - `BETTERLEAKS_CONFIG=.betterleaks.toml betterleaks git --staged --no-banner --redact`: PASS
+  - 変更・追加した全 `.rs` ファイルが 50,000 バイト未満であることを確認。
+  - 追加テスト: URL 抽出（タイトル混在・末尾記号）／HTTPS・SSRF・禁止ホスト
+    拒否／EPUB3 生成と Shelf 登録／差分追加と進捗保持／`Shelf::replace_epub` の
+    fail-closed／`push_shared_text` の上限・FIFO・不正入力拒否／ViewModel の
+    共有 URL 受信フロー。
+- **未実機検証**
+  - 実際の HTTP 取得クライアントは Phase 2 ではオフライン／ローカルの
+    `NovelHtmlSource` 契約までとし、外部ネットワーク取得・Android 実機での
+    `ACTION_SEND` 共有受信・debug APK 再ビルドは未検証です。
+  - Kotlin / Manifest は静的整備と XML 構文確認までで、Android target の
+    `cargo check` は環境の registry 書き込み制限により再実行できていません。
+
 ## 本番アプリとの役割分担
 
 | 項目 | 本番 Tauri 2 Android | 並行 GPUI Android |

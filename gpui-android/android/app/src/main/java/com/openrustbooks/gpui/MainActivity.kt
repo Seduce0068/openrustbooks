@@ -15,10 +15,11 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * NativeActivity host for the GPUI Android Phase 1 window.
+ * NativeActivity host for the GPUI Android Phase 1/2 window.
  *
- * Forwards edge-to-edge WindowInsets, IME height, and SAF EPUB picker results
- * to the Rust JNI bridge (`com.openrustbooks.gpui.MainActivity` symbol prefix).
+ * Forwards edge-to-edge WindowInsets, IME height, SAF EPUB picker results, and
+ * ACTION_SEND shared text to the Rust JNI bridge
+ * (`com.openrustbooks.gpui.MainActivity` symbol prefix).
  */
 class MainActivity : NativeActivity() {
     companion object {
@@ -28,6 +29,8 @@ class MainActivity : NativeActivity() {
         private const val UNKNOWN_SIZE = -1L
         private const val CACHE_DIR_NAME = "saf-import"
     }
+
+    private var lastSharedText: String? = null
 
     private data class DocumentMetadata(
         val displayName: String,
@@ -50,6 +53,8 @@ class MainActivity : NativeActivity() {
         sizeBytes: Long,
     )
 
+    private external fun nativeOnSharedTextReceived(text: String)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -70,6 +75,28 @@ class MainActivity : NativeActivity() {
             ViewCompat.onApplyWindowInsets(view, insets)
         }
         ViewCompat.requestApplyInsets(decorView)
+        handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        val shareIntent = intent ?: return
+        if (shareIntent.action != Intent.ACTION_SEND) return
+        val mimeType = shareIntent.type
+        if (mimeType != null && mimeType != "text/plain") return
+        val body = shareIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
+        val subject = shareIntent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+        val sharedText = body?.takeIf { it.isNotEmpty() }
+            ?: subject?.takeIf { it.isNotEmpty() }
+            ?: return
+        if (sharedText == lastSharedText) return
+        lastSharedText = sharedText
+        nativeOnSharedTextReceived(sharedText)
     }
 
     /** Launch the SAF document picker restricted to EPUB files. */

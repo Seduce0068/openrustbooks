@@ -10,8 +10,12 @@ use crate::mobile::saf::{
 };
 use crate::persistence::{PersistedState, Theme};
 use crate::state::{AppState, Screen};
-use crate::ui::bookshelf_view::BookshelfView;
+use crate::ui::bookshelf_view::{BookshelfView, WebNovelView};
 use crate::ui::reader_view::ReaderView;
+use crate::web_novel::{
+    LocalHtmlNovelSource, NovelUrlError, WebNovelSession, WebNovelSessionError,
+    resolve_public_novel_url, web_novel_document_id,
+};
 use openrustbooks_core::{CoreError, DocumentId};
 use std::fmt;
 use std::path::PathBuf;
@@ -49,6 +53,18 @@ pub enum UiAction {
     ClearSearch,
     FocusSearch,
     BlurSearch,
+    SetWebNovelUrlInput(String),
+    RegisterWebNovel {
+        url: String,
+    },
+    RegisterWebNovelFromInput,
+    UpdateWebNovel {
+        url: String,
+    },
+    UpdateWebNovelFromInput,
+    ReceiveSharedText {
+        text: String,
+    },
 }
 
 /// Side effects the Android host executes after a successful dispatch.
@@ -67,6 +83,8 @@ pub enum UiError {
     Saf(SafError),
     Insets(InsetsError),
     InvalidImeHeight(i32),
+    WebNovelUrl(NovelUrlError),
+    WebNovel(WebNovelSessionError),
 }
 
 impl fmt::Display for UiError {
@@ -77,6 +95,8 @@ impl fmt::Display for UiError {
             Self::Saf(error) => write!(f, "{error}"),
             Self::Insets(error) => write!(f, "{error}"),
             Self::InvalidImeHeight(value) => write!(f, "negative IME height: {value}"),
+            Self::WebNovelUrl(error) => write!(f, "{error}"),
+            Self::WebNovel(error) => write!(f, "{error}"),
         }
     }
 }
@@ -98,6 +118,18 @@ impl From<SafError> for UiError {
 impl From<InsetsError> for UiError {
     fn from(error: InsetsError) -> Self {
         Self::Insets(error)
+    }
+}
+
+impl From<NovelUrlError> for UiError {
+    fn from(error: NovelUrlError) -> Self {
+        Self::WebNovelUrl(error)
+    }
+}
+
+impl From<WebNovelSessionError> for UiError {
+    fn from(error: WebNovelSessionError) -> Self {
+        Self::WebNovel(error)
     }
 }
 
@@ -156,6 +188,11 @@ pub struct AppViewModel {
     status_message: Option<String>,
     error_message: Option<String>,
     saf_document: Option<ValidatedSafDocument>,
+    web_novel_session: WebNovelSession<LocalHtmlNovelSource>,
+    web_novel_input: String,
+    web_novel_last_shared_url: Option<String>,
+    web_novel_last_registered_id: Option<String>,
+    web_novel_last_updated_id: Option<String>,
 }
 
 impl Default for AppViewModel {
@@ -175,7 +212,31 @@ impl AppViewModel {
             status_message: None,
             error_message: None,
             saf_document: None,
+            web_novel_session: WebNovelSession::new(LocalHtmlNovelSource::new()),
+            web_novel_input: String::new(),
+            web_novel_last_shared_url: None,
+            web_novel_last_registered_id: None,
+            web_novel_last_updated_id: None,
         }
+    }
+
+    pub fn with_local_novel_pages<I>(pages: I) -> Result<Self, NovelUrlError>
+    where
+        I: IntoIterator<Item = (String, String)>,
+    {
+        let mut model = Self::new();
+        for (url, html) in pages {
+            model.add_local_novel_page(&url, html)?;
+        }
+        Ok(model)
+    }
+
+    pub fn add_local_novel_page(
+        &mut self,
+        url: &str,
+        html: impl Into<String>,
+    ) -> Result<(), NovelUrlError> {
+        self.web_novel_session.source_mut().insert(url, html)
     }
 
     pub fn with_persistence_path(path: impl Into<PathBuf>) -> Self {
@@ -246,6 +307,10 @@ impl AppViewModel {
         self.state.persisted_state()
     }
 
+    pub fn web_novel_input(&self) -> &str {
+        &self.web_novel_input
+    }
+
     pub fn record_saf_selection(&mut self, document: ValidatedSafDocument) {
         self.error_message = None;
         self.status_message = Some(format!("EPUB を選択しました: {}", document.display_name));
@@ -297,7 +362,16 @@ impl AppViewModel {
         });
         UiSnapshot {
             screen: self.state.screen(),
-            bookshelf: BookshelfView::from_shelf(self.state.shelf()),
+            bookshelf: BookshelfView::from_shelf_with_web_novel(
+                self.state.shelf(),
+                WebNovelView {
+                    url_input: self.web_novel_input.clone(),
+                    last_shared_url: self.web_novel_last_shared_url.clone(),
+                    last_registered_id: self.web_novel_last_registered_id.clone(),
+                    last_updated_id: self.web_novel_last_updated_id.clone(),
+                    ..WebNovelView::default()
+                },
+            ),
             reader,
             safe_area: self.safe_area(),
             search_query: self.search_query.clone(),
@@ -430,7 +504,94 @@ impl AppViewModel {
             }
             UiAction::FocusSearch => Ok(vec![UiEffect::ShowSoftInput]),
             UiAction::BlurSearch => Ok(vec![UiEffect::HideSoftInput]),
+            UiAction::SetWebNovelUrlInput(input) => {
+                self.web_novel_input = input;
+                Ok(Vec::new())
+            }
+            UiAction::RegisterWebNovel { url } => {
+                let validated = resolve_public_novel_url(&url)?;
+                self.web_novel_input = validated.clone();
+                self.register_web_novel_url(&validated)?;
+                Ok(Vec::new())
+            }
+            UiAction::RegisterWebNovelFromInput => {
+                let raw = self.web_novel_input.clone();
+                let validated = resolve_public_novel_url(&raw)?;
+                self.web_novel_input = validated.clone();
+                self.register_web_novel_url(&validated)?;
+                Ok(Vec::new())
+            }
+            UiAction::UpdateWebNovel { url } => {
+                let validated = resolve_public_novel_url(&url)?;
+                self.web_novel_input = validated.clone();
+                self.update_web_novel_url(&validated)?;
+                Ok(Vec::new())
+            }
+            UiAction::UpdateWebNovelFromInput => {
+                let raw = self.web_novel_input.clone();
+                let validated = resolve_public_novel_url(&raw)?;
+                self.web_novel_input = validated.clone();
+                self.update_web_novel_url(&validated)?;
+                Ok(Vec::new())
+            }
+            UiAction::ReceiveSharedText { text } => {
+                let validated = resolve_public_novel_url(&text)?;
+                self.web_novel_input = validated.clone();
+                self.web_novel_last_shared_url = Some(validated.clone());
+                let document_id = web_novel_document_id(&validated);
+                if self.state.shelf().get(&document_id).is_some() {
+                    self.update_web_novel_url(&validated)?;
+                } else {
+                    self.register_web_novel_url(&validated)?;
+                }
+                Ok(Vec::new())
+            }
         }
+    }
+
+    fn ensure_bookshelf_for_web_novel(&self) -> Result<(), UiError> {
+        if self.state.screen() != Screen::Bookshelf {
+            return Err(UiError::State(
+                "本棚画面でのみ Web 小説を登録・更新できます".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn register_web_novel_url(&mut self, validated_url: &str) -> Result<String, UiError> {
+        self.ensure_bookshelf_for_web_novel()?;
+        let fetched = self
+            .web_novel_session
+            .build_registration(validated_url)
+            .map_err(UiError::WebNovel)?;
+        let document_id = web_novel_document_id(&fetched.source_url);
+        self.state
+            .import_epub(document_id.clone(), &fetched.epub_bytes)?;
+        self.web_novel_last_registered_id = Some(document_id.as_str().to_string());
+        self.status_message = Some(format!("Web 小説を登録しました: {}", fetched.title));
+        Ok(document_id.as_str().to_string())
+    }
+
+    fn update_web_novel_url(&mut self, validated_url: &str) -> Result<String, UiError> {
+        self.ensure_bookshelf_for_web_novel()?;
+        let outcome = {
+            let state = &mut self.state;
+            let session = &mut self.web_novel_session;
+            session
+                .update_in_shelf(state.shelf_mut(), validated_url)
+                .map_err(UiError::WebNovel)?
+        };
+        let document_id = outcome.document_id.as_str().to_string();
+        self.web_novel_last_updated_id = Some(document_id.clone());
+        self.status_message = Some(if outcome.fetched.has_updates {
+            format!(
+                "Web 小説を更新しました: {} 話追加",
+                outcome.fetched.new_chapters_count
+            )
+        } else {
+            "Web 小説に新しい話はありません".to_string()
+        });
+        Ok(document_id)
     }
 }
 

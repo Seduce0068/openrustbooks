@@ -12,6 +12,7 @@ pub mod reader;
 pub mod shelf;
 pub mod state;
 pub mod ui;
+pub mod web_novel;
 
 // The boundary modules stay host-buildable (including the JNI queue contract)
 // so host CI exercises every module without Android SDK/NDK. Android builds

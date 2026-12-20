@@ -115,6 +115,34 @@ impl Shelf {
         Ok(())
     }
 
+    /// Replace an existing book's EPUB bytes while preserving its reading progress.
+    ///
+    /// The new bytes are parsed before any mutation so an invalid EPUB fails
+    /// closed without touching the current shelf entry.
+    pub fn replace_epub(&mut self, id: DocumentId, bytes: &[u8]) -> CoreResult<()> {
+        let Some(position) = self.books.iter().position(|book| book.id == id) else {
+            return Err(CoreError::DocumentNotFound(id.as_str().to_string()));
+        };
+        let summary = summarize_epub(bytes)?;
+        if summary.chapter_count == 0 {
+            return Err(CoreError::validation(
+                "章が 1 つもない EPUB は登録できません",
+            ));
+        }
+        let (chapter_index, last_viewed_at) = {
+            let existing = &self.books[position];
+            (
+                existing.chapter_index.min(summary.chapter_count - 1),
+                existing.last_viewed_at,
+            )
+        };
+        let mut replacement = ShelfBook::from_summary(id, summary, bytes);
+        replacement.chapter_index = chapter_index;
+        replacement.last_viewed_at = last_viewed_at;
+        self.books[position] = replacement;
+        Ok(())
+    }
+
     pub fn remove(&mut self, id: &DocumentId) -> bool {
         let before = self.books.len();
         self.books.retain(|book| &book.id != id);
@@ -159,7 +187,7 @@ impl Shelf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::sample_epub_bytes;
+    use crate::test_support::{sample_epub_bytes, three_chapter_epub_bytes};
 
     fn id(value: &str) -> DocumentId {
         DocumentId::from_string(value.to_string())
@@ -208,6 +236,29 @@ mod tests {
         assert_eq!(shelf.len(), 1);
         assert!(shelf.remove(&book_id));
         assert!(shelf.is_empty());
+    }
+
+    #[test]
+    fn shelf_replaces_epub_atomically_and_preserves_progress() {
+        let mut shelf = Shelf::new();
+        let book_id = id("shelf-replace");
+        shelf
+            .import_epub(book_id.clone(), &sample_epub_bytes())
+            .expect("sample EPUB should import");
+        shelf.set_chapter_index(&book_id, 1).expect("chapter index");
+
+        assert!(shelf.replace_epub(book_id.clone(), b"broken").is_err());
+        let book = shelf.get(&book_id).expect("book should remain");
+        assert_eq!(book.chapter_count, 2);
+        assert_eq!(book.chapter_index, 1);
+
+        shelf
+            .replace_epub(book_id.clone(), &three_chapter_epub_bytes())
+            .expect("valid replacement");
+        let book = shelf.get(&book_id).expect("book should exist");
+        assert_eq!(book.chapter_count, 3);
+        assert_eq!(book.chapter_index, 1);
+        assert!(book.last_viewed_at.is_some());
     }
 
     #[test]
