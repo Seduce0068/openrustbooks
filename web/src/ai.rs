@@ -45,29 +45,10 @@ pub(crate) const AI_LINT_UNCONFIRMED_MESSAGE: &str =
 pub(crate) const AI_FAILED_MESSAGE: &str =
     "AI の処理に失敗しました。しばらくしてからもう一度お試しください。";
 
-/// desktop ランタイム判定。invoke_update と同じ Reflect 経路で
-/// __TAURI__.core.invoke の存在を確認する。ブラウザでは false 固定。
+/// desktop ランタイム判定。共通 IPC ヘルパーと同じ解決経路で
+/// Tauri invoke の存在を確認する。ブラウザでは false 固定。
 pub(crate) fn is_desktop_runtime() -> bool {
-    let Some(window) = web_sys::window() else {
-        return false;
-    };
-    let window: JsValue = window.into();
-    let Ok(tauri) = js_sys::Reflect::get(&window, &JsValue::from_str("__TAURI__")) else {
-        return false;
-    };
-    if tauri.is_undefined() || tauri.is_null() {
-        return false;
-    }
-    let Ok(core) = js_sys::Reflect::get(&tauri, &JsValue::from_str("core")) else {
-        return false;
-    };
-    if core.is_undefined() || core.is_null() {
-        return false;
-    }
-    matches!(
-        js_sys::Reflect::get(&core, &JsValue::from_str("invoke")),
-        Ok(value) if value.is_function()
-    )
+    crate::config::is_tauri_runtime()
 }
 
 /// AI command の引数を JSON から JsValue へ変換する。

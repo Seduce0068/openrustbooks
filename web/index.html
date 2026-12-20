@@ -436,6 +436,17 @@
             background: var(--color-secondary);
         }
 
+        .format-select-readonly {
+            display: inline-flex;
+            align-items: center;
+            padding: var(--spacing-xs) var(--spacing-md);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            background: var(--color-bg);
+            color: var(--color-muted);
+            font-size: 0.875rem;
+        }
+
         .ai-inputs {
             display: flex;
             gap: var(--spacing-sm);
@@ -586,6 +597,11 @@
             align-items: center;
             gap: var(--spacing-sm);
             padding-top: var(--spacing-xs);
+        }
+
+        .reader-input-label {
+            color: var(--color-muted);
+            font-size: 0.8125rem;
         }
 
         .reader-import-control {
@@ -1178,7 +1194,22 @@
 
             .app-header {
                 flex-direction: column;
-                gap: var(--spacing-sm);
+                gap: var(--spacing-xs);
+                padding-top: max(var(--spacing-md), env(safe-area-inset-top, 0px));
+                padding-bottom: var(--spacing-xs);
+            }
+
+            .app-header h1 {
+                font-size: 1rem;
+                line-height: 1.25;
+            }
+
+            .app-header nav {
+                gap: var(--spacing-xs) var(--spacing-sm);
+            }
+
+            .app-header nav a {
+                font-size: 0.8125rem;
             }
 
             .reader-body {
@@ -1293,14 +1324,14 @@
 
             .editor-container {
                 height: auto;
-                min-height: calc(100dvh - 12rem);
+                min-height: calc(100dvh - 9rem);
                 min-inline-size: 0;
             }
 
             /* モバイルでも .reader-container は確定高さを持ち、
                .reader-content を一貫して単一のスクロールコンテナにする。 */
             .reader-container {
-                height: calc(100dvh - 12rem);
+                height: calc(100dvh - 9rem);
                 min-height: 12rem;
                 min-inline-size: 0;
             }
@@ -1905,6 +1936,9 @@
             padding: 0 0.25rem;
             font-size: 0.875rem;
             line-height: 1;
+            /* ピル内の記号ボタンは 44px まで膨らませず、視認性と押しやすさを両立する。 */
+            min-block-size: 28px;
+            min-inline-size: 28px;
         }
 
         .bookshelf-tag-form {

@@ -290,8 +290,11 @@ pub(crate) fn reader_view(
                         <button id="reader-continuous-scroll" class="btn" title="連続スクロール（次の章を自動連結）" aria-label="連続スクロール（次の章を自動連結）" aria-pressed=move || if continuous_scroll.get() { "true" } else { "false" } on:click=on_toggle_continuous_scroll>"連続スクロール（次の章を自動連結）"</button>
                         <button id="reader-tap-zones" class="btn" title="本文タップゾーン操作（左右端で章移動・中央で集中モード切替）" aria-label="本文タップゾーン操作" aria-pressed=move || if tap_zones_enabled.get() { "true" } else { "false" } on:click=on_toggle_tap_zones>{move || if tap_zones_enabled.get() { "タップ操作:on" } else { "タップ操作:off" }}</button>
                         <button id="reader-downscale" class="btn" title="巨大画像を縮小する" aria-label="巨大画像を縮小する" aria-pressed=move || if downscale_images.get() { "true" } else { "false" } on:click=on_downscale_toggle>{move || if downscale_images.get() { "縮小:on" } else { "縮小:off" }}</button>
+                        <label class="reader-input-label" for="reader-jpeg-quality">"JPEG 品質 (%)"</label>
                         <input id="reader-jpeg-quality" class="reader-chapter-select reader-input-short" type="number" min="50" max="100" aria-label="JPEG 品質" title="JPEG 品質 (%)" on:change=on_jpeg_quality_change prop:value=move || jpeg_quality.get().to_string()/>
+                        <label class="reader-input-label" for="reader-swipe-threshold">"横スワイプのしきい値 (px)"</label>
                         <input id="reader-swipe-threshold" class="reader-chapter-select reader-input-short" type="number" min="30" max="120" aria-label="横スワイプのしきい値" title="横スワイプのしきい値 (px)" on:change=on_swipe_threshold_change prop:value=move || swipe_threshold.get().to_string()/>
+                        <label class="reader-input-label" for="reader-vertical-threshold">"縦スクロールのしきい値 (px)"</label>
                         <input id="reader-vertical-threshold" class="reader-chapter-select reader-input-short" type="number" min="10" max="80" aria-label="縦スクロールのしきい値" title="縦スクロールのしきい値 (px)" on:change=on_vertical_scroll_threshold_change prop:value=move || vertical_scroll_threshold.get().to_string()/>
                         <button id="reader-export" class="btn" title="保存済みの読書位置を書き出す" aria-label="保存済みの読書位置を書き出す" on:click=on_export>"書き出し"</button>
                         <span class="reader-import-control">

@@ -544,15 +544,14 @@ pub(crate) fn Editor(doc_id: Signal<String>) -> impl IntoView {
                 >
                     "静的検査"
                 </button>
-                <select
-                    class="format-select"
-                    disabled=true
-                    title="書式選択（desktop only, not implemented in the browser build）"
-                    aria-label="書式選択（デスクトップ版のみ・ブラウザー版では未実装）"
+                <span
+                    class="format-select format-select-readonly"
+                    role="note"
+                    title="書式: Markdown（書式選択は未実装）"
+                    aria-label="書式: Markdown（書式選択は未実装）"
                 >
-                    <option value="markdown">"Markdown"</option>
-                    <option value="txt">"プレーンテキスト"</option>
-                </select>
+                    "書式: Markdown"
+                </span>
             </div>
             // ディスク保存はツールバー外に置く（ツールバー子要素 5 個を不変に保つ）。
             // ブラウザでは disabled にし、title / aria に desktop only を明示する。

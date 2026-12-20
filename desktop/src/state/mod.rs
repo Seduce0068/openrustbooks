@@ -55,6 +55,8 @@ struct ConfigState {
 /// Application state shared across commands
 pub struct AppState {
     config: RwLock<ConfigState>,
+    /// Android の Tauri `app.path().app_data_dir()` などで注入されたデータディレクトリ。
+    data_dir: Option<std::path::PathBuf>,
     documents: RwLock<HashMap<DocumentId, Document>>,
     ai_service: RwLock<Option<Arc<AiMarkdownService>>>,
     unsaved_changes: RwLock<HashMap<DocumentId, bool>>,
@@ -104,6 +106,17 @@ impl AppState {
         Self::with_config_load_failed(config, true)
     }
 
+    /// データディレクトリを注入した状態を返す（モバイル setup 用）。
+    pub fn with_data_dir(mut self, data_dir: impl Into<std::path::PathBuf>) -> Self {
+        self.data_dir = Some(data_dir.into());
+        self
+    }
+
+    /// 注入されたデータディレクトリを返す。未注入なら `None`。
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
+        self.data_dir.as_deref()
+    }
+
     fn with_config_load_failed(config: AppConfig, config_load_failed: bool) -> Self {
         Self {
             config: RwLock::new(ConfigState {
@@ -112,6 +125,7 @@ impl AppState {
                 pending: false,
                 config_load_failed,
             }),
+            data_dir: None,
             documents: RwLock::new(HashMap::new()),
             ai_service: RwLock::new(None),
             unsaved_changes: RwLock::new(HashMap::new()),
@@ -624,6 +638,16 @@ mod tests {
     fn saved_config_toml() -> Option<Vec<u8>> {
         directories::ProjectDirs::from("com", "openrustbooks", "openrustbooks")
             .and_then(|dirs| std::fs::read(dirs.config_dir().join("config.toml")).ok())
+    }
+
+    #[test]
+    fn data_dir_is_none_by_default_and_injected_when_configured() {
+        let default_state = AppState::new(AppConfig::default());
+        assert!(default_state.data_dir().is_none());
+
+        let synthetic = PathBuf::from("/tmp/openrustbooks-data-dir-test");
+        let injected = AppState::new(AppConfig::default()).with_data_dir(&synthetic);
+        assert_eq!(injected.data_dir(), Some(synthetic.as_path()));
     }
 
     /// commit_config が触れる config.toml をテスト前後で保護する。

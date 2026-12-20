@@ -1,8 +1,6 @@
 //! アプリの手動アップデート確認 UI 向けロジック。
 
 use leptos::prelude::*;
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::prelude::*;
 
 /// GitHub Releases のリポジトリページ。
 pub(crate) const GITHUB_RELEASES_URL: &str = "https://github.com/Seduce0068/openrustbooks/releases";
@@ -104,71 +102,24 @@ pub(crate) fn browser_app_update_view() -> AppUpdateView {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn resolve_tauri_invoke() -> Option<(JsValue, js_sys::Function)> {
-    use wasm_bindgen::JsCast;
-
-    let window = web_sys::window()?;
-    let window_js: JsValue = window.into();
-
-    if let Ok(internals) =
-        js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI_INTERNALS__"))
-        && !internals.is_undefined()
-        && !internals.is_null()
-        && let Ok(invoke_val) = js_sys::Reflect::get(&internals, &JsValue::from_str("invoke"))
-        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
-    {
-        return Some((internals, invoke_fn));
-    }
-
-    if let Ok(tauri) = js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI__"))
-        && !tauri.is_undefined()
-        && !tauri.is_null()
-        && let Ok(core) = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
-        && !core.is_undefined()
-        && !core.is_null()
-        && let Ok(invoke_val) = js_sys::Reflect::get(&core, &JsValue::from_str("invoke"))
-        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
-    {
-        return Some((core, invoke_fn));
-    }
-
-    None
-}
-
 pub(crate) fn is_tauri_runtime() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        resolve_tauri_invoke().is_some()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        false
-    }
+    crate::config::is_tauri_runtime()
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn invoke_check_app_update() -> Result<AppUpdateCheckResponse, String> {
-    use wasm_bindgen::JsCast;
+    use crate::config::TauriInvokeError;
 
-    let (receiver, invoke_fn) = resolve_tauri_invoke().ok_or_else(|| "desktop only".to_string())?;
     let args = js_sys::Object::new();
-    let promise_val = invoke_fn
-        .call2(
-            &receiver,
-            &JsValue::from_str("check_app_update"),
-            &args.into(),
-        )
-        .map_err(|_| UPDATE_CHECK_FAILED_MESSAGE.to_string())?;
-    let promise: js_sys::Promise = promise_val
-        .dyn_into()
-        .map_err(|_| UPDATE_INVALID_RESPONSE_MESSAGE.to_string())?;
-    let result = wasm_bindgen_futures::JsFuture::from(promise)
+    let result = crate::config::invoke_tauri_command("check_app_update", &args.into())
         .await
-        .map_err(|err| {
-            err.as_string()
+        .map_err(|error| match error {
+            TauriInvokeError::Unavailable => "desktop only".to_string(),
+            TauriInvokeError::Dispatch => UPDATE_CHECK_FAILED_MESSAGE.to_string(),
+            TauriInvokeError::Rejected(err) => err
+                .as_string()
                 .filter(|message| !message.trim().is_empty())
-                .unwrap_or_else(|| UPDATE_CHECK_FAILED_MESSAGE.to_string())
+                .unwrap_or_else(|| UPDATE_CHECK_FAILED_MESSAGE.to_string()),
         })?;
     serde_wasm_bindgen::from_value(result).map_err(|_| UPDATE_INVALID_RESPONSE_MESSAGE.to_string())
 }

@@ -67,6 +67,25 @@ fn apply_provider_change(ai: &mut SettingsAiView, next_provider: String) {
     ai.default_provider = next_provider;
 }
 
+/// デスクトップ `config.toml` 向けの未配線・未接続項目を画面へ出すか。
+///
+/// ブラウザ単体（IPC 失敗）と Android WebView では機能する設定に絞り、
+/// デスクトップの Tauri 実行時のみ既存の正直表示を維持する。
+fn desktop_config_ui_available(editable: bool, user_agent: Option<&str>) -> bool {
+    if !editable {
+        return false;
+    }
+    !user_agent.is_some_and(|ua| ua.to_ascii_lowercase().contains("android"))
+}
+
+fn current_desktop_config_ui_available(editable: bool) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    let user_agent = web_sys::window().and_then(|window| window.navigator().user_agent().ok());
+    #[cfg(not(target_arch = "wasm32"))]
+    let user_agent: Option<String> = None;
+    desktop_config_ui_available(editable, user_agent.as_deref())
+}
+
 /// Settings form component。
 ///
 /// browser は fetch 失敗で readonly / disabled / 常時説明のまま（ADR-0193 / 0253）。
@@ -80,6 +99,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
     // ブラウザ（desktop only）と desktop の取得失敗を切り分ける。
     let fetch_error_code = RwSignal::new(Option::<String>::None);
     let editable = RwSignal::new(false);
+    let show_unwired = Signal::derive(move || current_desktop_config_ui_available(editable.get()));
     // 保存 in-flight 中の編集を防ぎ、成功レスポンスでローカル編集が
     // 上書きされる lost update を回避する（R6 レビュー / R2-BV01）。
     let saving = RwSignal::new(false);
@@ -210,17 +230,19 @@ pub(crate) fn SettingsForm() -> impl IntoView {
             </p>
             <section>
                 <h3>"一般設定"</h3>
-                <label for="settings-language">"言語"</label>
-                <input id="settings-language" type="text" readonly=true prop:disabled=move || saving.get()
-                    prop:value=move || config.get().map(|v| v.general.language).unwrap_or_default()/>
-                <label for="settings-theme">"テーマ"</label>
-                <input id="settings-theme" type="text" readonly=true prop:disabled=move || saving.get()
-                    prop:value=move || config.get().map(|v| v.general.theme).unwrap_or_default()/>
-                <label for="settings-log-level">"ログレベル"</label>
-                <input id="settings-log-level" type="text" readonly=true prop:disabled=move || saving.get()
-                    prop:value=move || config.get().map(|v| v.general.log_level).unwrap_or_default()/>
-                // R2-DEAD-WEB: 3 設定は表示専用。言語・テーマ・ログレベルは未配線のため読み取り専用に固定する。
-                <p class="settings-notice">"言語・テーマ・ログレベル: 未配線（表示言語・UI テーマ・ログ出力へは反映されません。設定画面には現在値を表示します）"</p>
+                <Show when=move || show_unwired.get()>
+                    <label for="settings-language">"言語"</label>
+                    <input id="settings-language" type="text" readonly=true prop:disabled=move || saving.get()
+                        prop:value=move || config.get().map(|v| v.general.language).unwrap_or_default()/>
+                    <label for="settings-theme">"テーマ"</label>
+                    <input id="settings-theme" type="text" readonly=true prop:disabled=move || saving.get()
+                        prop:value=move || config.get().map(|v| v.general.theme).unwrap_or_default()/>
+                    <label for="settings-log-level">"ログレベル"</label>
+                    <input id="settings-log-level" type="text" readonly=true prop:disabled=move || saving.get()
+                        prop:value=move || config.get().map(|v| v.general.log_level).unwrap_or_default()/>
+                    // R2-DEAD-WEB: 3 設定は表示専用。言語・テーマ・ログレベルは未配線のため読み取り専用に固定する。
+                    <p class="settings-notice">"言語・テーマ・ログレベル: 未配線（表示言語・UI テーマ・ログ出力へは反映されません。設定画面には現在値を表示します）"</p>
+                </Show>
                 // ADR-0304: telemetry は未配線の死設定。DTO から除外したため
                 // 入力を置かず、固定文言で正直に表示する。
                 <p class="settings-notice">"テレメトリ: なし（外部へのデータ送信機能は搭載していません）"</p>
@@ -255,8 +277,10 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 >
                     {move || app_update_status.get()}
                 </p>
-                <Show when=move || app_update_browser_only>
+                <Show when=move || app_update_browser_only && !app_update_browser_guide.get()>
                     <p class="settings-notice">"ブラウザ単独環境ではアプリ内のアップデート確認は利用できません。GitHub Releases ページで最新版を確認してください。"</p>
+                </Show>
+                <Show when=move || app_update_browser_only>
                     <p>
                         <a
                             href=crate::app_update::GITHUB_RELEASES_URL
@@ -410,7 +434,9 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                         }
                     }/>
                 // ADR-0304: keep_alive_minutes は未配線の死設定。DTO から除外した。
-                <p class="settings-notice">"Ollama Keep Alive: 未配線"</p>
+                <Show when=move || show_unwired.get()>
+                    <p class="settings-notice">"Ollama Keep Alive: 未配線"</p>
+                </Show>
                 <label for="settings-max-tokens">"最大トークン/要求"</label>
                 <input id="settings-max-tokens" type="number" min="1" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     aria-invalid=move || (!max_tokens_error.get().is_empty()).to_string()
@@ -435,7 +461,9 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <p id="settings-max-tokens-error" class="settings-error" role="alert">{move || max_tokens_error.get()}</p>
                 // ADR-0228 / 0304: 月間上限は未配線。config.toml の値は保持するが
                 // DTO からは除外したため、固定文言で正直に表示する。
-                <p class="settings-notice">"月間上限: 未配線"</p>
+                <Show when=move || show_unwired.get()>
+                    <p class="settings-notice">"月間上限: 未配線"</p>
+                </Show>
                 <label for="settings-timeout">"タイムアウト (秒)"</label>
                 <input id="settings-timeout" type="number" min="1" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     aria-invalid=move || (!timeout_error.get().is_empty()).to_string()
@@ -460,7 +488,9 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <p id="settings-timeout-error" class="settings-error" role="alert">{move || timeout_error.get()}</p>
                 // prefer_local は provider 選択に未配線の死設定。DTO から除外したため
                 // 操作できないようにし、固定文言で正直に表示する（ADR-0304 方式）。
-                <p class="settings-notice">"ローカル優先: 未配線"</p>
+                <Show when=move || show_unwired.get()>
+                    <p class="settings-notice">"ローカル優先: 未配線"</p>
+                </Show>
                 <label for="settings-streaming">"ストリーミング"</label>
                 <input id="settings-streaming" type="checkbox" prop:disabled=move || !editable.get() || saving.get()
                     prop:checked=move || config.get().map(|v| v.ai.streaming).unwrap_or(false)
@@ -545,6 +575,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                         }
                     }/>
             </section>
+            <Show when=move || show_unwired.get()>
             <section>
                 <h3>"エディター設定"</h3>
                 <p class="settings-notice">"エディタ設定: config.toml の設定値です。エディタの動作には未接続です。"</p>
@@ -724,6 +755,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                         }
                     }/>
             </section>
+            </Show>
             <section>
                 <h3>"リーダー設定"</h3>
                 <p class="settings-notice">"リーダー設定: config.toml の設定値です。実際の表示はブラウザに保存された表示設定が権威です（ADR-0211）。"</p>
@@ -731,20 +763,23 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 // 初回のみ / 以後はブラウザ設定が権威 / リロード・開き直しで反映、
                 // という契約に統一する。上の ADR-0211 注記とも矛盾させない。
                 // font_size / line_height 以外のフィールドは未配線であることを明示する。
-                <p class="settings-notice">"フォントサイズと行の高さは、ブラウザに表示設定が無い初回のみ config.toml から初期値として適用されます。以後はブラウザ設定が権威で、反映はリロード/開き直し後に行われます。それ以外のリーダー設定は未配線です。"</p>
-                <label for="settings-reader-font-family">"フォントファミリー"</label>
-                <input id="settings-reader-font-family" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
-                    prop:value=move || config.get().map(|v| v.reader.font_family).unwrap_or_default()
-                    on:input=move |event| {
-                        if saving.get_untracked() {
-                            return;
-                        }
-                        if let Some(value) = input_value(&event) {
-                            config.update(|slot| {
-                                if let Some(view) = slot { view.reader.font_family = value; }
-                            });
-                        }
-                    }/>
+                <p class="settings-notice">"フォントサイズと行の高さは、ブラウザに表示設定が無い初回のみ config.toml から初期値として適用されます。以後はブラウザ設定が権威で、反映はリロード/開き直し後に行われます。"</p>
+                <Show when=move || show_unwired.get()>
+                    <p class="settings-notice">"それ以外のリーダー設定は未配線です。"</p>
+                    <label for="settings-reader-font-family">"フォントファミリー"</label>
+                    <input id="settings-reader-font-family" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
+                        prop:value=move || config.get().map(|v| v.reader.font_family).unwrap_or_default()
+                        on:input=move |event| {
+                            if saving.get_untracked() {
+                                return;
+                            }
+                            if let Some(value) = input_value(&event) {
+                                config.update(|slot| {
+                                    if let Some(view) = slot { view.reader.font_family = value; }
+                                });
+                            }
+                        }/>
+                </Show>
                 <label for="settings-reader-font-size">"フォントサイズ"</label>
                 <input id="settings-reader-font-size" type="number" min="10" max="48" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.font_size.to_string()).unwrap_or_default()
@@ -779,6 +814,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
 
                         }
                     }/>
+                <Show when=move || show_unwired.get()>
                 <label for="settings-reader-theme">"テーマ"</label>
                 <input id="settings-reader-theme" type="text" readonly=move || !editable.get() || saving.get() prop:disabled=move || saving.get()
                     prop:value=move || config.get().map(|v| v.reader.theme).unwrap_or_default()
@@ -871,7 +907,9 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                             });
                         }
                     }/>
+                </Show>
             </section>
+            <Show when=move || show_unwired.get()>
             <section>
                 <h3>"保存先設定"</h3>
                 <p class="settings-notice">"保存先設定は config.toml が権威です。path と秘密情報は画面へ表示しません。"</p>
@@ -880,6 +918,7 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 <p class="settings-notice">"保存先 backend: 未配線（config.toml が権威）"</p>
                 <p class="settings-notice">"最近使用数: 未配線"</p>
             </section>
+            </Show>
             <button id="settings-save" type="button" class="btn btn-primary" prop:disabled=move || !editable.get() || saving.get() on:click=on_save>
                 {move || if editable.get() { "設定を保存" } else { "保存はデスクトップ版のみ" }}
             </button>
@@ -913,6 +952,20 @@ mod tests {
             timeout_secs: 60,
             streaming: true,
         }
+    }
+
+    #[test]
+    fn unwind_settings_are_hidden_for_browser_and_android() {
+        assert!(!desktop_config_ui_available(false, None));
+        assert!(!desktop_config_ui_available(
+            true,
+            Some("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
+        ));
+        assert!(desktop_config_ui_available(
+            true,
+            Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+        ));
+        assert!(desktop_config_ui_available(true, None));
     }
 
     #[test]

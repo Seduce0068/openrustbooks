@@ -3,6 +3,8 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 
+#[cfg(target_arch = "wasm32")]
+use crate::config::is_tauri_runtime;
 use crate::converter::{event_input_value, set_pending_local_epub_with_position_key};
 #[cfg(target_arch = "wasm32")]
 use crate::converter::{local_file_title, web_novel_filename};
@@ -561,63 +563,22 @@ struct WebNovelFetchResponseDto {
     epub_bytes: Vec<u8>,
 }
 
-/// `window.__TAURI_INTERNALS__.invoke`（または `__TAURI__.core.invoke`）の有無を確認する。
-#[cfg(target_arch = "wasm32")]
-fn resolve_tauri_invoke() -> Option<(wasm_bindgen::JsValue, js_sys::Function)> {
-    use wasm_bindgen::{JsCast, JsValue};
-
-    let window = web_sys::window()?;
-    let window_js: JsValue = window.into();
-
-    if let Ok(internals) =
-        js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI_INTERNALS__"))
-        && !internals.is_undefined()
-        && !internals.is_null()
-        && let Ok(invoke_val) = js_sys::Reflect::get(&internals, &JsValue::from_str("invoke"))
-        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
-    {
-        return Some((internals, invoke_fn));
-    }
-
-    if let Ok(tauri) = js_sys::Reflect::get(&window_js, &JsValue::from_str("__TAURI__"))
-        && !tauri.is_undefined()
-        && !tauri.is_null()
-        && let Ok(core) = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
-        && !core.is_undefined()
-        && !core.is_null()
-        && let Ok(invoke_val) = js_sys::Reflect::get(&core, &JsValue::from_str("invoke"))
-        && let Ok(invoke_fn) = invoke_val.dyn_into::<js_sys::Function>()
-    {
-        return Some((core, invoke_fn));
-    }
-
-    None
-}
-
-#[cfg(target_arch = "wasm32")]
-fn is_tauri_runtime() -> bool {
-    resolve_tauri_invoke().is_some()
-}
-
 #[cfg(target_arch = "wasm32")]
 async fn invoke_tauri_web_novel(
     command: &str,
     args: &wasm_bindgen::JsValue,
 ) -> Result<WebNovelFetchResponseDto, String> {
-    use wasm_bindgen::{JsCast, JsValue};
-    use wasm_bindgen_futures::JsFuture;
+    use crate::config::TauriInvokeError;
 
-    let (receiver, invoke_fn) = resolve_tauri_invoke().ok_or_else(|| "desktop only".to_string())?;
-    let promise_val = invoke_fn
-        .call2(&receiver, &JsValue::from_str(command), args)
-        .map_err(|_| "アプリ連携の呼び出しに失敗しました。".to_string())?;
-    let promise: js_sys::Promise = promise_val
-        .dyn_into()
-        .map_err(|_| "アプリ連携の応答形式が不正です。".to_string())?;
-    let result = JsFuture::from(promise).await.map_err(|err| {
-        err.as_string()
-            .unwrap_or_else(|| "Web 小説の取得に失敗しました。".to_string())
-    })?;
+    let result = crate::config::invoke_tauri_command(command, args)
+        .await
+        .map_err(|error| match error {
+            TauriInvokeError::Unavailable => "desktop only".to_string(),
+            TauriInvokeError::Dispatch => "アプリ連携の呼び出しに失敗しました。".to_string(),
+            TauriInvokeError::Rejected(err) => err
+                .as_string()
+                .unwrap_or_else(|| "Web 小説の取得に失敗しました。".to_string()),
+        })?;
     serde_wasm_bindgen::from_value(result).map_err(|_| "取得結果の変換に失敗しました。".to_string())
 }
 
@@ -860,7 +821,10 @@ async fn check_book_updates_once(
     set_cache_revision: WriteSignal<u64>,
 ) -> Result<BookUpdateCheckOutcome, String> {
     let vertical = crate::reader_settings::load_settings().vertical;
-    let existing_epub_bytes = get_cached_bookshelf_epub(&book_id).map(|(_, bytes)| bytes);
+    let existing_epub_bytes = match get_cached_bookshelf_epub(&book_id) {
+        Some((_, bytes)) => Some(bytes),
+        None => load_bookshelf_epub(&book_id).await.ok().flatten(),
+    };
     let args_dto = CheckWebNovelUpdatesCommandArgs {
         request: CheckWebNovelUpdatesRequestDto {
             source_url: source_url.clone(),
@@ -2167,7 +2131,6 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                 <Show when=move || book_for_update_show.get().source_url.is_some()>
                                                     {
                                                         let id_for_click = book_id_update.clone();
-                                                        let id_for_busy = book_id_update.clone();
                                                         let id_for_label = book_id_update.clone();
                                                     view! {
                                                         <button
@@ -2175,8 +2138,7 @@ pub(crate) fn Bookshelf() -> impl IntoView {
                                                             class="btn btn-secondary bookshelf-update-btn"
                                                             disabled=move || {
                                                                 batch_fetching.get()
-                                                                    || updating_book_id.get().as_deref()
-                                                                        == Some(id_for_busy.as_str())
+                                                                    || updating_book_id.get().is_some()
                                                             }
                                                             on:click=move |_| {
                                                                 if updating_book_id

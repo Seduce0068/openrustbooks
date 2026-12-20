@@ -1111,7 +1111,9 @@ async def run_checks(cdp: Cdp) -> int:
     # coarse pointer の 44px 操作領域、About の iOS インストール案内、
     # 320px の reader / editor 横スクロール無しと safe-area 適用。
     # 連続スクロール（#reader-continuous-scroll）および縦書き横スクロール位置復元 +9。
-    checker = Checker(expected=282)
+    # モバイル 390×844 タッチ CDP 検証ゲート +5（エラー/例外、横溢れ、本文スクロール、
+    # 集中モードの終了ボタンと本文先頭行の非重複、既定 off のタップゾーン）。
+    checker = Checker(expected=287)
     try:
         return await _run_checks(cdp, checker)
     except RuntimeError as exc:
@@ -4969,14 +4971,26 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         f"(mounted={editor_mounted}, preview={markdown_preview!r})",
     )
 
-    # Save と静的検査は browser local で有効。AI 生成 / 推敲 / 書式選択の 3 操作は
-    # desktop only で disabled（title / aria の文言は維持）。
+    # Save と静的検査は browser local で有効。AI 生成 / 推敲の 2 操作は
+    # desktop only で disabled（title / aria の文言は維持）。書式選択は
+    # 常時 disabled の select を廃止し、静的読み取り専用表示へ変更済み。
     toolbar_controls = await cdp.evaluate(
         "Array.from(document.querySelectorAll('.editor-toolbar button, .editor-toolbar select'))"
         ".map((el) => ({ tag: el.tagName.toLowerCase(), label: el.textContent.trim(),"
         " disabled: el.disabled, reason: ((el.getAttribute('title') || '') + ' '"
         " + (el.getAttribute('aria-label') || '')).toLowerCase() }))"
     )
+    format_readonly = await cdp.evaluate("""(() => {
+        const el = document.querySelector('.editor-toolbar .format-select-readonly');
+        if (!el) return null;
+        return {
+            tag: el.tagName.toLowerCase(),
+            text: (el.textContent || '').trim(),
+            aria: el.getAttribute('aria-label') || '',
+            selectCount: document.querySelectorAll('.editor-toolbar select').length,
+            disabledSelectCount: document.querySelectorAll('.editor-toolbar select[disabled]').length,
+        };
+    })()""") or {}
     # 静的検査ボタンの実クリック（Wasm lint の呼び出しと件数表示を確認）。
     await cdp.evaluate(
         "Array.from(document.querySelectorAll('.editor-toolbar button'))"
@@ -4999,22 +5013,27 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
     checker.check(
         "エディタの Save が有効でデスクトップ専用操作が disabled で理由付き",
         isinstance(toolbar_controls, list)
-        and len(controls) == 5
+        and len(controls) == 4
         and len(save_controls) == 1
         and save_controls[0].get("disabled") is False
         and "browser local" in save_controls[0].get("reason", "")
-        and len(desktop_controls) == 3
+        and len(desktop_controls) == 2
         and all(item.get("disabled") is True for item in desktop_controls)
         and len(lint_controls) == 1
         and lint_controls[0].get("disabled") is False
         and "ブラウザー内" in lint_controls[0].get("reason", "")
+        and format_readonly.get("tag") == "span"
+        and "Markdown" in str(format_readonly.get("text", ""))
+        and "書式" in str(format_readonly.get("aria", ""))
+        and format_readonly.get("selectCount") == 0
+        and format_readonly.get("disabledSelectCount") == 0
         and "静的検査: " in str(lint_status)
         and all(
             "desktop only" in item.get("reason", "")
             and "not implemented" in item.get("reason", "")
             for item in desktop_controls
         ),
-        f"(controls={toolbar_controls!r})",
+        f"(controls={toolbar_controls!r}, format={format_readonly!r})",
     )
 
     # 下書きの保存→リロード復元 (ADR-0161): textarea 入力を Save で localStorage
@@ -5752,6 +5771,11 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
                 const style = getComputedStyle(control);
                 const block = parseFloat(style.minBlockSize);
                 const inline = parseFloat(style.minInlineSize);
+                if (control.classList.contains('bookshelf-tag-remove')) {{
+                    // タグ削除 × は 44×44 まで膨らませず、24px 以上 36px 以下に収める。
+                    return Number.isFinite(block) && Number.isFinite(inline)
+                        && block >= 24 && inline >= 24 && block <= 36 && inline <= 36;
+                }}
                 return Number.isFinite(block) && Number.isFinite(inline)
                     && block >= 44 && inline >= 44;
             }};
@@ -5834,6 +5858,265 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         f"(mounted={editor_mobile_mounted}, innerWidth={editor_inner!r}, "
         f"scrollWidth={editor_scroll!r}, safeArea={editor_safe!r})",
     )
+
+    # --- モバイル 390×844 タッチ検証ゲート --------------------------------
+    # 実機相当のビューポートとタッチ入力で、コンソール例外・横溢れ・本文スクロール・
+    # 集中モードの重なり・既定で無効なタップゾーンを検証する。
+    await cdp.send(
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": 390,
+            "height": 844,
+            "deviceScaleFactor": 1,
+            "mobile": True,
+            "screenWidth": 390,
+            "screenHeight": 844,
+        },
+    )
+    await cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+    mobile_probe_source = """(() => {
+        window.__orbMobileErrors = [];
+        window.__orbMobileCenterClicks = 0;
+        const push = (kind, value) => {
+            if (window.__orbMobileErrors.length < 50) {
+                window.__orbMobileErrors.push(kind + ': ' + String(value));
+            }
+        };
+        window.addEventListener('error', (e) => push('error', e.message || e.error));
+        window.addEventListener('unhandledrejection', (e) => push('unhandledrejection', e.reason));
+        const originalError = console.error;
+        console.error = function (...args) {
+            push('console.error', args.map(String).join(' '));
+            return originalError.apply(console, args);
+        };
+    })();"""
+    mobile_probe = await cdp.send(
+        "Page.addScriptToEvaluateOnNewDocument", {"source": mobile_probe_source}
+    )
+    mobile_probe_id = mobile_probe.get("result", {}).get("identifier")
+    try:
+        await cdp.evaluate("localStorage.clear()")
+        await cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{PORT}/reader/mobile-e2e"})
+        mobile_reader_mounted = await wait_until(
+            cdp, "document.querySelector('.reader-container') !== null"
+        )
+        mobile_opened = False
+        long_loaded = False
+        if mobile_reader_mounted:
+            await open_sample(cdp)
+            mobile_opened = await wait_until(
+                cdp,
+                "document.querySelector('.reader-html')?.textContent.includes('Hello from chapter one.')",
+                timeout=10,
+            )
+            if mobile_opened:
+                await select_chapter(cdp, 1)
+                long_loaded = await wait_until(
+                    cdp,
+                    "document.querySelector('.reader-html')?.textContent.includes('filler paragraph 39')",
+                    timeout=10,
+                )
+
+        mobile_overflow = await cdp.evaluate("""(() => {
+            const doc = document.documentElement;
+            const content = document.querySelector('.reader-content');
+            return {
+                innerWidth: window.innerWidth,
+                docClientWidth: doc ? doc.clientWidth : 0,
+                docScrollWidth: doc ? doc.scrollWidth : 0,
+                contentFound: !!content,
+                contentClientWidth: content ? content.clientWidth : 0,
+                contentScrollWidth: content ? content.scrollWidth : 0,
+            };
+        })()""") or {}
+
+        mobile_scroll = await cdp.evaluate("""(() => {
+            const el = document.querySelector('.reader-content');
+            if (!el) return null;
+            const max = Math.max(0, el.scrollHeight - el.clientHeight);
+            el.scrollTop = 0;
+            const before = el.scrollTop;
+            el.scrollTop = Math.min(80, max);
+            const after = el.scrollTop;
+            el.dispatchEvent(new Event('scroll', {bubbles: true}));
+            return {
+                max,
+                before,
+                after,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+            };
+        })()""")
+        mobile_scrollable = (
+            isinstance(mobile_scroll, dict)
+            and mobile_scroll.get("scrollHeight", 0) > mobile_scroll.get("clientHeight", 0)
+            and (mobile_scroll.get("after", 0) or 0) > 0
+        )
+
+        await cdp.evaluate("""(() => {
+            const el = document.querySelector('.reader-content');
+            if (el) { el.scrollTop = 0; el.scrollLeft = 0; }
+        })()""")
+        await asyncio.sleep(0.2)
+        await cdp.evaluate("document.querySelector('#reader-focus-mode')?.click()")
+        mobile_focus_on = await wait_until(
+            cdp,
+            "document.querySelector('.reader-container')?.classList.contains('reader-focus') === true",
+            timeout=5,
+        )
+        await cdp.evaluate(
+            "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        )
+        mobile_focus_geom = await cdp.evaluate("""(() => {
+            const exit = document.querySelector('.reader-focus-exit');
+            const root = document.querySelector('.reader-html');
+            if (!exit || !root) return null;
+            const er = exit.getBoundingClientRect();
+            const style = getComputedStyle(exit);
+            let fr = null;
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let node = walker.nextNode();
+            while (node) {
+                if (node.textContent && node.textContent.trim()) {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    const rects = Array.from(range.getClientRects())
+                        .filter((r) => r.width > 0 && r.height > 0);
+                    if (rects.length > 0) {
+                        const r = rects[0];
+                        fr = {left: r.left, top: r.top, right: r.right, bottom: r.bottom};
+                        break;
+                    }
+                }
+                node = walker.nextNode();
+            }
+            if (!fr && root.firstElementChild) {
+                const r = root.firstElementChild.getBoundingClientRect();
+                fr = {left: r.left, top: r.top, right: r.right, bottom: r.bottom};
+            }
+            if (!fr) return null;
+            const overlap = !(
+                er.right <= fr.left || er.left >= fr.right
+                || er.bottom <= fr.top || er.top >= fr.bottom
+            );
+            return {
+                exitVisible: style.display !== 'none' && er.width > 0 && er.height > 0,
+                exit: {left: er.left, top: er.top, right: er.right, bottom: er.bottom},
+                firstLine: fr,
+                overlap,
+            };
+        })()""")
+        await cdp.evaluate("document.querySelector('#reader-focus-exit')?.click()")
+        mobile_focus_off = await wait_until(
+            cdp,
+            "document.querySelector('.reader-container')?.classList.contains('reader-focus') !== true",
+            timeout=5,
+        )
+
+        mobile_tap_default = await cdp.evaluate("""(() => {
+            const raw = JSON.parse(localStorage.getItem('openrustbooks:settings') || '{}');
+            const btn = document.querySelector('#reader-tap-zones');
+            return {
+                stored: Object.prototype.hasOwnProperty.call(raw, 'tapZonesEnabled')
+                    ? raw.tapZonesEnabled : null,
+                pressed: btn ? btn.getAttribute('aria-pressed') : null,
+                text: btn ? btn.textContent.trim() : '',
+            };
+        })()""") or {}
+        mobile_center = await cdp.evaluate("""(() => {
+            const el = document.querySelector('.reader-content');
+            if (!el) return null;
+            el.addEventListener('click', () => { window.__orbMobileCenterClicks += 1; }, true);
+            const r = el.getBoundingClientRect();
+            return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+        })()""")
+        if isinstance(mobile_center, dict):
+            await cdp.send(
+                "Input.dispatchTouchEvent",
+                {
+                    "type": "touchStart",
+                    "touchPoints": [
+                        {
+                            "x": mobile_center["x"],
+                            "y": mobile_center["y"],
+                            "id": 1,
+                            "radiusX": 1,
+                            "radiusY": 1,
+                            "force": 1,
+                        }
+                    ],
+                    "modifiers": 0,
+                },
+            )
+            await cdp.send(
+                "Input.dispatchTouchEvent",
+                {"type": "touchEnd", "touchPoints": [], "modifiers": 0},
+            )
+            await asyncio.sleep(0.3)
+            center_clicks = await cdp.evaluate("window.__orbMobileCenterClicks ?? 0")
+            if not center_clicks:
+                await cdp.evaluate(f"""(() => {{
+                    const el = document.querySelector('.reader-content');
+                    if (!el) return;
+                    el.dispatchEvent(new MouseEvent('click', {{
+                        bubbles: true,
+                        cancelable: true,
+                        clientX: {mobile_center['x']},
+                        clientY: {mobile_center['y']},
+                        view: window,
+                    }}));
+                }})()""")
+                await asyncio.sleep(0.2)
+        mobile_tap_after = await cdp.evaluate("""(() => ({
+            focus: document.querySelector('.reader-container')?.classList.contains('reader-focus') || false,
+            ariaPressed: document.querySelector('#reader-focus-mode')?.getAttribute('aria-pressed') ?? null,
+        }))()""") or {}
+        mobile_errors = await cdp.evaluate(
+            "Array.isArray(window.__orbMobileErrors) ? window.__orbMobileErrors : ['probe missing']"
+        )
+        checker.check(
+            "モバイル 390×844 でコンソールエラー・未処理例外がない",
+            isinstance(mobile_errors, list) and mobile_errors == [],
+            f"(errors={mobile_errors!r})",
+        )
+        checker.check(
+            "モバイル 390×844 で水平オーバーフローがない",
+            mobile_reader_mounted
+            and mobile_overflow.get("innerWidth") == 390
+            and mobile_overflow.get("docScrollWidth", 1)
+            <= mobile_overflow.get("docClientWidth", 0)
+            and mobile_overflow.get("contentFound") is True
+            and mobile_overflow.get("contentScrollWidth", 1)
+            <= mobile_overflow.get("contentClientWidth", 0),
+            f"(mounted={mobile_reader_mounted}, overflow={mobile_overflow!r})",
+        )
+        checker.check(
+            "モバイル 390×844 で本文領域がスクロール可能",
+            mobile_opened and long_loaded and mobile_scrollable,
+            f"(opened={mobile_opened}, long={long_loaded}, scroll={mobile_scroll!r})",
+        )
+        checker.check(
+            "モバイル集中モードで終了ボタンと本文先頭行が重ならない",
+            mobile_focus_on
+            and isinstance(mobile_focus_geom, dict)
+            and mobile_focus_geom.get("exitVisible") is True
+            and mobile_focus_geom.get("overlap") is False,
+            f"(focus={mobile_focus_on}, geometry={mobile_focus_geom!r})",
+        )
+        checker.check(
+            "モバイルでタップゾーン既定 off かつ中央タップで集中モードにならない",
+            mobile_focus_off
+            and mobile_tap_default.get("stored") in (None, False)
+            and mobile_tap_default.get("pressed") == "false"
+            and "off" in str(mobile_tap_default.get("text", ""))
+            and mobile_tap_after.get("focus") is False,
+            f"(tapDefault={mobile_tap_default!r}, after={mobile_tap_after!r})",
+        )
+    finally:
+        if mobile_probe_id:
+            await cdp.send(
+                "Page.removeScriptToEvaluateOnNewDocument", {"identifier": mobile_probe_id}
+            )
 
     # 以降の About チェックへ影響しないよう emulation を戻す。
     await cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
