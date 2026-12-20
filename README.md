@@ -25,7 +25,7 @@ openrustbooks/
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
 │       ├── 0011-web-epub-reader.md
-│       └── ...                   # 全 371 件。一覧は docs/decisions/index.md
+│       └── ...                   # 全 372 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -1021,6 +1021,9 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
   — 2026年12月時点の GPUI Android 対応を評価し、本番は Tauri 2 Android 継続・GPUI Android は PoC 枠に留める決定。
 - [0371-web-novel-local-save-and-polite-fetch](docs/decisions/0371-web-novel-local-save-and-polite-fetch.md)
   — Web 小説のローカル HTML/テキスト→EPUB3 変換を第 1 優先とし、外部取得は rate limit・差分取得・fail-closed 規約境界を必須化。
+- [0372-gpui-android-parallel-workspace](docs/decisions/0372-gpui-android-parallel-workspace.md)
+  — Tauri 2 Android（`com.openrustbooks.app`）を継続しつつ、`com.openrustbooks.gpui` の独立 workspace で GPUI Android を並行開発（M1〜M4）。
+- [gpui-android/README.md](gpui-android/README.md) — GPUI Android 独立ワークスペースの M1 雛形とモバイル依存導入手順。
 
 ## ライセンス
 

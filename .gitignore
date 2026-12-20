@@ -7,6 +7,7 @@ desktop/gen
 
 # GPUI (standalone workspace build output)
 /gpui/target
+/gpui-android/target
 
 # Web/Wasm build output
 web/dist

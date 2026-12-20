@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 371 件）。
+openrustbooks の ADR 一覧（全 372 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -743,6 +743,9 @@ openrustbooks の ADR 一覧（全 371 件）。
 - [ADR-0369: Android 署名付き APK を GitHub Actions で公開する](0369-android-signed-release-workflow.md)
   - status: accepted — v* タグで署名済み APK と SHA256SUMS を公開し、モバイル入口点と wasm-opt も修復する。
 - [ADR-0370: GPUI の Android アプリ化評価と Tauri 2 Android 継続方針](0370-gpui-android-evaluation.md)
-  - status: accepted — 2026年12月時点の GPUI Android 対応を評価し、本番は Tauri 2 Android 継続・GPUI Android は PoC 枠に留める。
+  - status: superseded — ADR-0372 へ後継。2026年12月時点の GPUI Android 対応を評価し、本番は Tauri 2 Android 継続・GPUI Android は PoC 枠に留めた。
 - [ADR-0371: Web 小説のローカル保存・EPUB3 化とサーバ負荷配慮フェッチャー設計](0371-web-novel-local-save-and-polite-fetch.md)
   - status: accepted — ローカル HTML/テキスト→EPUB3 変換を第 1 優先とし、外部フェッチはレート制限・差分取得・fail-closed 規約境界を必須化。
+- [ADR-0372: GPUI Android を独立ワークスペースとして並行開発する（M1〜M4）](0372-gpui-android-parallel-workspace.md)
+  - status: accepted — Tauri 2 Android（`com.openrustbooks.app`）を継続しつつ、
+    `com.openrustbooks.gpui` の独立 workspace で M1 雛形・adapter 境界・専用 CI を整備し M2〜M4 を計画する。

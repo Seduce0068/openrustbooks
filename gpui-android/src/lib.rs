@@ -1,0 +1,28 @@
+//! GPUI Android M1 scaffold for openrustbooks.
+//!
+//! This crate is a standalone workspace so it can evolve in parallel with the
+//! Tauri 2 Android app (`com.openrustbooks.app`) under the distinct package ID
+//! `com.openrustbooks.gpui`. It links `openrustbooks-core` via a path dependency
+//! and keeps all host-buildable parsing and shelf logic free of GPUI types.
+//! See ADR-0372 for the M1-M4 plan.
+
+pub mod book;
+pub mod shelf;
+
+#[cfg(feature = "mobile")]
+pub mod mobile;
+
+pub use book::{BookSummary, TocSummary, summarize_epub};
+pub use shelf::{Shelf, ShelfBook};
+
+/// Android application package ID configured in `android/app/build.gradle.kts`.
+pub const ANDROID_PACKAGE_ID: &str = "com.openrustbooks.gpui";
+
+/// Native library name referenced by `android.app.lib_name` in the manifest.
+pub const ANDROID_NATIVE_LIBRARY: &str = "openrustbooks_gpui_android";
+
+/// Same upper bound as the core reader input gate.
+pub const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+
+#[cfg(test)]
+mod test_support;

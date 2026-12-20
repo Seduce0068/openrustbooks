@@ -1,0 +1,33 @@
+[package]
+name = "openrustbooks-gpui-android"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+authors = ["openrustbooks contributors"]
+repository = "https://github.com/Seduce0068/openrustbooks"
+description = "GPUI Android scaffold for openrustbooks (standalone workspace, M1)"
+
+# Standalone workspace on purpose: the root workspace keeps the Tauri 2 Android
+# app (com.openrustbooks.app), web and desktop gates untouched. See ADR-0372.
+[workspace]
+resolver = "3"
+
+[lib]
+name = "openrustbooks_gpui_android"
+crate-type = ["rlib"]
+
+[dependencies]
+openrustbooks-core = { path = "../core" }
+
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[features]
+default = []
+# M2 connects gpui-pre-mobile behind this feature. M1 keeps host CI free of
+# experimental mobile-host dependencies and Android SDK/NDK requirements.
+mobile = []
+
+[profile.release]
+strip = true
