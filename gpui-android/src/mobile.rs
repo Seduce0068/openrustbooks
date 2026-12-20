@@ -25,7 +25,7 @@ pub use entry::android_main;
 pub use insets::{InsetsError, RawWindowInsets, SafeAreaPadding, ViewportSize, WindowInsets};
 pub use jni_bridge::{
     BridgeError, BridgeEvent, BridgeSnapshot, JniBridge, MAX_PENDING_BRIDGE_EVENTS,
-    UNKNOWN_SAF_SIZE, global_bridge,
+    MAX_SHARED_TEXT_BYTES, SharedTextError, UNKNOWN_SAF_SIZE, global_bridge,
 };
 pub use pre_mobile::GpuiPreMobileAdapter;
 pub use saf::{

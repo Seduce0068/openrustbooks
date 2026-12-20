@@ -98,6 +98,10 @@ impl AppState {
         &self.shelf
     }
 
+    pub(crate) fn shelf_mut(&mut self) -> &mut Shelf {
+        &mut self.shelf
+    }
+
     pub fn screen(&self) -> Screen {
         self.screen
     }

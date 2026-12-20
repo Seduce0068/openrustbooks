@@ -12,7 +12,10 @@ pub mod view_model;
 #[cfg(all(target_os = "android", feature = "mobile"))]
 pub mod gpui_view;
 
-pub use bookshelf_view::{BookshelfBookView, BookshelfView};
+#[cfg(test)]
+mod web_novel_view_tests;
+
+pub use bookshelf_view::{BookshelfBookView, BookshelfView, WebNovelView};
 pub use reader_view::{ReaderView, TocItemView};
 pub use theme_palette::ThemePalette;
 pub use view_model::{AppViewModel, SafeAreaView, UiAction, UiEffect, UiError, UiSnapshot};

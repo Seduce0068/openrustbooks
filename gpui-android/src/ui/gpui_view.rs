@@ -89,6 +89,9 @@ fn apply_bridge_event(model: &mut AppViewModel, event: BridgeEvent) {
         }
         BridgeEvent::ImeHeight(ime_bottom) => model.set_ime_height(ime_bottom),
         BridgeEvent::SafPicked(document) => model.record_saf_selection(document),
+        BridgeEvent::SharedText(text) => {
+            let _ = model.dispatch(UiAction::ReceiveSharedText { text });
+        }
     }
 }
 
@@ -184,7 +187,50 @@ fn render_bookshelf(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) ->
         .w_full()
         .gap(px(12.))
         .p(px(16.))
-        .child(header);
+        .child(header)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded_lg()
+                .bg(rgb(palette.surface))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(13.))
+                        .text_color(rgb(palette.muted_text))
+                        .child(if snapshot.bookshelf.web_novel.url_input.is_empty() {
+                            SharedString::from(snapshot.bookshelf.web_novel.input_placeholder)
+                        } else {
+                            SharedString::from(snapshot.bookshelf.web_novel.url_input.clone())
+                        }),
+                )
+                .child(
+                    action_button(
+                        "web-novel-register",
+                        snapshot.bookshelf.web_novel.register_label,
+                        palette,
+                    )
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.handle_action(UiAction::RegisterWebNovelFromInput, cx);
+                    })),
+                ),
+        );
+    if let Some(shared_url) = snapshot.bookshelf.web_novel.last_shared_url.as_ref() {
+        column = column.child(
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(palette.muted_text))
+                .child(format!("共有 URL: {shared_url}")),
+        );
+    }
 
     if snapshot.bookshelf.empty {
         column = column.child(
@@ -214,6 +260,43 @@ fn render_bookshelf(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) ->
             .iter()
             .map(|book| {
                 let book_id = book.id.clone();
+                let update_url = book
+                    .id
+                    .strip_prefix(crate::ui::bookshelf_view::WEB_NOVEL_PREFIX)
+                    .map(str::to_string);
+                let mut card_actions = div().flex().flex_row().items_center().gap(px(8.));
+                if let Some(update_url) = update_url {
+                    card_actions = card_actions.child(
+                        action_button(
+                            SharedString::from(format!("update-web-novel-{}", book.id)),
+                            snapshot.bookshelf.web_novel.update_label,
+                            palette,
+                        )
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            root.handle_action(
+                                UiAction::UpdateWebNovel {
+                                    url: update_url.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                    );
+                }
+                card_actions = card_actions.child(
+                    action_button(
+                        SharedString::from(format!("open-book-{}", book.id)),
+                        snapshot.bookshelf.open_button_label,
+                        palette,
+                    )
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.handle_action(
+                            UiAction::OpenBook {
+                                id: book_id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+                );
                 div()
                     .flex()
                     .flex_row()
@@ -254,21 +337,7 @@ fn render_bookshelf(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) ->
                                     )),
                             ),
                     )
-                    .child(
-                        action_button(
-                            SharedString::from(format!("open-book-{}", book.id)),
-                            snapshot.bookshelf.open_button_label,
-                            palette,
-                        )
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            root.handle_action(
-                                UiAction::OpenBook {
-                                    id: book_id.clone(),
-                                },
-                                cx,
-                            );
-                        })),
-                    )
+                    .child(card_actions)
             })
             .collect();
         column = column.child(
