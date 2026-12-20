@@ -16,7 +16,8 @@ use crate::reader_continuous::{
 };
 use crate::reader_images::{downscale_large_images, resolve_images};
 use crate::reader_navigation::{
-    decode_fragment, has_external_scheme, scroll_content_to_top, scroll_to_fragment,
+    decode_fragment, find_chapter_by_filter, has_external_scheme, scroll_content_to_top,
+    scroll_to_fragment,
 };
 use crate::reader_progress::{
     content_horizontal_scroll_metrics, content_scroll_left, content_scroll_metrics,
@@ -43,6 +44,7 @@ pub(crate) struct ReaderNavigationHandlers {
     pub(crate) on_page_go: Rc<dyn Fn(web_sys::MouseEvent)>,
     pub(crate) on_page_keydown: Rc<dyn Fn(web_sys::KeyboardEvent)>,
     pub(crate) on_toc_click: Rc<dyn Fn(web_sys::MouseEvent)>,
+    pub(crate) on_chapter_filter_keydown: Rc<dyn Fn(web_sys::KeyboardEvent)>,
 }
 
 /// 章ナビゲーションのハンドラーを構築する。
@@ -282,6 +284,36 @@ pub(crate) fn build_navigation_handlers(
         })
     };
 
+    let on_chapter_filter_keydown: Rc<dyn Fn(web_sys::KeyboardEvent)> = {
+        let navigate_to = Rc::clone(&navigate_to);
+        Rc::new(move |event: web_sys::KeyboardEvent| {
+            // IME 変換中の Enter は確定操作なので、章移動を実行しない。
+            if event.is_composing() || event.key() != "Enter" {
+                return;
+            }
+            let Some(input) = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+            else {
+                return;
+            };
+            let target_index = {
+                let chapters = chapters.get_untracked();
+                find_chapter_by_filter(&chapters, &input.value())
+            };
+            let Some(index) = target_index else {
+                return;
+            };
+            let fragment = chapters
+                .get_untracked()
+                .iter()
+                .find(|(chapter, _, _)| *chapter == index)
+                .and_then(|(_, _, fragment)| fragment.clone());
+            event.prevent_default();
+            navigate_to(index, fragment);
+        })
+    };
+
     ReaderNavigationHandlers {
         on_select,
         prev_action,
@@ -294,6 +326,7 @@ pub(crate) fn build_navigation_handlers(
         on_page_go,
         on_page_keydown,
         on_toc_click,
+        on_chapter_filter_keydown,
     }
 }
 

@@ -132,7 +132,7 @@ impl ReaderSignals {
         let focus_mode = signal(false);
         let vertical = signal(initial_settings.vertical);
         let continuous_scroll = signal(initial_settings.continuous_scroll);
-        let toc_open = signal(true);
+        let toc_open = signal(false);
         let search_query = signal(String::new());
         let search_total = signal(0_usize);
         let search_active = signal(None::<usize>);

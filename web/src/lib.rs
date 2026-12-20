@@ -88,6 +88,7 @@ fn App() -> impl IntoView {
     reader_settings::apply_saved_theme_classes();
 
     view! {
+        <a class="skip-link" href="#main-content">"メインコンテンツへスキップ"</a>
         <Router>
             <Routes fallback=|| view! { <p class="not-found">"ページが見つかりません"</p> }>
                 <Route path=path!("/") view=HomePage/>

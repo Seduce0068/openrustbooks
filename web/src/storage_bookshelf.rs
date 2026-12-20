@@ -34,6 +34,9 @@ const MEMORY_WARNING_THRESHOLD_MIB: u32 = 256;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const MAX_BOOKSHELF_ITEMS: usize = 500;
 
+/// 本棚 1 ページあたりの表示冊数（大規模本棚でもモバイルが縦長にならない値）。
+pub(crate) const BOOKSHELF_PAGE_SIZE: usize = 48;
+
 /// 本棚 JSON の最大バイト数（1 MiB）。
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const MAX_BOOKSHELF_BYTES: usize = 1024 * 1024;
@@ -671,6 +674,24 @@ pub(crate) fn filter_and_sort_bookshelf(
     filtered
 }
 
+/// 表示対象件数から総ページ数を返す（0 件でも 1 ページとして扱う）。
+pub(crate) fn bookshelf_page_count(total_items: usize) -> usize {
+    total_items.div_ceil(BOOKSHELF_PAGE_SIZE).max(1)
+}
+
+/// ページ番号を有効範囲（0 始まり）へ丸める。
+pub(crate) fn clamp_bookshelf_page(page: usize, total_items: usize) -> usize {
+    page.min(bookshelf_page_count(total_items).saturating_sub(1))
+}
+
+/// 現在ページに表示する要素の範囲（0 始まりの半開区間）を返す。
+pub(crate) fn bookshelf_page_bounds(page: usize, total_items: usize) -> std::ops::Range<usize> {
+    let page = clamp_bookshelf_page(page, total_items);
+    let start = page.saturating_mul(BOOKSHELF_PAGE_SIZE).min(total_items);
+    let end = start.saturating_add(BOOKSHELF_PAGE_SIZE).min(total_items);
+    start..end
+}
+
 /// 本棚一覧を localStorage から読み込む。既存の読書位置（`openrustbooks:position:*`）も自動反映する。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn load_bookshelf() -> Vec<BookshelfItem> {
@@ -1032,6 +1053,21 @@ mod tests {
         let added =
             filter_and_sort_bookshelf(&items, "", false, None, BookshelfSortOrder::AddedDesc);
         assert_eq!(added[0].id, "2");
+    }
+
+    #[test]
+    fn bookshelf_pagination_splits_large_shelves_and_clamps_pages() {
+        assert_eq!(BOOKSHELF_PAGE_SIZE, 48);
+        assert_eq!(bookshelf_page_count(0), 1);
+        assert_eq!(bookshelf_page_count(48), 1);
+        assert_eq!(bookshelf_page_count(49), 2);
+        assert_eq!(bookshelf_page_count(250), 6);
+        assert_eq!(clamp_bookshelf_page(99, 250), 5);
+        assert_eq!(clamp_bookshelf_page(2, 0), 0);
+        assert_eq!(bookshelf_page_bounds(0, 250), 0..48);
+        assert_eq!(bookshelf_page_bounds(5, 250), 240..250);
+        assert_eq!(bookshelf_page_bounds(99, 250), 240..250);
+        assert_eq!(bookshelf_page_bounds(0, 0), 0..0);
     }
 
     #[test]
