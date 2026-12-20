@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/Seduce0068/openrustbooks/compare/v0.6.2...v0.7.0) (2026-12-20)
+
+
+### Features
+
+* **mobile:** support Android share intent and PWA share_target URL registration ([#98](https://github.com/Seduce0068/openrustbooks/issues/98)) ([4593a81](https://github.com/Seduce0068/openrustbooks/commit/4593a8143df23dde0806076e0a478701c3a2a4c4))
+
 ## [0.6.2](https://github.com/Seduce0068/openrustbooks/compare/v0.6.1...v0.6.2) (2026-12-20)
 
 
