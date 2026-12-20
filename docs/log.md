@@ -1,5 +1,10 @@
 # log
 
+## 2026-12-20
+
+- GPUI Android 並行開発の M1 として、ADR-0370 を後継する ADR-0372 を追加し、
+  `gpui-android/` 独立ワークスペース（`com.openrustbooks.gpui`）と専用 CI を整備。
+
 ## 2026-12-18
 
 - Android の署名付き APK を GitHub Actions（`release-android.yml`）で公開する仕組みと手順を追加（ADR-0369）。

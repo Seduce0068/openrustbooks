@@ -1,0 +1,70 @@
+# GPUI Android 独立 workspace の CI ゲート（ADR-0372）。
+#
+# gpui-android/ は root workspace と分離された standalone workspace。
+# gpui-android/・共有 core/・本 workflow を触った変更だけで実行する。
+name: GPUI Android
+
+on:
+  pull_request:
+    paths:
+      - 'gpui-android/**'
+      - 'core/**'
+      - '.github/workflows/gpui-android.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'gpui-android/**'
+      - 'core/**'
+      - '.github/workflows/gpui-android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: gpui-android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gpui-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust ツールチェーン（MSRV 1.95.0）
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal \
+            --component rustfmt,clippy --no-self-update
+          rustup default 1.95.0
+          rustc --version
+
+      - name: ネイティブ依存（core のビルド）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: gpui-android -> target
+
+      - name: fmt
+        working-directory: gpui-android
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        working-directory: gpui-android
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: test
+        working-directory: gpui-android
+        run: cargo test --workspace

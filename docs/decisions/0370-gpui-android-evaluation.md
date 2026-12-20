@@ -10,8 +10,13 @@ tags:
 generated:
   by: gemini
   at: "2026-12-18T16:36:00+09:00"
-status: accepted
+status: superseded
+superseded_by: "0372-gpui-android-parallel-workspace.md"
 ---
+
+> 本 ADR は [ADR-0372](0372-gpui-android-parallel-workspace.md) により後継された。
+> Android 本番を Tauri 2 で継続する決定は維持しつつ、GPUI Android は PoC 止まりのままに
+> せず、`com.openrustbooks.gpui` の独立 workspace で並行開発する。
 
 ## 背景
 

@@ -1,0 +1,173 @@
+//! UI-independent shelf model for the GPUI Android reader.
+
+use crate::book::{BookSummary, summarize_epub};
+use openrustbooks_core::{CoreError, CoreResult, DocumentId};
+
+pub const UNTITLED: &str = "（無題）";
+pub const UNKNOWN_AUTHOR: &str = "（著者不明）";
+
+/// One book tracked by the shelf, including its current chapter position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfBook {
+    pub id: DocumentId,
+    pub title: Option<String>,
+    pub authors: Vec<String>,
+    pub chapter_count: usize,
+    pub chapter_index: usize,
+}
+
+impl ShelfBook {
+    fn from_summary(id: DocumentId, summary: BookSummary) -> Self {
+        Self {
+            id,
+            title: summary.title,
+            authors: summary.authors,
+            chapter_count: summary.chapter_count,
+            chapter_index: 0,
+        }
+    }
+
+    pub fn display_title(&self) -> &str {
+        self.title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(UNTITLED)
+    }
+
+    pub fn display_authors(&self) -> String {
+        let names: Vec<&str> = self
+            .authors
+            .iter()
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if names.is_empty() {
+            UNKNOWN_AUTHOR.to_string()
+        } else {
+            names.join("、")
+        }
+    }
+
+    pub fn position_label(&self) -> String {
+        if self.chapter_count == 0 {
+            return "0 / 0".to_string();
+        }
+        let current = self
+            .chapter_index
+            .min(self.chapter_count - 1)
+            .saturating_add(1);
+        format!("{current} / {}", self.chapter_count)
+    }
+}
+
+/// In-memory shelf with fail-closed EPUB import and chapter progress updates.
+#[derive(Debug, Default)]
+pub struct Shelf {
+    books: Vec<ShelfBook>,
+}
+
+impl Shelf {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn books(&self) -> &[ShelfBook] {
+        &self.books
+    }
+
+    pub fn len(&self) -> usize {
+        self.books.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.books.is_empty()
+    }
+
+    pub fn get(&self, id: &DocumentId) -> Option<&ShelfBook> {
+        self.books.iter().find(|book| &book.id == id)
+    }
+
+    pub fn import_epub(&mut self, id: DocumentId, bytes: &[u8]) -> CoreResult<()> {
+        if self.get(&id).is_some() {
+            return Err(CoreError::validation("同じ本棚 ID の本が既に存在します"));
+        }
+        let summary = summarize_epub(bytes)?;
+        self.books.push(ShelfBook::from_summary(id, summary));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: &DocumentId) -> bool {
+        let before = self.books.len();
+        self.books.retain(|book| &book.id != id);
+        self.books.len() != before
+    }
+
+    pub fn set_chapter_index(&mut self, id: &DocumentId, index: usize) -> CoreResult<()> {
+        let book = self
+            .books
+            .iter_mut()
+            .find(|book| &book.id == id)
+            .ok_or_else(|| CoreError::DocumentNotFound(id.as_str().to_string()))?;
+        if index >= book.chapter_count {
+            return Err(CoreError::validation("章 index が範囲外です"));
+        }
+        book.chapter_index = index;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::sample_epub_bytes;
+
+    fn id(value: &str) -> DocumentId {
+        DocumentId::from_string(value.to_string())
+    }
+
+    #[test]
+    fn shelf_imports_epub_and_tracks_progress() {
+        let mut shelf = Shelf::new();
+        let book_id = id("shelf-book-1");
+        shelf
+            .import_epub(book_id.clone(), &sample_epub_bytes())
+            .expect("sample EPUB should import");
+
+        assert_eq!(shelf.len(), 1);
+        let book = shelf.get(&book_id).expect("book should exist");
+        assert_eq!(book.display_title(), "テスト本");
+        assert_eq!(book.display_authors(), "著者A");
+        assert_eq!(book.chapter_count, 2);
+        assert_eq!(book.position_label(), "1 / 2");
+
+        shelf
+            .set_chapter_index(&book_id, 1)
+            .expect("second chapter should be valid");
+        assert_eq!(shelf.get(&book_id).unwrap().position_label(), "2 / 2");
+        assert!(shelf.set_chapter_index(&book_id, 2).is_err());
+        assert_eq!(shelf.get(&book_id).unwrap().position_label(), "2 / 2");
+    }
+
+    #[test]
+    fn shelf_rejects_duplicates_and_invalid_epub_without_changes() {
+        let mut shelf = Shelf::new();
+        let book_id = id("shelf-book-1");
+
+        assert!(shelf.import_epub(book_id.clone(), b"broken").is_err());
+        assert!(shelf.is_empty());
+
+        shelf
+            .import_epub(book_id.clone(), &sample_epub_bytes())
+            .expect("sample EPUB should import");
+        assert!(
+            shelf
+                .import_epub(book_id.clone(), &sample_epub_bytes())
+                .is_err()
+        );
+        assert!(shelf.import_epub(id("shelf-book-2"), b"broken").is_err());
+        assert_eq!(shelf.len(), 1);
+        assert!(shelf.remove(&book_id));
+        assert!(shelf.is_empty());
+    }
+}
