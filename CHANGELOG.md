@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/Seduce0068/openrustbooks/compare/v0.6.0...v0.6.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **web:** fix mobile drawer nav visibility and compact bookshelf controls ([#94](https://github.com/Seduce0068/openrustbooks/issues/94)) ([b96ca68](https://github.com/Seduce0068/openrustbooks/commit/b96ca687ddf07f4f1f96f9257d08fa0a0ddc1795))
+* **web:** improve mobile reader, bookshelf-first home, and HTML body extraction ([#92](https://github.com/Seduce0068/openrustbooks/issues/92)) ([998f43c](https://github.com/Seduce0068/openrustbooks/commit/998f43c93300a5810a1990304a904d7c11b0c168))
+
 ## [0.6.0](https://github.com/Seduce0068/openrustbooks/compare/v0.5.0...v0.6.0) (2026-12-20)
 
 
