@@ -1212,7 +1212,9 @@ async def run_checks(cdp: Cdp) -> int:
     # 敵対的 UI 見切れ・スクロール回帰ゲート +9（横画面の本文高さとスクロール、
     # 縦書き冒頭表示・縦ホイール・横スワイプ非暴発、集中モード終了ボタン非重なり、
     # デスクトップ本文高さと目次単一スクロール、モバイルヘッダー内はみ出し）。
-    checker = Checker(expected=303)
+    # Android 共有 / PWA share_target 回帰ゲート +2（share_text クエリ登録とクエリ除去、
+    # openrustbooks:share-url イベントからの本棚遷移と登録）。
+    checker = Checker(expected=305)
     try:
         return await _run_checks(cdp, checker)
     except RuntimeError as exc:
@@ -7192,6 +7194,113 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         ),
         f"(overflows={header_overflows!r})",
     )
+
+    # --- Android 共有 / PWA share_target 回帰ゲート ----------------------------
+    # 合成データのみで、PWA share_target の GET クエリとカスタムイベント経由の
+    # 自動登録・クエリ除去・別画面からの本棚遷移を検証する。
+    await cdp.evaluate("localStorage.clear()")
+    share_query_target = "https://example.invalid/share-query-e2e"
+    share_query_url = (
+        f"http://127.0.0.1:{PORT}/?share_text="
+        "%E5%90%88%E6%88%90%E3%82%BF%E3%82%A4%E3%83%88%E3%83%AB"
+        "%0Ahttps%3A%2F%2Fexample.invalid%2Fshare-query-e2e%E3%80%8D"
+    )
+    await cdp.send("Page.navigate", {"url": share_query_url})
+    share_query_mounted = await wait_until(
+        cdp, "document.querySelector('.home-page') !== null"
+    )
+    share_query_registered = await wait_until(
+        cdp,
+        "(() => {"
+        " const raw = localStorage.getItem('openrustbooks:bookshelf');"
+        " if (!raw) return false;"
+        " try {"
+        "  return JSON.parse(raw).some("
+        f"   (item) => item.sourceUrl === {json.dumps(share_query_target)}"
+        "  );"
+        " } catch (_) { return false; }"
+        "})()",
+        timeout=5,
+    )
+    share_query_state = await cdp.evaluate(
+        "(() => {"
+        " const status = document.querySelector('#bookshelf-status');"
+        " return {"
+        "  pathname: location.pathname,"
+        "  search: location.search,"
+        "  status: status ? status.textContent : '',"
+        "  statusState: status ? status.getAttribute('data-state') : null"
+        " };"
+        "})()"
+    ) or {}
+    checker.check(
+        "PWA の share_text クエリから共有 URL を自動登録しクエリを除去する",
+        share_query_mounted
+        and share_query_registered
+        and isinstance(share_query_state, dict)
+        and share_query_state.get("pathname") == "/"
+        and share_query_state.get("search") == ""
+        and share_query_state.get("statusState") == "ok"
+        and "ブックマーク" in str(share_query_state.get("status", "")),
+        f"(mounted={share_query_mounted}, registered={share_query_registered}, "
+        f"state={share_query_state!r})",
+    )
+
+    await cdp.evaluate("localStorage.clear()")
+    await cdp.send(
+        "Page.navigate",
+        {"url": f"http://127.0.0.1:{PORT}/reader/share-event-e2e"},
+    )
+    share_reader_mounted = await wait_until(
+        cdp, "document.querySelector('.reader-container') !== null"
+    )
+    share_event_target = "https://example.invalid/share-event-e2e"
+    if share_reader_mounted:
+        await cdp.evaluate(
+            "window.dispatchEvent(new CustomEvent('openrustbooks:share-url', {"
+            ' detail: "合成タイトル\\nhttps://example.invalid/share-event-e2e。）"'
+            " }));"
+        )
+    share_event_state = {}
+    share_event_navigated = await wait_until(
+        cdp,
+        "(() => {"
+        " if (location.pathname !== '/') return false;"
+        " const raw = localStorage.getItem('openrustbooks:bookshelf');"
+        " if (!raw) return false;"
+        " try {"
+        "  return JSON.parse(raw).some("
+        f"   (item) => item.sourceUrl === {json.dumps(share_event_target)}"
+        "  );"
+        " } catch (_) { return false; }"
+        "})()",
+        timeout=5,
+    )
+    if share_event_navigated:
+        share_event_state = await cdp.evaluate(
+            "(() => {"
+            " const status = document.querySelector('#bookshelf-status');"
+            " return {"
+            "  pathname: location.pathname,"
+            "  homeFound: document.querySelector('.home-page') !== null,"
+            "  status: status ? status.textContent : '',"
+            "  statusState: status ? status.getAttribute('data-state') : null"
+            " };"
+            "})()"
+        ) or {}
+    checker.check(
+        "openrustbooks:share-url イベントで本棚へ遷移し共有 URL を自動登録する",
+        share_reader_mounted
+        and share_event_navigated
+        and isinstance(share_event_state, dict)
+        and share_event_state.get("pathname") == "/"
+        and share_event_state.get("homeFound") is True
+        and share_event_state.get("statusState") == "ok"
+        and "ブックマーク" in str(share_event_state.get("status", "")),
+        f"(readerMounted={share_reader_mounted}, navigated={share_event_navigated}, "
+        f"state={share_event_state!r})",
+    )
+    await cdp.evaluate("localStorage.clear()")
 
     regression_epub.unlink(missing_ok=True)
 
