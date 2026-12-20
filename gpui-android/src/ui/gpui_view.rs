@@ -1,0 +1,582 @@
+//! GPUI root view for the Android host.
+//!
+//! Matches the public API of `gpui-pre` 0.3.5 / `gpui-pre-mobile` 0.1.0. The
+//! view consumes [`UiSnapshot`] and dispatches [`UiAction`] through the shared
+//! [`AppViewModel`]; JNI-bridge events and the validated safe-area insets are
+//! drained into the same view model.
+
+use crate::mobile::jni_bridge::{BridgeEvent, global_bridge};
+use crate::state::Screen;
+use crate::ui::theme_palette::ThemePalette;
+use crate::ui::view_model::{AppViewModel, UiAction, UiEffect, UiSnapshot};
+use gpui_mobile::gpui::{
+    App, Context, Div, FontWeight, Render, SharedString, Stateful, Task, Window, WindowOptions,
+    div, prelude::*, px, rgb,
+};
+use std::time::Duration;
+
+/// Open the root GPUI window for the Android host.
+pub fn open_root_window(cx: &mut App) -> Result<(), String> {
+    cx.open_window(WindowOptions::default(), |_window, cx| {
+        cx.new(|cx| GpuiAndroidRoot::new(cx))
+    })
+    .map(|_handle| ())
+    .map_err(|error| error.to_string())
+}
+
+struct GpuiAndroidRoot {
+    model: AppViewModel,
+    _bridge_poll_task: Task<()>,
+}
+
+impl GpuiAndroidRoot {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let mut model = AppViewModel::new();
+        let bridge = global_bridge();
+        for event in bridge.drain_events() {
+            apply_bridge_event(&mut model, event);
+        }
+        let poll_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let result = this.update(cx, |root, cx| {
+                    if root.sync_bridge_events() {
+                        cx.notify();
+                    }
+                });
+                if result.is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            model,
+            _bridge_poll_task: poll_task,
+        }
+    }
+
+    fn sync_bridge_events(&mut self) -> bool {
+        let events = global_bridge().drain_events();
+        if events.is_empty() {
+            return false;
+        }
+        for event in events {
+            apply_bridge_event(&mut self.model, event);
+        }
+        true
+    }
+
+    fn handle_action(&mut self, action: UiAction, cx: &mut Context<Self>) {
+        if let Ok(effects) = self.model.dispatch(action) {
+            for effect in effects {
+                match effect {
+                    UiEffect::OpenEpubPicker => open_epub_picker(),
+                    UiEffect::ShowSoftInput => show_soft_input(),
+                    UiEffect::HideSoftInput => hide_soft_input(),
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn apply_bridge_event(model: &mut AppViewModel, event: BridgeEvent) {
+    match event {
+        BridgeEvent::WindowInsets { insets, ime_bottom } => {
+            model.set_window_insets(insets, ime_bottom)
+        }
+        BridgeEvent::ImeHeight(ime_bottom) => model.set_ime_height(ime_bottom),
+        BridgeEvent::SafPicked(document) => model.record_saf_selection(document),
+    }
+}
+
+fn open_epub_picker() {
+    crate::mobile::jni_bridge::open_epub_picker();
+}
+
+fn show_soft_input() {
+    crate::mobile::jni_bridge::show_soft_input();
+}
+
+fn hide_soft_input() {
+    crate::mobile::jni_bridge::hide_soft_input();
+}
+
+impl Render for GpuiAndroidRoot {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_bridge_events();
+        let snapshot = self.model.snapshot();
+        let palette = snapshot.reader.as_ref().map_or_else(
+            || ThemePalette::for_theme(crate::persistence::Theme::Dark),
+            |view| view.palette,
+        );
+        let safe = snapshot.safe_area;
+        let root = div()
+            .id("gpui-android-root")
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(rgb(palette.background))
+            .text_color(rgb(palette.text))
+            .pt(px(safe.root_top as f32))
+            .pb(px(safe.root_bottom as f32))
+            .pl(px(safe.root_left as f32))
+            .pr(px(safe.root_right as f32));
+        match snapshot.screen {
+            Screen::Bookshelf => root.child(render_bookshelf(&snapshot, cx)),
+            Screen::Reader => root.child(render_reader(&snapshot, cx)),
+        }
+    }
+}
+
+fn action_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    palette: ThemePalette,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(12.))
+        .py(px(8.))
+        .rounded_lg()
+        .bg(rgb(palette.surface))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .cursor_pointer()
+        .text_color(rgb(palette.text))
+        .child(label.into())
+}
+
+fn render_bookshelf(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Div {
+    let palette = ThemePalette::for_theme(crate::persistence::Theme::Dark);
+    let header = div()
+        .flex()
+        .flex_row()
+        .justify_between()
+        .items_center()
+        .w_full()
+        .gap(px(12.))
+        .child(
+            div()
+                .text_size(px(22.))
+                .font_weight(FontWeight::BOLD)
+                .child(snapshot.bookshelf.title),
+        )
+        .child(
+            action_button(
+                "saf-import-button",
+                snapshot.bookshelf.import_button_label,
+                palette,
+            )
+            .on_click(cx.listener(|root, _, _, cx| {
+                root.handle_action(UiAction::RequestSafImport, cx);
+            })),
+        );
+
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .gap(px(12.))
+        .p(px(16.))
+        .child(header);
+
+    if snapshot.bookshelf.empty {
+        column = column.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(snapshot.bookshelf.empty_title),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(palette.muted_text))
+                        .child(snapshot.bookshelf.empty_hint),
+                ),
+        );
+    } else {
+        let cards: Vec<Div> = snapshot
+            .bookshelf
+            .books
+            .iter()
+            .map(|book| {
+                let book_id = book.id.clone();
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .gap(px(12.))
+                    .p(px(12.))
+                    .rounded_lg()
+                    .bg(rgb(palette.surface))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(book.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(palette.muted_text))
+                                    .child(book.authors.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(palette.muted_text))
+                                    .child(format!(
+                                        "{} / {}%",
+                                        book.position_label, book.progress_percent
+                                    )),
+                            ),
+                    )
+                    .child(
+                        action_button(
+                            SharedString::from(format!("open-book-{}", book.id)),
+                            snapshot.bookshelf.open_button_label,
+                            palette,
+                        )
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            root.handle_action(
+                                UiAction::OpenBook {
+                                    id: book_id.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                    )
+            })
+            .collect();
+        column = column.child(
+            div()
+                .id("bookshelf-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap(px(10.))
+                .overflow_y_scroll()
+                .children(cards),
+        );
+    }
+
+    if let Some(status) = snapshot.status_message.as_ref() {
+        column = column.child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(palette.muted_text))
+                .child(status.clone()),
+        );
+    }
+    if let Some(error) = snapshot.error_message.as_ref() {
+        column = column.child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(palette.accent))
+                .child(error.clone()),
+        );
+    }
+    column
+}
+
+fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Div {
+    let Some(view) = snapshot.reader.as_ref() else {
+        return div().p(px(16.)).child("リーダーが開かれていません");
+    };
+    let palette = view.palette;
+
+    let top_bar = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .gap(px(8.))
+        .child(
+            action_button("reader-back", view.back_button_label, palette).on_click(cx.listener(
+                |root, _, _, cx| {
+                    root.handle_action(UiAction::ReturnToBookshelf, cx);
+                },
+            )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    action_button("reader-font-decrease", view.decrease_font_label, palette)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.handle_action(UiAction::DecreaseFontSize, cx);
+                        })),
+                )
+                .child(
+                    action_button("reader-font-increase", view.increase_font_label, palette)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.handle_action(UiAction::IncreaseFontSize, cx);
+                        })),
+                )
+                .child(
+                    action_button("reader-theme-cycle", view.cycle_theme_label, palette).on_click(
+                        cx.listener(|root, _, _, cx| {
+                            root.handle_action(UiAction::CycleTheme, cx);
+                        }),
+                    ),
+                ),
+        );
+
+    let title_row = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_size(px(18.))
+                .font_weight(FontWeight::BOLD)
+                .child(view.book_title.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(palette.muted_text))
+                .child(format!(
+                    "{} / {}  テーマ: {}  文字: {:.0}px  進捗: {}%",
+                    view.authors,
+                    view.chapter_title,
+                    view.theme_label,
+                    view.font_size,
+                    view.progress_percent
+                )),
+        );
+
+    let search_bar = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_1()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded_lg()
+                .bg(rgb(palette.surface))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .child(div().flex_1().child(if view.search_query.is_empty() {
+                    SharedString::from(view.search_placeholder)
+                } else {
+                    SharedString::from(view.search_query.clone())
+                }))
+                .child(
+                    action_button("reader-search-focus", view.focus_search_label, palette)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.handle_action(UiAction::FocusSearch, cx);
+                        })),
+                ),
+        )
+        .child(
+            action_button("reader-search-current", view.search_current_label, palette).on_click(
+                cx.listener(|root, _, _, cx| {
+                    root.handle_action(UiAction::SearchCurrentChapter, cx);
+                }),
+            ),
+        )
+        .child(
+            action_button("reader-search-all", view.search_all_label, palette).on_click(
+                cx.listener(|root, _, _, cx| {
+                    root.handle_action(UiAction::SearchAllChapters, cx);
+                }),
+            ),
+        );
+
+    let search_nav = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(13.))
+                .text_color(rgb(palette.muted_text))
+                .child(if let Some(snippet) = view.search_hit_snippet.clone() {
+                    SharedString::from(format!(
+                        "ヒット {}/{}: {}",
+                        view.search_cursor.map_or(0, |cursor| cursor + 1),
+                        view.search_hit_count,
+                        snippet
+                    ))
+                } else if view.search_has_hits {
+                    SharedString::from(format!("検索ヒット: {} 件", view.search_hit_count))
+                } else {
+                    SharedString::from("検索ヒットはありません")
+                }),
+        )
+        .child(
+            action_button("reader-hit-previous", view.previous_hit_label, palette).on_click(
+                cx.listener(|root, _, _, cx| {
+                    root.handle_action(UiAction::PreviousSearchHit, cx);
+                }),
+            ),
+        )
+        .child(
+            action_button("reader-hit-next", view.next_hit_label, palette).on_click(cx.listener(
+                |root, _, _, cx| {
+                    root.handle_action(UiAction::NextSearchHit, cx);
+                },
+            )),
+        )
+        .child(
+            action_button("reader-search-clear", view.clear_search_label, palette).on_click(
+                cx.listener(|root, _, _, cx| {
+                    root.handle_action(UiAction::ClearSearch, cx);
+                }),
+            ),
+        );
+
+    let body = div()
+        .id("reader-body")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .overflow_y_scroll()
+        .p(px(12.))
+        .gap(px(10.))
+        .child(
+            div()
+                .text_size(px(view.font_size))
+                .font_weight(FontWeight::BOLD)
+                .child(view.chapter_title.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(view.font_size))
+                .line_height(px(view.font_size * view.line_height.multiplier()))
+                .whitespace_normal()
+                .child(view.chapter_body.clone()),
+        );
+
+    let toc_cards: Vec<Stateful<Div>> = view
+        .toc
+        .iter()
+        .map(|item| {
+            let index = item.index;
+            action_button(
+                SharedString::from(format!("toc-item-{}", item.index)),
+                item.title.clone(),
+                palette,
+            )
+            .when(item.current, |this| this.bg(rgb(palette.accent)))
+            .on_click(cx.listener(move |root, _, _, cx| {
+                root.handle_action(UiAction::JumpToChapter(index), cx);
+            }))
+        })
+        .collect();
+    let toc = div()
+        .id("reader-toc")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .w_full()
+        .gap(px(8.))
+        .children(toc_cards);
+
+    let chapter_nav = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .gap(px(8.))
+        .child(
+            action_button("reader-previous", view.previous_chapter_label, palette)
+                .when(!view.can_go_previous, |this| {
+                    this.bg(rgb(palette.surface))
+                        .text_color(rgb(palette.muted_text))
+                })
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.handle_action(UiAction::PreviousChapter, cx);
+                })),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(palette.muted_text))
+                .child(view.position_label.clone()),
+        )
+        .child(
+            action_button("reader-next", view.next_chapter_label, palette)
+                .when(!view.can_go_next, |this| {
+                    this.bg(rgb(palette.surface))
+                        .text_color(rgb(palette.muted_text))
+                })
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.handle_action(UiAction::NextChapter, cx);
+                })),
+        );
+
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .gap(px(10.))
+        .p(px(12.))
+        .child(top_bar)
+        .child(title_row)
+        .child(toc)
+        .child(search_bar)
+        .child(search_nav)
+        .child(body)
+        .child(chapter_nav);
+    if let Some(status) = snapshot.status_message.as_ref() {
+        column = column.child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(palette.muted_text))
+                .child(status.clone()),
+        );
+    }
+    if let Some(error) = snapshot.error_message.as_ref() {
+        column = column.child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(palette.accent))
+                .child(error.clone()),
+        );
+    }
+    column
+}
