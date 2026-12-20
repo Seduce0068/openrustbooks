@@ -1,14 +1,18 @@
 # Changelog
 
-## [0.6.2](https://github.com/Seduce0068/openrustbooks/compare/v0.6.1...v0.6.2) (2026-12-20)
+## [0.7.0](https://github.com/Seduce0068/openrustbooks/compare/v0.6.2...v0.7.0) (2026-12-20)
 
+### Features
+
+* **mobile:** support Android share intent and PWA share_target URL registration ([#98](https://github.com/Seduce0068/openrustbooks/issues/98)) ([4593a81](https://github.com/Seduce0068/openrustbooks/commit/4593a8143df23dde0806076e0a478701c3a2a4c4))
+
+## [0.6.2](https://github.com/Seduce0068/openrustbooks/compare/v0.6.1...v0.6.2) (2026-12-20)
 
 ### Bug Fixes
 
 * **web:** fix adversarial UI clipping, landscape layout, and vertical scroll ([#95](https://github.com/Seduce0068/openrustbooks/issues/95)) ([3c0e2bc](https://github.com/Seduce0068/openrustbooks/commit/3c0e2bcab428b1effd5abc554a4def3e69e5aaab))
 
 ## [0.6.1](https://github.com/Seduce0068/openrustbooks/compare/v0.6.0...v0.6.1) (2026-12-20)
-
 
 ### Bug Fixes
 
@@ -17,14 +21,12 @@
 
 ## [0.6.0](https://github.com/Seduce0068/openrustbooks/compare/v0.5.0...v0.6.0) (2026-12-20)
 
-
 ### Features
 
 * **gpui-android:** add M2 bookshelf reader state and mobile host scaffold ([#84](https://github.com/Seduce0068/openrustbooks/issues/84)) ([3fc79a8](https://github.com/Seduce0068/openrustbooks/commit/3fc79a8a6b16795e36cf3f5d42d397efcc8ae2ea))
 * **gpui-android:** add M3 persistence, search, theme, and mobile boundaries ([#87](https://github.com/Seduce0068/openrustbooks/issues/87)) ([9bbed6c](https://github.com/Seduce0068/openrustbooks/commit/9bbed6ca6bd7a5d39950a107d86cbd6c8d16694a))
 * **gpui-android:** add M4 manual APK verification workflow and parallel distribution decision ([#88](https://github.com/Seduce0068/openrustbooks/issues/88)) ([26ec5e6](https://github.com/Seduce0068/openrustbooks/commit/26ec5e687fc67abbf36efc6d7e3df8f21c5d1d5b))
 * **gpui-android:** add prerelease APK workflow for Obtainium ([#91](https://github.com/Seduce0068/openrustbooks/issues/91)) ([b1f0dc1](https://github.com/Seduce0068/openrustbooks/commit/b1f0dc18cb5ca4708e6a47da38e9359f4663556c))
-
 
 ### Bug Fixes
 
@@ -34,14 +36,12 @@
 
 ## [0.5.0](https://github.com/Seduce0068/openrustbooks/compare/v0.4.2...v0.5.0) (2026-12-20)
 
-
 ### Features
 
 * add batch and scheduled novel fetch and manual app update check ([#83](https://github.com/Seduce0068/openrustbooks/issues/83)) ([62d029f](https://github.com/Seduce0068/openrustbooks/commit/62d029f7cae7f606847bc9e5ed280434980ab446))
 * **gpui-android:** add M1 independent workspace scaffold and CI ([#81](https://github.com/Seduce0068/openrustbooks/issues/81)) ([6977523](https://github.com/Seduce0068/openrustbooks/commit/697752327fb29bc6970410f8b6f6aa12fc8566c8))
 
 ## [0.4.2](https://github.com/Seduce0068/openrustbooks/compare/v0.4.1...v0.4.2) (2026-12-20)
-
 
 ### Bug Fixes
 
@@ -51,13 +51,11 @@
 
 ## [0.4.1](https://github.com/Seduce0068/openrustbooks/compare/v0.4.0...v0.4.1) (2026-12-19)
 
-
 ### Bug Fixes
 
 * support WebNovelReader backup ZIP layout and Android bottom insets ([#75](https://github.com/Seduce0068/openrustbooks/issues/75)) ([2495cb2](https://github.com/Seduce0068/openrustbooks/commit/2495cb20d7c37c0e7aca4ba76bf5165f40bfe517))
 
 ## [0.4.0](https://github.com/Seduce0068/openrustbooks/compare/v0.3.0...v0.4.0) (2026-12-19)
-
 
 ### Features
 
@@ -65,13 +63,11 @@
 
 ## [0.3.0](https://github.com/Seduce0068/openrustbooks/compare/v0.2.0...v0.3.0) (2026-12-19)
 
-
 ### Features
 
 * **ai,settings:** add multi-provider AI support and clarify telemetry/update notices ([#65](https://github.com/Seduce0068/openrustbooks/issues/65)) ([65ef3f5](https://github.com/Seduce0068/openrustbooks/commit/65ef3f5f9f41b4cc6d65c4bafa18bf268b79b4be))
 * **core,desktop,web:** add web novel URL fetch, polite rate-limited EPUB3 generation, and update checks ([#69](https://github.com/Seduce0068/openrustbooks/issues/69)) ([58d693d](https://github.com/Seduce0068/openrustbooks/commit/58d693d6ff7bbddc71e947ae32eff2080b24ef15))
 * **web,core:** add bookshelf library, WebNovelReader backup import, and UI modernization ([#68](https://github.com/Seduce0068/openrustbooks/issues/68)) ([47db8b1](https://github.com/Seduce0068/openrustbooks/commit/47db8b16c69a2c1c8408a8988efc35444ab12590))
-
 
 ### Bug Fixes
 
