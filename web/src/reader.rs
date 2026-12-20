@@ -121,17 +121,51 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
                 set_status.set("EPUB を開けませんでした。".to_string());
             }
         }
-    } else if let Some(chapter_count) = crate::storage_bookshelf::load_bookshelf()
+    } else if let Some(shelf_item) = crate::storage_bookshelf::load_bookshelf()
         .into_iter()
-        .find(|item| {
-            item.id == initial_doc_id
-                && (item.chapter_count == 0
-                    || !crate::storage_bookshelf::has_cached_bookshelf_epub(&item.id))
-        })
-        .map(|item| item.chapter_count)
+        .find(|item| item.id == initial_doc_id)
     {
         let ReaderSignals { set_status, .. } = signals;
-        set_status.set(bookshelf_reader_guidance(chapter_count).to_string());
+        if shelf_item.chapter_count == 0 {
+            set_status.set(bookshelf_reader_guidance(0).to_string());
+        } else {
+            let load_epub_file = Rc::clone(&file_handlers.load_epub_file);
+            let filename = shelf_item.filename;
+            let stable_position_key = shelf_item.position_key;
+            let chapter_count = shelf_item.chapter_count;
+            let doc_id_task = initial_doc_id.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                match crate::storage_bookshelf::load_bookshelf_epub(&doc_id_task).await {
+                    Ok(Some(bytes)) if !bytes.is_empty() => {
+                        let name = if filename.trim().is_empty() {
+                            format!("{doc_id_task}.epub")
+                        } else {
+                            filename
+                        };
+                        let parts = js_sys::Array::new();
+                        parts.push(&Uint8Array::from(bytes.as_slice()));
+                        match web_sys::File::new_with_u8_array_sequence(parts.as_ref(), &name) {
+                            Ok(file) => load_epub_file(ReaderFileInput {
+                                file,
+                                stable_position_key: Some(stable_position_key),
+                            }),
+                            Err(_) => {
+                                set_status.set("EPUB を開けませんでした。".to_string());
+                            }
+                        }
+                    }
+                    Ok(_) => {
+                        set_status.set(bookshelf_reader_guidance(chapter_count).to_string());
+                    }
+                    Err(err) => {
+                        set_status.set(format!(
+                            "{} リーダー画面で EPUB ファイルを選択してください。",
+                            err.user_message()
+                        ));
+                    }
+                }
+            });
+        }
     }
 
     let navigation = build_navigation_handlers(&runtime, &signals, Rc::clone(&history.navigate_to));

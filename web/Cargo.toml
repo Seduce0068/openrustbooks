@@ -41,7 +41,9 @@ web-sys = { version = "0.3", features = [
     "Request", "Response", "Headers", "FormData",
     "UrlSearchParams",
     "XmlHttpRequest", "WebSocket", "MessageEvent", "CloseEvent",
-    "ErrorEvent", "ProgressEvent"
+    "ErrorEvent", "ProgressEvent",
+    "IdbFactory", "IdbDatabase", "IdbOpenDbRequest", "IdbRequest",
+    "IdbTransaction", "IdbObjectStore", "IdbTransactionMode", "DomException"
 ] }
 console_error_panic_hook = "0.1"
 tracing = { workspace = true }

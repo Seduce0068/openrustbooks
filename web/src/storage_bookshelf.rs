@@ -1,6 +1,8 @@
 //! Bookshelf (library) metadata persistence, filtering, sorting, and in-memory EPUB cache.
 
 #[cfg(target_arch = "wasm32")]
+use crate::epub_store::EpubPersistenceError;
+#[cfg(target_arch = "wasm32")]
 use crate::errors::{SaveErrorTarget, report_save_failure};
 #[cfg(target_arch = "wasm32")]
 use crate::storage::{POSITION_KEY_PREFIX, SavedPosition, now_millis};
@@ -875,6 +877,12 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static PERSISTED_EPUB_IDS: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
 /// インポート済み・閲覧済みの EPUB バイト列をセッション内メモリへ保持する（下限 64 MiB・取り込み上限連動）。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn cache_bookshelf_epub(id: &str, filename: String, bytes: Vec<u8>) {
@@ -915,6 +923,73 @@ pub(crate) fn remove_cached_bookshelf_epub(id: &str) {
     BOOKSHELF_EPUB_CACHE.with(|cache| {
         cache.borrow_mut().remove(id);
     });
+}
+
+/// メモリキャッシュまたは IndexedDB 永続化のいずれかで EPUB を開けるか返す。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn has_bookshelf_epub_available(id: &str) -> bool {
+    has_cached_bookshelf_epub(id) || PERSISTED_EPUB_IDS.with(|ids| ids.borrow().contains(id))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn mark_persisted_bookshelf_epub_id(id: &str) {
+    PERSISTED_EPUB_IDS.with(|ids| {
+        ids.borrow_mut().insert(id.to_string());
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn unmark_persisted_bookshelf_epub_id(id: &str) {
+    PERSISTED_EPUB_IDS.with(|ids| {
+        ids.borrow_mut().remove(id);
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn replace_persisted_bookshelf_epub_ids(ids: Vec<String>) {
+    PERSISTED_EPUB_IDS.with(|current| {
+        *current.borrow_mut() = ids.into_iter().collect();
+    });
+}
+
+/// EPUB バイト列を IndexedDB へ永続化する（成功時は永続化済み ID としても記録する）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn persist_bookshelf_epub(
+    id: &str,
+    bytes: &[u8],
+) -> Result<(), EpubPersistenceError> {
+    crate::epub_store::put_epub(id, bytes).await?;
+    mark_persisted_bookshelf_epub_id(id);
+    Ok(())
+}
+
+/// メモリキャッシュを優先し、無ければ IndexedDB から EPUB バイト列を復元する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn load_bookshelf_epub(id: &str) -> Result<Option<Vec<u8>>, EpubPersistenceError> {
+    if let Some((_, bytes)) = get_cached_bookshelf_epub(id) {
+        return Ok(Some(bytes));
+    }
+    let bytes = crate::epub_store::get_epub(id).await?;
+    if bytes.is_some() {
+        mark_persisted_bookshelf_epub_id(id);
+    } else {
+        unmark_persisted_bookshelf_epub_id(id);
+    }
+    Ok(bytes)
+}
+
+/// IndexedDB から EPUB バイト列を削除する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn delete_bookshelf_epub(id: &str) -> Result<(), EpubPersistenceError> {
+    unmark_persisted_bookshelf_epub_id(id);
+    crate::epub_store::delete_epub(id).await
+}
+
+/// IndexedDB に永続化済みの EPUB キー一覧を取得する。
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn load_persisted_bookshelf_epub_ids() -> Result<Vec<String>, EpubPersistenceError>
+{
+    crate::epub_store::get_all_keys().await
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -968,6 +1043,12 @@ pub(crate) fn has_cached_bookshelf_epub(_id: &str) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 pub(crate) fn remove_cached_bookshelf_epub(_id: &str) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn has_bookshelf_epub_available(_id: &str) -> bool {
+    false
+}
 
 #[cfg(test)]
 mod tests {

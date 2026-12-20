@@ -14,6 +14,8 @@ mod bookshelf;
 mod config;
 mod converter;
 mod editor;
+#[cfg(any(target_arch = "wasm32", test))]
+mod epub_store;
 mod errors;
 mod file_tree;
 mod pages;
