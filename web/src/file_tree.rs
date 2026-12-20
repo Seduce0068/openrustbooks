@@ -34,6 +34,20 @@ pub(crate) fn file_tree_error_status_message() -> &'static str {
     FILE_TREE_LOAD_ERROR_MESSAGE
 }
 
+/// ホーム下部の文書ブラウザの読み込み状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileTreeLoadState {
+    Idle,
+    Loading,
+    Loaded,
+    Failed,
+}
+
+/// 文書ブラウザは接続済みデスクトップで一覧取得に成功した場合のみ表示する。
+pub(crate) fn document_browser_visible(is_desktop: bool, state: FileTreeLoadState) -> bool {
+    is_desktop && state == FileTreeLoadState::Loaded
+}
+
 /// read_directory の引数を一箇所で組み立てる（path は既定 root の空文字固定）。
 pub(crate) fn file_tree_request() -> serde_json::Value {
     serde_json::json!({
@@ -118,52 +132,71 @@ pub(crate) async fn fetch_document_content(id: &str) -> Result<String, CommandEr
     serde_wasm_bindgen::from_value(value).map_err(|_| internal_error())
 }
 
-/// File tree component
-///
-/// `read_directory` の実 IPC 結果を mirror 経由で受け取り、`name` と
-/// `is_dir` だけを DOM へ表示する。取得失敗時は固定文言を status へ出し、
-/// 従来のプレースホルダへ戻す（生 path / path 由来 id は出さない）。
+/// 文書ブラウザ（デスクトップ接続時のみ表示）。
 #[component]
-pub(crate) fn FileTree() -> impl IntoView {
-    let navigate = use_navigate();
+pub(crate) fn DocumentBrowser() -> impl IntoView {
+    let is_desktop = is_desktop_runtime();
     let entries = RwSignal::new(Vec::<FileEntryView>::new());
-    let failed = RwSignal::new(false);
     let status = RwSignal::new(String::new());
-    // open 実行中の連続クリックを抑止し、古い非同期結果が新しい遷移を
-    // 上書きしないよう世代で無効化する。
-    let opening = RwSignal::new(false);
-    let open_generation = RwSignal::new(0_u32);
+    let load_state = RwSignal::new(if is_desktop {
+        FileTreeLoadState::Loading
+    } else {
+        FileTreeLoadState::Idle
+    });
 
-    // Leptos 0.8 に on_mount は無いため、Effect::new（初回のみ実行）で代替する。
     Effect::new(move |_| {
+        if !is_desktop {
+            load_state.set(FileTreeLoadState::Idle);
+            return;
+        }
         wasm_bindgen_futures::spawn_local(async move {
             match fetch_file_entries().await {
                 Ok(list) => {
                     entries.set(list);
-                    failed.set(false);
                     status.set(String::new());
+                    load_state.set(FileTreeLoadState::Loaded);
                 }
                 Err(_) => {
-                    // error.code / message は保持せず、固定文言だけを出す。
                     entries.set(Vec::new());
-                    failed.set(true);
                     status.set(file_tree_error_status_message().to_string());
+                    load_state.set(FileTreeLoadState::Failed);
                 }
             }
         });
     });
 
     view! {
+        <Show when=move || document_browser_visible(is_desktop, load_state.get())>
+            <section class="document-browser">
+                <h2>"文書"</h2>
+                <div class="file-tree">
+                    <FileTree entries=entries status=status/>
+                </div>
+            </section>
+        </Show>
+    }
+}
+
+/// File tree component
+///
+/// `read_directory` の実 IPC 結果を mirror 経由で受け取り、`name` と
+/// `is_dir` だけを DOM へ表示する（生 path / path 由来 id は出さない）。
+#[component]
+pub(crate) fn FileTree(
+    entries: RwSignal<Vec<FileEntryView>>,
+    status: RwSignal<String>,
+) -> impl IntoView {
+    let navigate = use_navigate();
+    // open 実行中の連続クリックを抑止し、古い非同期結果が新しい遷移を
+    // 上書きしないよう世代で無効化する。
+    let opening = RwSignal::new(false);
+    let open_generation = RwSignal::new(0_u32);
+
+    view! {
         <div class="file-tree-view">
             <ul class="file-tree-entries">
                 {move || {
-                    let items: Vec<AnyView> = if failed.get() {
-                        vec![view! {
-                            <li class="file-tree-placeholder">"ファイル一覧は未接続です"</li>
-                        }
-                        .into_view()
-                        .into_any()]
-                    } else if entries.get().is_empty() {
+                    let items: Vec<AnyView> = if entries.get().is_empty() {
                         vec![view! {
                             <li class="file-tree-placeholder">"ファイル一覧は空です"</li>
                         }
@@ -255,8 +288,9 @@ pub(crate) fn FileTree() -> impl IntoView {
 #[cfg(test)]
 mod file_tree_view_tests {
     use super::{
-        FileEntryView, OpenedDocumentView, file_tree_error_status_message, file_tree_logical_key,
-        file_tree_request, is_uuid_id, join_logical_names,
+        FileEntryView, FileTreeLoadState, OpenedDocumentView, document_browser_visible,
+        file_tree_error_status_message, file_tree_logical_key, file_tree_request, is_uuid_id,
+        join_logical_names,
     };
 
     fn sample_json() -> serde_json::Value {
@@ -308,6 +342,15 @@ mod file_tree_view_tests {
             file_tree_error_status_message(),
             "ファイル一覧を取得できませんでした"
         );
+    }
+
+    #[test]
+    fn document_browser_only_visible_for_loaded_desktop() {
+        assert!(document_browser_visible(true, FileTreeLoadState::Loaded));
+        assert!(!document_browser_visible(true, FileTreeLoadState::Loading));
+        assert!(!document_browser_visible(true, FileTreeLoadState::Failed));
+        assert!(!document_browser_visible(true, FileTreeLoadState::Idle));
+        assert!(!document_browser_visible(false, FileTreeLoadState::Loaded));
     }
 
     #[test]

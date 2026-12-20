@@ -24,6 +24,8 @@ use crate::reader_interaction::{build_interaction_handlers, build_navigation_han
 #[cfg(target_arch = "wasm32")]
 use crate::reader_load::{ReaderFileInput, build_file_handlers, build_render_chapter};
 #[cfg(target_arch = "wasm32")]
+use crate::reader_progress::{capture_reader_scroll_snapshot, restore_reader_scroll_snapshot};
+#[cfg(target_arch = "wasm32")]
 use crate::reader_settings::toggled_reader_focus_mode;
 #[cfg(target_arch = "wasm32")]
 use crate::reader_setup::init_reader_effects;
@@ -92,7 +94,11 @@ pub(crate) fn Reader(doc_id: Signal<String>) -> impl IntoView {
             ..
         } = signals;
         Rc::new(move || {
+            let scroll_snapshot = capture_reader_scroll_snapshot();
             set_focus_mode.set(toggled_reader_focus_mode(focus_mode.get_untracked()));
+            if let Some(snapshot) = scroll_snapshot {
+                restore_reader_scroll_snapshot(snapshot);
+            }
         })
     };
 

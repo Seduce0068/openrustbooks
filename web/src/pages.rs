@@ -4,7 +4,7 @@
 use crate::bookshelf::Bookshelf;
 use crate::converter::WebNovelConverter;
 use crate::editor::{Editor, is_placeholder_doc_id};
-use crate::file_tree::{FileTree, is_uuid_id};
+use crate::file_tree::{DocumentBrowser, is_uuid_id};
 use crate::reader::Reader;
 use crate::settings::SettingsForm;
 use leptos::prelude::*;
@@ -110,38 +110,7 @@ pub(crate) fn HomePage() -> impl IntoView {
                 <InstallAppButton/>
                 <Bookshelf/>
                 <WebNovelConverter/>
-                <section class="document-browser">
-                    <h2>"文書"</h2>
-                    <div class="toolbar">
-                        <button
-                            class="btn btn-primary"
-                            disabled=true
-                            title="新規ファイル（この初版では利用できません）"
-                            aria-label="新規ファイル（この初版では利用できません）"
-                        >
-                            "新規ファイル"
-                        </button>
-                        <button
-                            class="btn btn-secondary"
-                            disabled=true
-                            title="フォルダーを開く（この初版では利用できません）"
-                            aria-label="フォルダーを開く（この初版では利用できません）"
-                        >
-                            "フォルダーを開く"
-                        </button>
-                        <button
-                            class="btn btn-secondary"
-                            disabled=true
-                            title="ファイルを開く（この初版では利用できません）"
-                            aria-label="ファイルを開く（この初版では利用できません）"
-                        >
-                            "ファイルを開く"
-                        </button>
-                    </div>
-                    <div class="file-tree">
-                        <FileTree/>
-                    </div>
-                </section>
+                <DocumentBrowser/>
             </main>
         </div>
     }

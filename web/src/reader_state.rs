@@ -79,6 +79,8 @@ pub(crate) struct ReaderSignals {
     pub(crate) set_vertical: WriteSignal<bool>,
     pub(crate) continuous_scroll: ReadSignal<bool>,
     pub(crate) set_continuous_scroll: WriteSignal<bool>,
+    pub(crate) tap_zones_enabled: ReadSignal<bool>,
+    pub(crate) set_tap_zones_enabled: WriteSignal<bool>,
     pub(crate) toc_open: ReadSignal<bool>,
     pub(crate) set_toc_open: WriteSignal<bool>,
     pub(crate) search_query: ReadSignal<String>,
@@ -132,6 +134,7 @@ impl ReaderSignals {
         let focus_mode = signal(false);
         let vertical = signal(initial_settings.vertical);
         let continuous_scroll = signal(initial_settings.continuous_scroll);
+        let tap_zones_enabled = signal(initial_settings.tap_zones_enabled);
         let toc_open = signal(false);
         let search_query = signal(String::new());
         let search_total = signal(0_usize);
@@ -210,6 +213,8 @@ impl ReaderSignals {
             set_vertical: vertical.1,
             continuous_scroll: continuous_scroll.0,
             set_continuous_scroll: continuous_scroll.1,
+            tap_zones_enabled: tap_zones_enabled.0,
+            set_tap_zones_enabled: tap_zones_enabled.1,
             toc_open: toc_open.0,
             set_toc_open: toc_open.1,
             search_query: search_query.0,
