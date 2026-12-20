@@ -2790,6 +2790,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn extract_toc_pagination_urls_only_keeps_same_work_page_links() {
         let base = Url::parse("https://ncode.syosetu.com/n0000aa/").unwrap();
@@ -2812,6 +2813,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn toc_page_without_body_markers_is_detected() {
         assert!(looks_like_toc_page_without_body(
