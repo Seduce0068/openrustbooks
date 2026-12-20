@@ -6416,6 +6416,8 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         for href, text in menu_expected_links
     )
     menu_opened = False
+    menu_open_layout = {}
+    menu_links_rendered = False
     menu_close_button_closed = False
     menu_overlay_closed = False
     menu_escape_closed = False
@@ -6426,6 +6428,37 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
             "document.querySelector('#mobile-menu-toggle')?.getAttribute('aria-expanded') === 'true'"
             " && getComputedStyle(document.querySelector('#mobile-nav-drawer')).visibility === 'visible'",
             timeout=3,
+        )
+        menu_open_layout = await cdp.evaluate("""(() => {
+            const nav = document.querySelector('#mobile-nav-drawer .mobile-nav-links');
+            if (!nav) return null;
+            return {
+                display: getComputedStyle(nav).display,
+                links: Array.from(nav.querySelectorAll('a')).map((a) => {
+                    const rect = a.getBoundingClientRect();
+                    return {
+                        href: a.getAttribute('href'),
+                        text: a.textContent.trim(),
+                        width: rect.width,
+                        height: rect.height,
+                    };
+                }),
+            };
+        })()""") or {}
+        menu_links_rendered = (
+            isinstance(menu_open_layout, dict)
+            and menu_open_layout.get("display") not in (None, "none")
+            and all(
+                any(
+                    isinstance(link, dict)
+                    and link.get("href") == href
+                    and link.get("text") == text
+                    and (link.get("width") or 0) > 0
+                    and (link.get("height") or 0) > 0
+                    for link in (menu_open_layout.get("links") or [])
+                )
+                for href, text in menu_expected_links
+            )
         )
         await cdp.evaluate("document.querySelector('#mobile-menu-close')?.click()")
         menu_close_button_closed = await wait_until(
@@ -6470,10 +6503,12 @@ async def _run_checks(cdp: Cdp, checker: Checker) -> int:
         and mobile_menu_initial.get("drawerVisible") is False
         and menu_links_ok
         and menu_opened
+        and menu_links_rendered
         and menu_close_button_closed
         and menu_overlay_closed
         and menu_escape_closed,
         f"(initial={mobile_menu_initial!r}, linksOk={menu_links_ok},"
+        f" openLayout={menu_open_layout!r}, linksRendered={menu_links_rendered},"
         f" opened={menu_opened}, close={menu_close_button_closed},"
         f" overlay={menu_overlay_closed}, escape={menu_escape_closed})",
     )
