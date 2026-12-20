@@ -20,6 +20,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 openrustbooks-core = { path = "../core", features = [] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+reqwest = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "fs", "io-util", "process"] }
 directories = { workspace = true }
 log = "0.4"

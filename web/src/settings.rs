@@ -86,6 +86,12 @@ pub(crate) fn SettingsForm() -> impl IntoView {
     let revision = RwSignal::new(0u64);
     let max_tokens_error = RwSignal::new(String::new());
     let timeout_error = RwSignal::new(String::new());
+    let app_update_checking = RwSignal::new(false);
+    let app_update_status = RwSignal::new(String::new());
+    let app_update_release_url = RwSignal::new(Option::<String>::None);
+    let app_update_apk_url = RwSignal::new(Option::<String>::None);
+    let app_update_browser_guide = RwSignal::new(false);
+    let app_update_browser_only = !crate::app_update::is_tauri_runtime();
 
     // Leptos 0.8 に on_mount は無いため、Effect::new（初回のみ実行）で代替する。
     Effect::new(move |_| {
@@ -222,7 +228,67 @@ pub(crate) fn SettingsForm() -> impl IntoView {
                 // check_updates は editable トグルを置かず固定文言で正直に表示する。
                 // 値は DTO 往復のため view に残すが、desktop の merge_secrets() が
                 // 現在値を復元し JS 側の変更を無視する（ADR-0277）。
-                <p class="settings-notice">"更新: GitHub Releases で配布（Android は Obtainium 対応／アプリ内自動更新は未実装）"</p>
+                <p class="settings-notice">"更新: GitHub Releases で配布（Android は Obtainium 対応／アプリ内自動更新は未実装。手動でのアップデート確認は下のボタンから行えます）"</p>
+                <button
+                    id="settings-app-update-check"
+                    type="button"
+                    class="btn btn-secondary"
+                    disabled=move || app_update_checking.get()
+                    on:click=move |_| {
+                        crate::app_update::start_app_update_check(
+                            app_update_checking,
+                            app_update_status,
+                            app_update_release_url,
+                            app_update_apk_url,
+                            app_update_browser_guide,
+                        );
+                    }
+                >
+                    {move || if app_update_checking.get() { "確認中…" } else { "アップデートを確認" }}
+                </button>
+                <p
+                    id="settings-app-update-status"
+                    class="settings-notice"
+                    role="status"
+                    aria-live="polite"
+                    data-browser-guide=move || if app_update_browser_guide.get() { "true" } else { "false" }
+                >
+                    {move || app_update_status.get()}
+                </p>
+                <Show when=move || app_update_browser_only>
+                    <p class="settings-notice">"ブラウザ単独環境ではアプリ内のアップデート確認は利用できません。GitHub Releases ページで最新版を確認してください。"</p>
+                    <p>
+                        <a
+                            href=crate::app_update::GITHUB_RELEASES_URL
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            "GitHub Releases ページを開く"
+                        </a>
+                    </p>
+                </Show>
+                <Show when=move || !app_update_browser_only && app_update_release_url.get().is_some()>
+                    <p>
+                        <a
+                            href=move || app_update_release_url.get().unwrap_or_default()
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            "GitHub Releases ページを開く"
+                        </a>
+                    </p>
+                </Show>
+                <Show when=move || app_update_apk_url.get().is_some()>
+                    <p>
+                        <a
+                            href=move || app_update_apk_url.get().unwrap_or_default()
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            "Android APK をダウンロード"
+                        </a>
+                    </p>
+                </Show>
             </section>
             <section>
                 <h3>"AI 設定"</h3>

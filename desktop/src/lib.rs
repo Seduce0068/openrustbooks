@@ -182,6 +182,8 @@ pub fn try_run() -> tauri::Result<()> {
             // Web novel commands
             commands::web_novel::fetch_web_novel_from_url,
             commands::web_novel::check_web_novel_updates,
+            // App update command
+            commands::app_update::check_app_update,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

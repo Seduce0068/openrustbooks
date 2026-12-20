@@ -10,6 +10,7 @@ use openrustbooks_core::init;
 use wasm_bindgen::prelude::*;
 
 mod ai;
+mod app_update;
 mod bookshelf;
 mod config;
 mod converter;
@@ -50,6 +51,7 @@ mod storage_history;
 mod storage_import_validation;
 #[cfg(test)]
 mod storage_tests;
+mod web_novel_schedule;
 
 use pages::{AboutPage, EditorPage, HomePage, ReaderPage, SettingsPage};
 
