@@ -1331,7 +1331,7 @@ fn extract_all_elements_by_attr(html: &str, attr_name: &str, token: &str) -> Vec
     elements
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn contains_element_attr_token(html: &str, attr_name: &str, token: &str) -> bool {
     let bytes = html.as_bytes();
     let mut cursor = 0;
@@ -1550,7 +1550,7 @@ const EPISODE_BODY_ATTRS: [(&str, &str); 5] = [
 ];
 
 /// 目次ページの特徴（目次コンテナあり・本文コンテナなし）を判定する。
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn looks_like_toc_page_without_body(html: &str) -> bool {
     let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
     let has_toc = TOC_CONTAINER_ATTRS
@@ -1563,7 +1563,7 @@ fn looks_like_toc_page_without_body(html: &str) -> bool {
 }
 
 /// 同一作品パスの `?p=2` 以降の目次ページネーション URL を page 番号順で抽出する。
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn extract_toc_pagination_urls(base_url: &Url, html: &str) -> Vec<Url> {
     let cleaned = strip_html_comments(&strip_tag_block(&strip_tag_block(html, "script"), "style"));
     let mut pages = Vec::new();
