@@ -134,6 +134,26 @@ impl Shelf {
         book.last_viewed_at = Some(SystemTime::now());
         Ok(())
     }
+
+    /// Restore a persisted chapter position without altering the saved time.
+    pub fn restore_chapter_position(
+        &mut self,
+        id: &DocumentId,
+        index: usize,
+        last_viewed_at: Option<SystemTime>,
+    ) -> CoreResult<()> {
+        let book = self
+            .books
+            .iter_mut()
+            .find(|book| &book.id == id)
+            .ok_or_else(|| CoreError::DocumentNotFound(id.as_str().to_string()))?;
+        if index >= book.chapter_count {
+            return Err(CoreError::validation("章 index が範囲外です"));
+        }
+        book.chapter_index = index;
+        book.last_viewed_at = last_viewed_at;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -188,5 +208,24 @@ mod tests {
         assert_eq!(shelf.len(), 1);
         assert!(shelf.remove(&book_id));
         assert!(shelf.is_empty());
+    }
+
+    #[test]
+    fn shelf_restores_chapter_position_without_touching_time_on_invalid_index() {
+        let mut shelf = Shelf::new();
+        let book_id = id("shelf-book-restore");
+        shelf
+            .import_epub(book_id.clone(), &sample_epub_bytes())
+            .expect("sample EPUB should import");
+        let saved_time = SystemTime::UNIX_EPOCH;
+        shelf
+            .restore_chapter_position(&book_id, 1, Some(saved_time))
+            .expect("saved chapter should restore");
+        let book = shelf.get(&book_id).expect("book should exist");
+        assert_eq!(book.chapter_index, 1);
+        assert_eq!(book.last_viewed_at, Some(saved_time));
+
+        assert!(shelf.restore_chapter_position(&book_id, 2, None).is_err());
+        assert_eq!(shelf.get(&book_id).unwrap().chapter_index, 1);
     }
 }

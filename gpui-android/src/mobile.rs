@@ -1,19 +1,32 @@
-//! Adapter boundary for the M2 GPUI Android host integration.
+//! Adapter boundary for the GPUI Android host integration.
 //!
 //! The `mobile` feature enables `gpui-pre-mobile` only on Android targets.
 //! Host CI builds and tests the adapter contract without Android SDK/NDK or
 //! experimental GPUI snapshots, while `src/mobile/pre_mobile.rs` owns the
 //! target-specific connection and `src/mobile/entry.rs` provides the
 //! `android_main` entry point.
+//!
+//! M3 adds two host-testable Android system boundaries:
+//! - [`insets`]: Android 15+ edge-to-edge [`WindowInsets`] validation and
+//!   safe-area content sizing.
+//! - [`saf`]: SAF document picker result validation (content URI, extension,
+//!   size ceiling, and path traversal rejection).
 
 use crate::{ANDROID_NATIVE_LIBRARY, ANDROID_PACKAGE_ID};
 use std::fmt;
 
 pub mod entry;
+pub mod insets;
 pub mod pre_mobile;
+pub mod saf;
 
 pub use entry::android_main;
+pub use insets::{InsetsError, RawWindowInsets, SafeAreaPadding, ViewportSize, WindowInsets};
 pub use pre_mobile::GpuiPreMobileAdapter;
+pub use saf::{
+    ALLOWED_DOCUMENT_EXTENSIONS, MAX_SAF_DOCUMENT_BYTES, SafDocumentSelection, SafError,
+    ValidatedSafDocument, validate_saf_byte_len, validate_saf_selection,
+};
 
 /// Android API level supported by the chosen mobile platform candidate.
 pub const ANDROID_MIN_API_LEVEL: u32 = 26;

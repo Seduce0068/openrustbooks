@@ -1,4 +1,4 @@
-//! GPUI Android M2 host scaffold for openrustbooks.
+//! GPUI Android M3 host library for openrustbooks.
 //!
 //! This crate is a standalone workspace so it can evolve in parallel with the
 //! Tauri 2 Android app (`com.openrustbooks.app`) under the distinct package ID
@@ -7,6 +7,7 @@
 //! See ADR-0372 for the M1-M4 plan.
 
 pub mod book;
+pub mod persistence;
 pub mod reader;
 pub mod shelf;
 pub mod state;
@@ -15,7 +16,11 @@ pub mod state;
 pub mod mobile;
 
 pub use book::{BookSummary, TocSummary, summarize_epub};
-pub use reader::{AndroidReaderSession, ReaderChapter, progress_percent_for};
+pub use persistence::{
+    LineHeight, PersistedState, PersistenceError, ReaderSettings, ReadingPosition, Theme,
+    WidthPreset, load_state_from_path, save_state_to_path,
+};
+pub use reader::{AndroidReaderSession, ReaderChapter, SearchHit, progress_percent_for};
 pub use shelf::{Shelf, ShelfBook};
 pub use state::{AppState, Screen};
 
