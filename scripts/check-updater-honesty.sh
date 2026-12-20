@@ -115,7 +115,27 @@ if web_rs is not None:
         )
 
 # --- desktop/src/commands/config.rs: 現在値復元が残っている ----------------------
-config_rs = read_text("desktop/src/commands/config.rs")
+def read_module_sources(rel: str) -> str | None:
+    target = root / rel
+    if target.is_file():
+        return read_text(rel)
+    if rel.endswith(".rs"):
+        mod_dir = root / rel[:-3]
+        if mod_dir.is_dir():
+            paths = sorted(mod_dir.rglob("*.rs"), key=lambda path: path.as_posix())
+            if not paths:
+                errors.append(f"{rel[:-3]} 配下に .rs ファイルがありません")
+                return None
+            chunks: list[str] = []
+            for path in paths:
+                text = read_text(path.relative_to(root).as_posix())
+                if text is not None:
+                    chunks.append(text)
+            return "\n".join(chunks)
+    return read_text(rel)
+
+
+config_rs = read_module_sources("desktop/src/commands/config.rs")
 if config_rs is not None:
     restore = "merged.general.check_updates = current.general.check_updates;"
     if restore not in config_rs:

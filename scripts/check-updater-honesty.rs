@@ -368,7 +368,27 @@ fn main() -> ExitCode {
 
     // --- desktop/src/commands/config.rs ---
     let config_path = root.join("desktop/src/commands/config.rs");
-    if let Some(config_rs) = read_text(&config_path) {
+    let config_dir = root.join("desktop/src/commands/config");
+    let config_rs = if config_path.is_file() {
+        read_text(&config_path)
+    } else if config_dir.is_dir() {
+        let mut paths = Vec::new();
+        if collect_rs_files(&config_dir, &mut paths).is_ok() && !paths.is_empty() {
+            paths.sort();
+            let mut chunks = Vec::new();
+            for path in paths {
+                if let Some(text) = read_text(&path) {
+                    chunks.push(text);
+                }
+            }
+            Some(chunks.join("\n"))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(config_rs) = config_rs {
         let restore = "merged.general.check_updates = current.general.check_updates;";
         if !config_rs.contains(restore) {
             errors.push("desktop/src/commands/config.rs に check_updates の現在値復元がありません".to_string());
