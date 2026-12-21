@@ -75,6 +75,8 @@ jobs:
         run_rs_gate check-updater-honesty
         run_rs_gate check-capability-scope
         run_rs_gate check-config-dto-contract
+        run_rs_gate patch-android-insets --self-test
+        run_rs_gate patch-android-share-intent --self-test
         cargo check -p openrustbooks-core --target wasm32-unknown-unknown --locked
         cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked
         run_rs_gate ci-wasm-test
