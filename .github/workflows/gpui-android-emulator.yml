@@ -177,10 +177,20 @@ jobs:
           out="$RUNNER_TEMP/emulator-smoke"
           mkdir -p "$out"
 
-          echo "no" | avdmanager create avd \
+          export ANDROID_AVD_HOME="$out/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd \
             -n orb_smoke \
             -k "system-images;android-35;google_apis;x86_64" \
-            --force
+            --device "pixel_6" \
+            -p "$ANDROID_AVD_HOME/orb_smoke.avd" \
+            --force </dev/null
+          if [[ ! -f "$ANDROID_AVD_HOME/orb_smoke.ini" ]]; then
+            echo "ERROR: AVD ini が生成されませんでした: $ANDROID_AVD_HOME" >&2
+            ls -la "$ANDROID_AVD_HOME" "$HOME/.android/avd" 2>&1 || true
+            exit 1
+          fi
+          emulator -list-avds
 
           emulator -avd orb_smoke \
             -no-window -no-audio -no-boot-anim \
@@ -191,6 +201,12 @@ jobs:
           emu_pid=$!
           echo "EMU_PID=$emu_pid" >> "$GITHUB_ENV"
 
+          sleep 3
+          if ! kill -0 "$emu_pid" 2>/dev/null; then
+            echo "ERROR: emulator が直後に終了しました" >&2
+            tail -n 80 "$out/emulator.log" >&2 || true
+            exit 1
+          fi
           if ! timeout 120 adb wait-for-device; then
             echo "ERROR: adb wait-for-device タイムアウト (120s)" >&2
             tail -n 80 "$out/emulator.log" >&2 || true
