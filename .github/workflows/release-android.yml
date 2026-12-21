@@ -36,7 +36,7 @@ permissions:
 jobs:
   build:
     name: ビルド・署名・検証
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -300,7 +300,7 @@ jobs:
     name: GitHub Release 公開
     needs: build
     if: ${{ (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) && (github.ref_type == 'tag' || inputs.tag != '') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
