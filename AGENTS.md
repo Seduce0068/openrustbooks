@@ -42,7 +42,7 @@ MSRV 1.100 とネイティブ描画スタックを要求するため**独立 wor
 
 ```bash
 # フル検証（fmt / 静的ゲート / test / clippy / wasm / trunk build / E2E / secrets）
-./scripts/verify.sh
+rust-script scripts/verify.rs  # 互換: ./scripts/verify.sh
 
 # 個別の基本ゲート
 cargo fmt --all -- --check
@@ -53,7 +53,7 @@ cargo check -p openrustbooks-core --target wasm32-unknown-unknown --locked
 cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked
 # gpui/ は独立 workspace のため、ルートの cargo ではなく専用スクリプトで検証する
 # （rustc >= 1.100 が必要。CI は .github/workflows/gpui.yml）。
-bash scripts/verify-gpui.sh
+rust-script scripts/verify-gpui.rs  # 互換: bash scripts/verify-gpui.sh
 ```
 
 CI は `Seduce0068/workflows/rust-gates.yml@v1` に委譲している。`gpui/` だけは

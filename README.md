@@ -150,7 +150,7 @@ openrustbooks/
 ### 前提条件
 
 - Rust 1.95+ (2024 edition)。`parking_lot` / `lock_api` の MSRV に合わせる
-  - 例外: `gpui/` のみ Rust 1.100（MSRV）・専用ワークフロー（`.github/workflows/gpui.yml`）と `scripts/verify-gpui.sh` を使う。
+  - 例外: `gpui/` のみ Rust 1.100（MSRV）・専用ワークフロー（`.github/workflows/gpui.yml`）と `scripts/verify-gpui.rs`（互換: `scripts/verify-gpui.sh`） を使う。
 - Trunk (`cargo install trunk`, または各ディストリビューションのパッケージ)
 - `wasm32-unknown-unknown` ターゲット (`rustup target add wasm32-unknown-unknown`)
 - `wasm-bindgen` CLI (Trunk は通常自動取得する。取得できない環境では
@@ -160,7 +160,7 @@ openrustbooks/
 - Betterleaks 1.10.1: `check-secrets.sh` の secrets ゲートで使用（未導入なら rc=127 で失敗）。
   ローカルは pre-commit（`.pre-commit-config.yaml`、rev `v1.10.1`）を主軸とし、
   `verify.sh` と CI の extra_gates が最終ゲートとして fail-closed で検査する。
-  `bash scripts/install-betterleaks.sh [bin-dir]` で checksums.txt による sha256 検証付きの
+  `rust-script scripts/install-betterleaks.rs [bin-dir]`（互換: `bash scripts/install-betterleaks.sh [bin-dir]`） で checksums.txt による sha256 検証付きの
   pinned 導入が可能（既定 bin-dir は `/tmp/betterleaks-bin`、既存バイナリは上書きしない）。
   CLI は `betterleaks git <repo> --config .betterleaks.toml --redact --verbose` 形式で、Gitleaks の
   `detect --source` とは異なる。pre-commit hook は Go 製のため初回構築時に Go toolchain が必要。
@@ -215,7 +215,7 @@ push（`master`）と pull request では、GitHub Actions が静的ゲート /
 `bash scripts/install-betterleaks.sh "$RUNNER_TEMP/betterleaks-bin"` により
 Betterleaks v1.10.1 を pinned 導入し、`export PATH` 後に `check-secrets.sh` を実行する。
 trunk build / ブラウザ E2E / WDIO / 配布保持は CI には組み込まれておらず、
-ローカルの `./scripts/verify.sh` で実行する（billing 解消後の追加は未実施）。
+ローカルの `rust-script scripts/verify.rs`（互換: `./scripts/verify.sh`）で実行する（billing 解消後の追加は未実施）。
 desktop を含むワークスペース全体を Linux 向けに検証する。
 
 ```bash
@@ -236,13 +236,13 @@ CDP E2E 専用で、WDIO は Tauri WebView を操作するため DISPLAY を要�
 未導入時に 0.13.1 を自動導入し、導入失敗や版不一致の場合だけ wasm-test ゲートが
 fail-closed で失敗する。
 
-`./scripts/verify.sh` で、fmt / 静的ゲート（rumdl featureless・dependency-hygiene・
+`rust-script scripts/verify.rs`（互換: `./scripts/verify.sh`）で、fmt / 静的ゲート（rumdl featureless・dependency-hygiene・
 version・E2E 件数・CSP・Tauri plugin config・updater honesty・capability scope）/
 `cargo check` / `test` / `clippy` / wasm check / wasm-test / audit-db-freshness /
 `cargo audit` / `trunk build --offline --locked` / build-desktop /
 生成 JS グルーを含むパス検査 / E2E / WDIO をまとめて実行できる
 （一時出力先は自動で削除される）。全ゲート成功時だけ成果物を残したい場合は
-`./scripts/verify.sh --dist /home/user/.local/share/openrustbooks-verified/` を指定する。
+`rust-script scripts/verify.rs --dist /home/user/.local/share/openrustbooks-verified/`（互換: `./scripts/verify.sh`） を指定する。
 保持物の確認・SHA256 検証・serve・復旧手順は
 [検証済み配布物の取得・保持・復旧](docs/runbook-verified-build.md) を参照。
 公開 installer / updater / 署名成果物が無い現状と、導入・更新・ロールバック手順は
