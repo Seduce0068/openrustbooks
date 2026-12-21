@@ -66,8 +66,8 @@ jobs:
         # 無引数でも自己検査（repo 内 / 相対 / .. / repo 内 symlink の拒否と
         # manifest 形式の正負）を実行するため、恒真なゲートにはならない。
         run_rs_gate check-distribution-path
-        bash scripts/check-rumdl-featureless.sh
-        bash scripts/check-dependency-hygiene.sh
+        run_rs_gate check-rumdl-featureless
+        run_rs_gate check-dependency-hygiene
         run_rs_gate check-version-consistency
         run_rs_gate check-e2e-count-consistency
         run_rs_gate check-csp-consistency
