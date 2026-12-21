@@ -2,13 +2,11 @@
 
 ## [0.8.0](https://github.com/Seduce0068/openrustbooks/compare/v0.7.0...v0.8.0) (2026-12-21)
 
-
 ### Features
 
 * **gpui-android:** Phase 1 UI shell, ViewModel, and Kotlin Activity/JNI bridge ([#100](https://github.com/Seduce0068/openrustbooks/issues/100)) ([ab1a47d](https://github.com/Seduce0068/openrustbooks/commit/ab1a47d0c548524c986a5098c78e26dd929af3cd))
 * **gpui-android:** Phase 2 web novel import, diff update, and ACTION_SEND share bridge ([#102](https://github.com/Seduce0068/openrustbooks/issues/102)) ([09c32ca](https://github.com/Seduce0068/openrustbooks/commit/09c32ca6f566c1a1d7abf4e08ba0e0557419f3f0))
 * **gpui-android:** Phase 3 bookmarks, reading history, and TTS JNI bridge ([#103](https://github.com/Seduce0068/openrustbooks/issues/103)) ([d598436](https://github.com/Seduce0068/openrustbooks/commit/d59843659223a33788b70e1551d4a45d5b1c0046))
-
 
 ### Bug Fixes
 
