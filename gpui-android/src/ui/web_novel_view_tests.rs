@@ -1,6 +1,6 @@
 use super::view_model::{AppViewModel, UiAction, UiError};
 use crate::state::Screen;
-use crate::web_novel::NovelUrlError;
+use crate::web_novel::{NovelUrlError, WebNovelSessionError};
 
 const BASE: &str = "https://example.invalid/novel/001/";
 const EP1: &str = "https://example.invalid/novel/001/1";
@@ -201,4 +201,24 @@ fn shared_text_rejects_blank_and_invalid_scheme_without_registering() {
         assert!(model.snapshot().error_message.is_some());
         assert_eq!(model.snapshot().bookshelf.total_books, 0);
     }
+}
+
+#[test]
+fn duplicate_url_registration_fails_with_already_registered() {
+    let mut model = model_with_two_episodes();
+    model
+        .dispatch(UiAction::RegisterWebNovel {
+            url: BASE.to_string(),
+        })
+        .expect("initial registration");
+    let before = model.snapshot().bookshelf.total_books;
+    assert!(matches!(
+        model.dispatch(UiAction::RegisterWebNovel {
+            url: BASE.to_string(),
+        }),
+        Err(UiError::WebNovel(WebNovelSessionError::AlreadyRegistered(
+            _
+        )))
+    ));
+    assert_eq!(model.snapshot().bookshelf.total_books, before);
 }

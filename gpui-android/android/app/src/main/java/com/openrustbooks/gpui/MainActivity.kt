@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -14,6 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.ceil
 
 /**
  * NativeActivity host for the GPUI Android Phase 1-3 window.
@@ -39,7 +41,6 @@ class MainActivity : NativeActivity() {
         private const val TTS_UTTERANCE_ID = "openrustbooks-gpui-tts"
     }
 
-    private var lastSharedText: String? = null
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
     private var pendingTtsRequest: TtsRequest? = null
@@ -85,17 +86,22 @@ class MainActivity : NativeActivity() {
                     WindowInsetsCompat.Type.displayCutout()
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val density = resources.displayMetrics.density
+            fun toLogicalPx(px: Int): Int =
+                if (density > 0f) ceil(px / density).toInt() else px
             nativeOnWindowInsetsChanged(
-                systemBars.top,
-                systemBars.bottom,
-                systemBars.left,
-                systemBars.right,
-                ime.bottom,
+                toLogicalPx(systemBars.top),
+                toLogicalPx(systemBars.bottom),
+                toLogicalPx(systemBars.left),
+                toLogicalPx(systemBars.right),
+                toLogicalPx(ime.bottom),
             )
             ViewCompat.onApplyWindowInsets(view, insets)
         }
         ViewCompat.requestApplyInsets(decorView)
-        handleShareIntent(intent)
+        if (savedInstanceState == null) {
+            handleShareIntent(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -117,33 +123,37 @@ class MainActivity : NativeActivity() {
         val shareIntent = intent ?: return
         if (shareIntent.action != Intent.ACTION_SEND) return
         val mimeType = shareIntent.type
-        if (mimeType != null && mimeType != "text/plain") return
+        if (mimeType != null &&
+            !mimeType.substringBefore(';').trim().equals("text/plain", ignoreCase = true)
+        ) {
+            return
+        }
         val body = shareIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
         val subject = shareIntent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
         val sharedText = body?.takeIf { it.isNotEmpty() }
             ?: subject?.takeIf { it.isNotEmpty() }
             ?: return
-        if (sharedText == lastSharedText) return
-        lastSharedText = sharedText
         nativeOnSharedTextReceived(sharedText)
     }
 
     /** Launch the SAF document picker restricted to EPUB files. */
     @Suppress("DEPRECATION")
     fun openEpubPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = MIME_EPUB
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(MIME_EPUB))
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-            )
-        }
-        try {
-            startActivityForResult(intent, REQUEST_OPEN_EPUB)
-        } catch (_: Exception) {
-            // Fail closed: no native callback when the picker cannot start.
+        runOnUiThread {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = MIME_EPUB
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(MIME_EPUB))
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            }
+            try {
+                startActivityForResult(intent, REQUEST_OPEN_EPUB)
+            } catch (_: Exception) {
+                // Fail closed: no native callback when the picker cannot start.
+            }
         }
     }
 
@@ -172,28 +182,54 @@ class MainActivity : NativeActivity() {
 
     /** Show the soft keyboard through the focused decor view. */
     fun showSoftInput() {
-        val inputMethodManager =
-            getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
-        val target = currentFocus ?: window.decorView
-        target.requestFocus()
-        inputMethodManager.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
+        runOnUiThread {
+            val inputMethodManager =
+                getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                    ?: return@runOnUiThread
+            val target = currentFocus ?: window.decorView
+            target.requestFocus()
+            inputMethodManager.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     /** Hide the soft keyboard and clear decor focus. */
     fun hideSoftInput() {
-        val inputMethodManager =
-            getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
-        val target = currentFocus ?: window.decorView
-        inputMethodManager.hideSoftInputFromWindow(target.windowToken, 0)
-        target.clearFocus()
+        runOnUiThread {
+            val inputMethodManager =
+                getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                    ?: return@runOnUiThread
+            val target = currentFocus ?: window.decorView
+            val token = target.windowToken ?: return@runOnUiThread
+            inputMethodManager.hideSoftInputFromWindow(token, 0)
+            target.clearFocus()
+        }
     }
 
     /** Lazily create the platform engine and report initialization failure fail-closed. */
     private fun ensureTextToSpeech(): TextToSpeech? {
         textToSpeech?.let { return it }
-        val engine = TextToSpeech(this) { status ->
+        lateinit var engine: TextToSpeech
+        engine = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
+                engine.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+
+                        override fun onDone(utteranceId: String?) {
+                            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+                        }
+                    },
+                )
                 val pending = pendingTtsRequest
                 pendingTtsRequest = null
                 if (pending != null) {
@@ -231,39 +267,45 @@ class MainActivity : NativeActivity() {
 
     /** Speak bounded chapter text with sanitized rate/pitch values. */
     fun speakText(text: String, rate: Float, pitch: Float) {
-        val trimmed = text.trim()
-        val tooLong = trimmed.codePointCount(0, trimmed.length) > MAX_TTS_CHARS
-        if (trimmed.isEmpty() || tooLong) {
-            pendingTtsRequest = null
-            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
-            return
+        runOnUiThread {
+            val trimmed = text.trim()
+            val tooLong = trimmed.codePointCount(0, trimmed.length) > MAX_TTS_CHARS
+            if (trimmed.isEmpty() || tooLong) {
+                pendingTtsRequest = null
+                nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+                return@runOnUiThread
+            }
+            val safeRate = clampTtsValue(rate)
+            val safePitch = clampTtsValue(pitch)
+            val engine = ensureTextToSpeech()
+            if (engine == null) {
+                nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+                return@runOnUiThread
+            }
+            if (!ttsReady) {
+                pendingTtsRequest = TtsRequest(trimmed, safeRate, safePitch)
+                return@runOnUiThread
+            }
+            dispatchSpeak(trimmed, safeRate, safePitch)
         }
-        val safeRate = clampTtsValue(rate)
-        val safePitch = clampTtsValue(pitch)
-        val engine = ensureTextToSpeech()
-        if (engine == null) {
-            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
-            return
-        }
-        if (!ttsReady) {
-            pendingTtsRequest = TtsRequest(trimmed, safeRate, safePitch)
-            return
-        }
-        dispatchSpeak(trimmed, safeRate, safePitch)
     }
 
     /** Stop playback while keeping the paused state visible to the Rust controller. */
     fun pauseSpeaking() {
-        pendingTtsRequest = null
-        textToSpeech?.stop()
-        nativeOnTtsStatusChanged(TTS_STATUS_PAUSED)
+        runOnUiThread {
+            pendingTtsRequest = null
+            textToSpeech?.stop()
+            nativeOnTtsStatusChanged(TTS_STATUS_PAUSED)
+        }
     }
 
     /** Stop playback and clear any pending lazy-initialization request. */
     fun stopSpeaking() {
-        pendingTtsRequest = null
-        textToSpeech?.stop()
-        nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+        runOnUiThread {
+            pendingTtsRequest = null
+            textToSpeech?.stop()
+            nativeOnTtsStatusChanged(TTS_STATUS_IDLE)
+        }
     }
 
     /** Copy a picked SAF EPUB into the app cache with a bounded, sanitized name. */

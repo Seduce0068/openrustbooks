@@ -15,9 +15,12 @@ pub fn run_android_host(app: android_activity::AndroidApp) -> Result<(), Android
     gpui_mobile::android::jni::install_panic_hook();
     let platform = gpui_mobile::android::jni::init_platform(&app);
     let _ = crate::mobile::jni_bridge::global_bridge();
+    let persistence_path = app
+        .internal_data_path()
+        .map(|dir| crate::persistence::state_path_in_dir(&dir));
     let shared = gpui_mobile::android::SharedPlatform::new(std::sync::Arc::clone(platform));
     gpui_mobile::gpui::Application::with_platform(shared.into_rc()).run(|cx| {
-        if let Err(error) = crate::ui::gpui_view::open_root_window(cx) {
+        if let Err(error) = crate::ui::gpui_view::open_root_window(cx, persistence_path.clone()) {
             panic!("openrustbooks GPUI Android root view failed: {error}");
         }
     });

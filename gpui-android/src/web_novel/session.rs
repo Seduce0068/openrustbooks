@@ -384,13 +384,14 @@ impl<S: NovelHtmlSource> WebNovelSession<S> {
         shelf: &mut Shelf,
         raw_url: &str,
     ) -> Result<WebNovelRegistration, WebNovelSessionError> {
-        let fetched = self.build_registration(raw_url)?;
-        let document_id = web_novel_document_id(&fetched.source_url);
+        let normalized = resolve_public_novel_url(raw_url)?;
+        let document_id = web_novel_document_id(&normalized);
         if shelf.get(&document_id).is_some() {
             return Err(WebNovelSessionError::AlreadyRegistered(
                 document_id.as_str().to_string(),
             ));
         }
+        let fetched = self.build_registration(&normalized)?;
         shelf
             .import_epub(document_id.clone(), &fetched.epub_bytes)
             .map_err(|error| WebNovelSessionError::Store(error.to_string()))?;

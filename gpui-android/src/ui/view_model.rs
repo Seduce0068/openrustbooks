@@ -599,11 +599,17 @@ impl AppViewModel {
 
     fn register_web_novel_url(&mut self, validated_url: &str) -> Result<String, UiError> {
         self.ensure_bookshelf_for_web_novel()?;
+        let normalized = resolve_public_novel_url(validated_url)?;
+        let document_id = web_novel_document_id(&normalized);
+        if self.state.shelf().get(&document_id).is_some() {
+            return Err(UiError::WebNovel(WebNovelSessionError::AlreadyRegistered(
+                document_id.as_str().to_string(),
+            )));
+        }
         let fetched = self
             .web_novel_session
-            .build_registration(validated_url)
+            .build_registration(&normalized)
             .map_err(UiError::WebNovel)?;
-        let document_id = web_novel_document_id(&fetched.source_url);
         self.state
             .import_epub(document_id.clone(), &fetched.epub_bytes)?;
         self.web_novel_last_registered_id = Some(document_id.as_str().to_string());

@@ -2,6 +2,7 @@ use super::*;
 use crate::book::summarize_epub;
 use crate::shelf::Shelf;
 use openrustbooks_core::EpubBook;
+use openrustbooks_core::web_novel::WebNovelError;
 
 const BASE_URL: &str = "https://example.invalid/novel/001/";
 const FIRST_EP: &str = "https://example.invalid/novel/001/1";
@@ -47,6 +48,31 @@ fn two_episode_source() -> LocalHtmlNovelSource {
         .insert(SECOND_EP, episode_html("第二話", "第二話の合成本文です。"))
         .expect("second episode fixture URL");
     source
+}
+
+struct CountingSource {
+    inner: LocalHtmlNovelSource,
+    fetches: std::cell::Cell<usize>,
+}
+
+impl CountingSource {
+    fn new(inner: LocalHtmlNovelSource) -> Self {
+        Self {
+            inner,
+            fetches: std::cell::Cell::new(0),
+        }
+    }
+
+    fn fetch_count(&self) -> usize {
+        self.fetches.get()
+    }
+}
+
+impl NovelHtmlSource for CountingSource {
+    fn fetch_html(&self, url: &str) -> Result<String, WebNovelError> {
+        self.fetches.set(self.fetches.get() + 1);
+        self.inner.fetch_html(url)
+    }
 }
 
 #[test]
@@ -103,6 +129,25 @@ fn registration_builds_epub3_and_registers_shelf_entry() {
         session.register_in_shelf(&mut shelf, BASE_URL),
         Err(WebNovelSessionError::AlreadyRegistered(_))
     ));
+    assert_eq!(shelf.len(), 1);
+}
+
+#[test]
+fn duplicate_registration_checks_shelf_before_fetching_html() {
+    let source = CountingSource::new(two_episode_source());
+    let mut session = WebNovelSession::new(source);
+    let mut shelf = Shelf::new();
+    session
+        .register_in_shelf(&mut shelf, BASE_URL)
+        .expect("initial registration");
+    let fetches_after_first = session.source().fetch_count();
+    assert!(fetches_after_first > 0);
+
+    assert!(matches!(
+        session.register_in_shelf(&mut shelf, BASE_URL),
+        Err(WebNovelSessionError::AlreadyRegistered(_))
+    ));
+    assert_eq!(session.source().fetch_count(), fetches_after_first);
     assert_eq!(shelf.len(), 1);
 }
 
