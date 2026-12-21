@@ -372,9 +372,11 @@ fn main() -> ExitCode {
         }
     }
 
-    // --- desktop/src/main.rs: invoke_handler の登録検査 ---
-    match fs::read_to_string(root.join(main_rel)) {
-        Err(err) => errors.push(format!("{} を読み込めません: {}", main_rel, err)),
+    // --- desktop/src/lib.rs（本体）と main.rs（薄いラッパ）: invoke_handler の登録検査（ADR-0365） ---
+    let entry_result = fs::read_to_string(root.join("desktop/src/lib.rs"))
+        .or_else(|_| fs::read_to_string(root.join(main_rel)));
+    match entry_result {
+        Err(err) => errors.push(format!("desktop/src/lib.rs または {} を読み込めません: {}", main_rel, err)),
         Ok(main_rs) => match extract_handler_list(&main_rs) {
             None => errors.push(
                 "desktop/src/main.rs から generate_handler! の登録一覧を抽出できません".to_string(),

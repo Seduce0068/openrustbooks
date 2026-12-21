@@ -323,23 +323,26 @@ fn main() -> ExitCode {
         }
     }
 
-    // --- main.rs ---
-    let main_path = root.join(main_rel);
-    match read_text(&main_path) {
-        Some(main_rs) => {
-            for init_call in &plugin_inits {
-                if !main_rs.contains(init_call) {
-                    errors.push(format!("{} に plugin 初期化がありません: {}", main_rel, init_call));
-                }
-            }
-            for prefix in &removed_prefixes {
-                if main_rs.contains(prefix) {
-                    errors.push(format!("{} に削除済み plugin が再混入しています: {}", main_rel, prefix));
-                }
+    // --- lib.rs + main.rs (ADR-0365 で分離) ---
+    let mut main_parts: Vec<String> = Vec::new();
+    for rel in ["desktop/src/lib.rs", main_rel] {
+        if let Some(content) = read_text(&root.join(rel)) {
+            main_parts.push(content);
+        }
+    }
+    if main_parts.is_empty() {
+        errors.push("desktop/src/lib.rs または desktop/src/main.rs を読み込めません".to_string());
+    } else {
+        let main_rs = main_parts.join("\n");
+        for init_call in &plugin_inits {
+            if !main_rs.contains(init_call) {
+                errors.push(format!("desktop/src に plugin 初期化がありません: {}", init_call));
             }
         }
-        None => {
-            errors.push(format!("{} を読み込めません", main_rel));
+        for prefix in &removed_prefixes {
+            if main_rs.contains(prefix) {
+                errors.push(format!("desktop/src に削除済み plugin が再混入しています: {}", prefix));
+            }
         }
     }
 
