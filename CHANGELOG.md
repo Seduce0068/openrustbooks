@@ -2,7 +2,6 @@
 
 ## [0.8.1](https://github.com/Seduce0068/openrustbooks/compare/v0.8.0...v0.8.1) (2026-12-21)
 
-
 ### Bug Fixes
 
 * **ci:** bound emulator smoke step and adb commands with timeouts ([#108](https://github.com/Seduce0068/openrustbooks/issues/108)) ([52f1ced](https://github.com/Seduce0068/openrustbooks/commit/52f1ced4cf3084938681d5ada1c7ef38476e4f3c))
