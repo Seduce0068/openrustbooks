@@ -170,6 +170,7 @@ jobs:
           echo "debug APK: $apk ($(stat -c %s "$apk") bytes)"
 
       - name: ヘッドレスエミュレータ起動とスモーク検証
+        timeout-minutes: 8
         shell: bash
         run: |
           set -euo pipefail
@@ -184,12 +185,17 @@ jobs:
           emulator -avd orb_smoke \
             -no-window -no-audio -no-boot-anim \
             -gpu swiftshader_indirect \
+            -cores 2 -memory 2048 \
             -no-snapshot -wipe-data \
             > "$out/emulator.log" 2>&1 &
           emu_pid=$!
           echo "EMU_PID=$emu_pid" >> "$GITHUB_ENV"
 
-          adb wait-for-device
+          if ! timeout 120 adb wait-for-device; then
+            echo "ERROR: adb wait-for-device タイムアウト (120s)" >&2
+            tail -n 80 "$out/emulator.log" >&2 || true
+            exit 1
+          fi
           boot_ok=0
           for i in $(seq 1 90); do
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
@@ -210,26 +216,26 @@ jobs:
             exit 1
           fi
 
-          adb install -r gpui-android/android/app/build/outputs/apk/debug/app-debug.apk
+          timeout 90 adb install -r gpui-android/android/app/build/outputs/apk/debug/app-debug.apk
           adb logcat -c
 
-          adb shell am start -W -n com.openrustbooks.gpui/.MainActivity
+          timeout 30 adb shell am start -n com.openrustbooks.gpui/.MainActivity
           sleep 10
-          adb exec-out screencap -p > "$out/emulator-launch.png"
+          timeout 20 adb exec-out screencap -p > "$out/emulator-launch.png" || true
           pid_after_launch="$(adb shell pidof com.openrustbooks.gpui 2>/dev/null | tr -d '\r' || true)"
           echo "pid_after_launch=${pid_after_launch:-NONE}"
 
-          adb shell am start -W \
+          timeout 30 adb shell am start \
             -a android.intent.action.SEND \
             -t "text/plain; charset=utf-8" \
             --es android.intent.extra.TEXT "https://example.invalid/novel/001/" \
             -n com.openrustbooks.gpui/.MainActivity
           sleep 5
-          adb exec-out screencap -p > "$out/emulator-after-share.png"
+          timeout 20 adb exec-out screencap -p > "$out/emulator-after-share.png" || true
           pid_after_share="$(adb shell pidof com.openrustbooks.gpui 2>/dev/null | tr -d '\r' || true)"
           echo "pid_after_share=${pid_after_share:-NONE}"
 
-          adb logcat -d > "$out/emulator-logcat.txt"
+          timeout 20 adb logcat -d > "$out/emulator-logcat.txt"
 
           echo "=== logcat excerpt (openrustbooks / AndroidRuntime / FATAL) ==="
           grep -E "openrustbooks|AndroidRuntime|FATAL EXCEPTION|CalledFromWrongThreadException|UnsatisfiedLinkError|SIGABRT" \
@@ -250,10 +256,15 @@ jobs:
           fi
           exit "$failed"
 
-      - name: エミュレータを停止（常時）
+      - name: エミュレータログ確認と停止（常時）
         if: always()
         shell: bash
         run: |
+          out="$RUNNER_TEMP/emulator-smoke"
+          if [[ -f "$out/emulator.log" ]]; then
+            echo "=== emulator.log (tail) ==="
+            tail -n 40 "$out/emulator.log" || true
+          fi
           adb emu kill >/dev/null 2>&1 || true
           if [[ -n "${EMU_PID:-}" ]]; then
             kill "$EMU_PID" >/dev/null 2>&1 || true
