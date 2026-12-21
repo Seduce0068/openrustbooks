@@ -56,27 +56,33 @@ jobs:
         CARGO_PROFILE_TEST_DEBUG=0
         CARGO_INCREMENTAL=0
       extra_gates: |
-        bash scripts/check-no-external-font-refs.sh
+        run_rs_gate() {
+          local name="$1"
+          shift
+          rustc --edition 2021 "scripts/${name}.rs" -o "$RUNNER_TEMP/${name}"
+          RUST_SCRIPT_BASE_PATH="$PWD/scripts" "$RUNNER_TEMP/${name}" "$@"
+        }
+        run_rs_gate check-no-external-font-refs
         # 無引数でも自己検査（repo 内 / 相対 / .. / repo 内 symlink の拒否と
         # manifest 形式の正負）を実行するため、恒真なゲートにはならない。
-        bash scripts/check-distribution-path.sh
+        run_rs_gate check-distribution-path
         bash scripts/check-rumdl-featureless.sh
         bash scripts/check-dependency-hygiene.sh
-        bash scripts/check-version-consistency.sh
-        bash scripts/check-e2e-count-consistency.sh
-        bash scripts/check-csp-consistency.sh
-        bash scripts/check-tauri-plugin-config.sh
-        bash scripts/check-updater-honesty.sh
-        bash scripts/check-capability-scope.sh
-        bash scripts/check-config-dto-contract.sh
+        run_rs_gate check-version-consistency
+        run_rs_gate check-e2e-count-consistency
+        run_rs_gate check-csp-consistency
+        run_rs_gate check-tauri-plugin-config
+        run_rs_gate check-updater-honesty
+        run_rs_gate check-capability-scope
+        run_rs_gate check-config-dto-contract
         cargo check -p openrustbooks-core --target wasm32-unknown-unknown --locked
         cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked
-        bash scripts/ci-wasm-test.sh
+        run_rs_gate ci-wasm-test
         # Betterleaks v1.10.1 を pinned install し、最終ゲートでシークレットを走査する。
         # install スクリプトが checksums.txt で sha256 検証を行い、失敗時は fail-closed。
-        bash scripts/install-betterleaks.sh "$RUNNER_TEMP/betterleaks-bin"
+        run_rs_gate install-betterleaks "$RUNNER_TEMP/betterleaks-bin"
         export PATH="$RUNNER_TEMP/betterleaks-bin:$PATH"
-        bash scripts/check-secrets.sh
+        run_rs_gate check-secrets
 
   lint-gates:
     if: github.event_name == 'pull_request'

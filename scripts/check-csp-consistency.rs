@@ -485,13 +485,19 @@ fn parse_attributes(tag: &str, errors: &mut Vec<String>) -> Vec<(String, String)
 
 // ---------- CSP policy ----------
 
-const KNOWN_DIRECTIVES: [&str; 6] = [
+const KNOWN_DIRECTIVES: [&str; 10] = [
     "default-src",
     "script-src",
     "style-src",
     "img-src",
     "font-src",
     "connect-src",
+    // 追加の強化 directive（ADR-0364）。取得先を増やさず、埋め込み・遷移先・
+    // フォーム送信先を絞るためだけに使う。
+    "object-src",
+    "base-uri",
+    "form-action",
+    "frame-ancestors",
 ];
 
 fn parse_policy(
