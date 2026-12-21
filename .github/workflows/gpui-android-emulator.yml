@@ -1,0 +1,267 @@
+# GPUI Android の手動検証用エミュレータ起動スモークテスト。
+#
+# workflow_dispatch 専用。x86_64 向けに libopenrustbooks_gpui_android.so と
+# com.openrustbooks.gpui の debug APK をビルドし、ubuntu-24.04 上の KVM
+# ヘッドレスエミュレータで起動・ACTION_SEND 共有インテント・クラッシュ不在・
+# スクリーンショット取得を行う。v* タグや公開リリース経路へは接続しない。
+name: GPUI Android Emulator Smoke
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: gpui-android-emulator-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  emulator-smoke:
+    name: Android エミュレータ起動スモーク（com.openrustbooks.gpui）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK 21 を導入
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: KVM アクセスを確認・設定
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "ERROR: /dev/kvm が利用できません（ハードウェアアクセラレーション不可）" >&2
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          sudo chmod 666 /dev/kvm
+          ls -la /dev/kvm
+
+      - name: Android SDK / NDK / Emulator を準備
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "ERROR: Android SDK が見つかりません (ANDROID_HOME=${ANDROID_HOME:-})" >&2
+            exit 1
+          fi
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+          fi
+          if [[ -z "$sdkmanager" || ! -x "$sdkmanager" ]]; then
+            echo "ERROR: sdkmanager が見つかりません: $sdk_root" >&2
+            exit 1
+          fi
+          yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "platform-tools" \
+            "ndk;29.0.14206865" \
+            "emulator" \
+            "system-images;android-35;google_apis;x86_64"
+          ndk="$sdk_root/ndk/29.0.14206865"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            echo "ERROR: NDK が不完全です: $ndk" >&2
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
+          echo "$sdk_root/platform-tools" >> "$GITHUB_PATH"
+          echo "$sdk_root/emulator" >> "$GITHUB_PATH"
+          echo "$sdk_root/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+      - name: Rust ツールチェーン (1.95.0) と x86_64-linux-android
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup default 1.95.0
+          rustup target add x86_64-linux-android --toolchain 1.95.0
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: gpui-android -> target
+          key: emulator-x86_64
+
+      - name: cargo-ndk を固定版で導入
+        shell: bash
+        env:
+          CARGO_NDK_VERSION: 4.1.2
+        run: |
+          set -euo pipefail
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          cargo ndk --version
+
+      - name: libopenrustbooks_gpui_android.so (x86_64) をビルド
+        shell: bash
+        working-directory: gpui-android
+        run: |
+          set -euo pipefail
+          cargo ndk -t x86_64 -P 26 \
+            -o android/app/src/main/jniLibs \
+            build --release --features mobile --locked
+          so="android/app/src/main/jniLibs/x86_64/libopenrustbooks_gpui_android.so"
+          if [[ ! -f "$so" ]]; then
+            echo "ERROR: x86_64 共有ライブラリが見つかりません: $so" >&2
+            find android/app/src/main/jniLibs -maxdepth 3 -type f || true
+            exit 1
+          fi
+          echo "built $so ($(stat -c %s "$so") bytes)"
+
+      - name: Gradle 9.6.1 を導入
+        shell: bash
+        env:
+          GRADLE_VERSION: 9.6.1
+          GRADLE_SHA256: 9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          zip="$RUNNER_TEMP/gradle-${GRADLE_VERSION}-bin.zip"
+          curl -fsSL -o "$zip" \
+            "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          echo "${GRADLE_SHA256}  $zip" | sha256sum -c -
+          unzip -q "$zip" -d "$tools"
+          gradle_home="$tools/gradle-${GRADLE_VERSION}"
+          echo "$gradle_home/bin" >> "$GITHUB_PATH"
+          "$gradle_home/bin/gradle" --version
+
+      - name: Gradle assembleDebug（com.openrustbooks.gpui）
+        shell: bash
+        working-directory: gpui-android/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain assembleDebug
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          if [[ ! -f "$apk" ]]; then
+            echo "ERROR: debug APK が見つかりません: $apk" >&2
+            exit 1
+          fi
+          unzip -l "$apk" | grep -Fq "lib/x86_64/libopenrustbooks_gpui_android.so" \
+            || { echo "ERROR: x86_64 共有ライブラリが APK に含まれていません" >&2; exit 1; }
+          echo "debug APK: $apk ($(stat -c %s "$apk") bytes)"
+
+      - name: ヘッドレスエミュレータ起動とスモーク検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/emulator-smoke"
+          mkdir -p "$out"
+
+          echo "no" | avdmanager create avd \
+            -n orb_smoke \
+            -k "system-images;android-35;google_apis;x86_64" \
+            --force
+
+          emulator -avd orb_smoke \
+            -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect \
+            -no-snapshot -wipe-data \
+            > "$out/emulator.log" 2>&1 &
+          emu_pid=$!
+          echo "EMU_PID=$emu_pid" >> "$GITHUB_ENV"
+
+          adb wait-for-device
+          boot_ok=0
+          for i in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+              boot_ok=1
+              echo "Emulator booted in $((i * 2))s"
+              break
+            fi
+            if ! kill -0 "$emu_pid" 2>/dev/null; then
+              echo "ERROR: emulator プロセスが起動途中で終了しました" >&2
+              tail -n 60 "$out/emulator.log" >&2 || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$boot_ok" -ne 1 ]]; then
+            echo "ERROR: emulator 起動タイムアウト (180s)" >&2
+            tail -n 60 "$out/emulator.log" >&2 || true
+            exit 1
+          fi
+
+          adb install -r gpui-android/android/app/build/outputs/apk/debug/app-debug.apk
+          adb logcat -c
+
+          adb shell am start -W -n com.openrustbooks.gpui/.MainActivity
+          sleep 10
+          adb exec-out screencap -p > "$out/emulator-launch.png"
+          pid_after_launch="$(adb shell pidof com.openrustbooks.gpui 2>/dev/null | tr -d '\r' || true)"
+          echo "pid_after_launch=${pid_after_launch:-NONE}"
+
+          adb shell am start -W \
+            -a android.intent.action.SEND \
+            -t "text/plain; charset=utf-8" \
+            --es android.intent.extra.TEXT "https://example.invalid/novel/001/" \
+            -n com.openrustbooks.gpui/.MainActivity
+          sleep 5
+          adb exec-out screencap -p > "$out/emulator-after-share.png"
+          pid_after_share="$(adb shell pidof com.openrustbooks.gpui 2>/dev/null | tr -d '\r' || true)"
+          echo "pid_after_share=${pid_after_share:-NONE}"
+
+          adb logcat -d > "$out/emulator-logcat.txt"
+
+          echo "=== logcat excerpt (openrustbooks / AndroidRuntime / FATAL) ==="
+          grep -E "openrustbooks|AndroidRuntime|FATAL EXCEPTION|CalledFromWrongThreadException|UnsatisfiedLinkError|SIGABRT" \
+            "$out/emulator-logcat.txt" | head -n 120 || true
+
+          failed=0
+          if [[ -z "$pid_after_launch" ]]; then
+            echo "ERROR: 起動後 10 秒で com.openrustbooks.gpui が生存していません" >&2
+            failed=1
+          fi
+          if [[ -z "$pid_after_share" ]]; then
+            echo "ERROR: ACTION_SEND 共有後 5 秒で com.openrustbooks.gpui が生存していません" >&2
+            failed=1
+          fi
+          if grep -E "FATAL EXCEPTION|CalledFromWrongThreadException|UnsatisfiedLinkError|SIGABRT" "$out/emulator-logcat.txt" >/dev/null; then
+            echo "ERROR: logcat に致命的エラーが検出されました" >&2
+            failed=1
+          fi
+          exit "$failed"
+
+      - name: エミュレータを停止（常時）
+        if: always()
+        shell: bash
+        run: |
+          adb emu kill >/dev/null 2>&1 || true
+          if [[ -n "${EMU_PID:-}" ]]; then
+            kill "$EMU_PID" >/dev/null 2>&1 || true
+          fi
+
+      - name: スクリーンショットと logcat を保存
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-android-emulator-smoke
+          if-no-files-found: warn
+          retention-days: 7
+          path: ${{ runner.temp }}/emulator-smoke/
