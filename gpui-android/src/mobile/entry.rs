@@ -9,7 +9,17 @@ use super::pre_mobile::GpuiPreMobileAdapter;
 use super::{ANDROID_HOST_SPEC, AndroidHostError};
 
 #[cfg(target_os = "android")]
+static ANDROID_MAIN_ENTERED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
 pub fn run_android_host(app: android_activity::AndroidApp) -> Result<(), AndroidHostError> {
+    if ANDROID_MAIN_ENTERED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        // gpui-pre binds App state to the first android_main thread per process.
+        // Returning cleanly prevents a SIGABRT panic if Android invokes android_main
+        // a second time before the process restarts.
+        return Ok(());
+    }
     GpuiPreMobileAdapter::new().prepare(&ANDROID_HOST_SPEC)?;
     gpui_mobile::android::init_logger();
     gpui_mobile::android::jni::install_panic_hook();
