@@ -63,16 +63,37 @@ pub fn sanitize_bookmarks(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
 pub fn sanitize_reading_history(history: Vec<String>) -> Vec<String> {
     let mut sanitized = Vec::new();
     for book_id in history {
-        if book_id.trim().is_empty() {
+        let book_id = book_id.trim();
+        if book_id.is_empty() {
             continue;
         }
-        if sanitized.iter().any(|existing| existing == &book_id) {
+        if sanitized
+            .iter()
+            .any(|existing: &String| existing.as_str() == book_id)
+        {
             continue;
         }
-        sanitized.push(book_id);
+        sanitized.push(book_id.to_string());
         if sanitized.len() >= MAX_READING_HISTORY {
             break;
         }
     }
     sanitized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_reading_history_trims_and_deduplicates_padded_ids() {
+        let history = sanitize_reading_history(vec![
+            "  synthetic-book-a  ".to_string(),
+            "synthetic-book-a".to_string(),
+            "\tsynthetic-book-b\n".to_string(),
+            " \t ".to_string(),
+            " synthetic-book-a ".to_string(),
+        ]);
+        assert_eq!(history, vec!["synthetic-book-a", "synthetic-book-b"]);
+    }
 }

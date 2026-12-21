@@ -74,7 +74,7 @@ SHARE_HELPER_BLOCK = """  // __MARKER__
     if (intent == null || intent.action != Intent.ACTION_SEND) {
       return
     }
-    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+    val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
       ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() }
       ?: return
     val sharedUrl = extractSharedUrl(sharedText) ?: return
@@ -126,9 +126,6 @@ SHARE_HELPER_BLOCK = """  // __MARKER__
   }
 
   private fun deliverSharedUrlNow(sharedUrl: String) {
-    if (lastDeliveredSharedUrl == sharedUrl) {
-      return
-    }
     val webView = sharedWebView
     if (webView == null) {
       pendingSharedUrl = sharedUrl
@@ -514,6 +511,18 @@ class MainActivity : TauriActivity() {
             patch_main_activity_source("package foo\nclass Other {}\n")
         with self.assertRaises(ValueError):
             patch_manifest_source("<manifest><application></application></manifest>")
+
+    def test_spannable_share_text_and_same_url_reshare(self) -> None:
+        patched = patch_main_activity_source(self.BASE_ACTIVITY)
+        self.assertIn(
+            "intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }",
+            patched,
+        )
+        self.assertNotIn("intent.getStringExtra(Intent.EXTRA_TEXT)", patched)
+        deliver_now = patched[patched.index("private fun deliverSharedUrlNow"):]
+        self.assertNotIn("if (lastDeliveredSharedUrl == sharedUrl)", deliver_now)
+        self.assertIn("lastDeliveredSharedUrl = sharedUrl", deliver_now)
+        self.assertIn("evaluateJavascript(script)", deliver_now)
 
     def test_patch_files_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

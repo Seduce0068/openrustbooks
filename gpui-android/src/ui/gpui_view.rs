@@ -7,6 +7,7 @@
 
 use crate::mobile::jni_bridge::{BridgeEvent, global_bridge};
 use crate::state::Screen;
+use crate::tts::TtsPlaybackStatus;
 use crate::ui::theme_palette::ThemePalette;
 use crate::ui::view_model::{AppViewModel, UiAction, UiEffect, UiSnapshot};
 use gpui_mobile::gpui::{
@@ -16,9 +17,12 @@ use gpui_mobile::gpui::{
 use std::time::Duration;
 
 /// Open the root GPUI window for the Android host.
-pub fn open_root_window(cx: &mut App) -> Result<(), String> {
-    cx.open_window(WindowOptions::default(), |_window, cx| {
-        cx.new(|cx| GpuiAndroidRoot::new(cx))
+pub fn open_root_window(
+    cx: &mut App,
+    persistence_path: Option<std::path::PathBuf>,
+) -> Result<(), String> {
+    cx.open_window(WindowOptions::default(), move |_window, cx| {
+        cx.new(|cx| GpuiAndroidRoot::new(cx, persistence_path))
     })
     .map(|_handle| ())
     .map_err(|error| error.to_string())
@@ -30,8 +34,11 @@ struct GpuiAndroidRoot {
 }
 
 impl GpuiAndroidRoot {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let mut model = AppViewModel::new();
+    fn new(cx: &mut Context<Self>, persistence_path: Option<std::path::PathBuf>) -> Self {
+        let mut model = match persistence_path {
+            Some(path) => AppViewModel::with_persistence_path(path),
+            None => AppViewModel::new(),
+        };
         let bridge = global_bridge();
         for event in bridge.drain_events() {
             apply_bridge_event(&mut model, event);
@@ -69,6 +76,12 @@ impl GpuiAndroidRoot {
     }
 
     fn handle_action(&mut self, action: UiAction, cx: &mut Context<Self>) {
+        if matches!(&action, UiAction::ReturnToBookshelf)
+            && self.model.tts_playback() != TtsPlaybackStatus::Idle
+        {
+            stop_tts();
+            let _ = self.model.dispatch(UiAction::TtsStop);
+        }
         if let Ok(effects) = self.model.dispatch(action) {
             for effect in effects {
                 match effect {
@@ -95,6 +108,13 @@ fn apply_bridge_event(model: &mut AppViewModel, event: BridgeEvent) {
         BridgeEvent::ImeHeight(ime_bottom) => model.set_ime_height(ime_bottom),
         BridgeEvent::SafPicked(document) => model.record_saf_selection(document),
         BridgeEvent::SharedText(text) => {
+            if model.screen() == Screen::Reader {
+                if model.tts_playback() != TtsPlaybackStatus::Idle {
+                    stop_tts();
+                    let _ = model.dispatch(UiAction::TtsStop);
+                }
+                let _ = model.dispatch(UiAction::ReturnToBookshelf);
+            }
             let _ = model.dispatch(UiAction::ReceiveSharedText { text });
         }
         BridgeEvent::TtsStatus(status) => {
@@ -132,7 +152,7 @@ impl Render for GpuiAndroidRoot {
         self.sync_bridge_events();
         let snapshot = self.model.snapshot();
         let palette = snapshot.reader.as_ref().map_or_else(
-            || ThemePalette::for_theme(crate::persistence::Theme::Dark),
+            || ThemePalette::for_theme(snapshot.persisted_state.settings.theme),
             |view| view.palette,
         );
         let safe = snapshot.safe_area;
@@ -175,7 +195,7 @@ fn action_button(
 }
 
 fn render_bookshelf(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Div {
-    let palette = ThemePalette::for_theme(crate::persistence::Theme::Dark);
+    let palette = ThemePalette::for_theme(snapshot.persisted_state.settings.theme);
     let header = div()
         .flex()
         .flex_row()
@@ -466,6 +486,7 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
     let search_bar = div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .w_full()
         .gap(px(8.))
@@ -512,6 +533,7 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
     let search_nav = div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .w_full()
         .gap(px(8.))
@@ -560,6 +582,7 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
         .flex()
         .flex_col()
         .flex_1()
+        .min_h(px(0.))
         .w_full()
         .overflow_y_scroll()
         .p(px(12.))
@@ -601,6 +624,8 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
         .flex_wrap()
         .w_full()
         .gap(px(8.))
+        .max_h(px(96.))
+        .overflow_y_scroll()
         .children(toc_cards);
 
     let chapter_nav = div()
@@ -643,6 +668,7 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
     let bookmark_cards: Vec<Div> = snapshot
         .bookmarks
         .iter()
+        .filter(|bookmark| bookmark.book_id == view.book_id)
         .enumerate()
         .map(|(index, bookmark)| {
             let jump_book_id = bookmark.book_id.clone();
@@ -708,6 +734,7 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .w_full()
                     .gap(px(8.))
@@ -753,7 +780,16 @@ fn render_reader(snapshot: &UiSnapshot, cx: &mut Context<GpuiAndroidRoot>) -> Di
                             .child(format!("TTS: {}", snapshot.tts.playback_label)),
                     ),
             )
-            .children(bookmark_cards);
+            .child(
+                div()
+                    .id("reader-bookmarks")
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .max_h(px(96.))
+                    .overflow_y_scroll()
+                    .children(bookmark_cards),
+            );
 
     let mut column = div()
         .flex()
