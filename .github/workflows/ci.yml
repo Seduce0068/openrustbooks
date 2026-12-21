@@ -56,7 +56,8 @@ jobs:
         CARGO_PROFILE_TEST_DEBUG=0
         CARGO_INCREMENTAL=0
       extra_gates: |
-        bash scripts/check-no-external-font-refs.sh
+        rustc --edition 2021 scripts/check-no-external-font-refs.rs -o "$RUNNER_TEMP/check-no-external-font-refs"
+        RUST_SCRIPT_BASE_PATH="$PWD/scripts" "$RUNNER_TEMP/check-no-external-font-refs"
         # 無引数でも自己検査（repo 内 / 相対 / .. / repo 内 symlink の拒否と
         # manifest 形式の正負）を実行するため、恒真なゲートにはならない。
         bash scripts/check-distribution-path.sh
