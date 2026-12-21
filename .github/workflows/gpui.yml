@@ -11,8 +11,8 @@ on:
     paths:
       - 'gpui/**'
       - 'core/**'
-      - 'scripts/verify-gpui.sh'
-      - 'scripts/check-dependency-hygiene.sh'
+      - 'scripts/verify-gpui.rs'
+      - 'scripts/check-dependency-hygiene.rs'
       - '.github/workflows/gpui.yml'
   push:
     branches:
@@ -20,8 +20,8 @@ on:
     paths:
       - 'gpui/**'
       - 'core/**'
-      - 'scripts/verify-gpui.sh'
-      - 'scripts/check-dependency-hygiene.sh'
+      - 'scripts/verify-gpui.rs'
+      - 'scripts/check-dependency-hygiene.rs'
       - '.github/workflows/gpui.yml'
   workflow_dispatch:
 
@@ -71,5 +71,7 @@ jobs:
         with:
           workspaces: gpui -> target
 
-      - name: verify-gpui.sh
-        run: bash scripts/verify-gpui.sh
+      - name: verify-gpui.rs
+        run: |
+          rustc --edition 2021 scripts/verify-gpui.rs -o "$RUNNER_TEMP/verify-gpui"
+          RUST_SCRIPT_BASE_PATH="$PWD/scripts" "$RUNNER_TEMP/verify-gpui"
