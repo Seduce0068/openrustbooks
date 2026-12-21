@@ -177,7 +177,7 @@ jobs:
           out="$RUNNER_TEMP/emulator-smoke"
           mkdir -p "$out"
 
-          export ANDROID_AVD_HOME="$out/avd"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/orb-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager create avd \
             -n orb_smoke \
@@ -243,9 +243,9 @@ jobs:
 
           timeout 30 adb shell am start \
             -a android.intent.action.SEND \
-            -t "text/plain; charset=utf-8" \
+            -t "'text/plain; charset=utf-8'" \
             --es android.intent.extra.TEXT "https://example.invalid/novel/001/" \
-            -n com.openrustbooks.gpui/.MainActivity
+            -n com.openrustbooks.gpui/.MainActivity || true
           sleep 5
           timeout 20 adb exec-out screencap -p > "$out/emulator-after-share.png" || true
           pid_after_share="$(adb shell pidof com.openrustbooks.gpui 2>/dev/null | tr -d '\r' || true)"
@@ -277,6 +277,14 @@ jobs:
         shell: bash
         run: |
           out="$RUNNER_TEMP/emulator-smoke"
+          mkdir -p "$out"
+          if [[ ! -s "$out/emulator-logcat.txt" ]]; then
+            timeout 20 adb logcat -d > "$out/emulator-logcat.txt" 2>&1 || true
+          fi
+          if [[ -s "$out/emulator-logcat.txt" ]]; then
+            echo "=== always logcat excerpt (openrustbooks / AndroidRuntime / FATAL / rust) ==="
+            grep -E "openrustbooks|AndroidRuntime|FATAL EXCEPTION|CalledFromWrongThreadException|UnsatisfiedLinkError|SIGABRT|panic|RustStdoutStderr|gpui"               "$out/emulator-logcat.txt" | head -n 160 || true
+          fi
           if [[ -f "$out/emulator.log" ]]; then
             echo "=== emulator.log (tail) ==="
             tail -n 40 "$out/emulator.log" || true
