@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.1](https://github.com/Seduce0068/openrustbooks/compare/v0.8.0...v0.8.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **ci:** bound emulator smoke step and adb commands with timeouts ([#108](https://github.com/Seduce0068/openrustbooks/issues/108)) ([52f1ced](https://github.com/Seduce0068/openrustbooks/commit/52f1ced4cf3084938681d5ada1c7ef38476e4f3c))
+* **ci:** quote MIME type for adb shell, dump logcat always, exclude AVD from artifact ([#111](https://github.com/Seduce0068/openrustbooks/issues/111)) ([01f7cd5](https://github.com/Seduce0068/openrustbooks/commit/01f7cd571277dfca2af81085810508ea38cc7e77))
+* **ci:** set explicit ANDROID_AVD_HOME and pixel_6 device for emulator smoke ([#110](https://github.com/Seduce0068/openrustbooks/issues/110)) ([cb578c1](https://github.com/Seduce0068/openrustbooks/commit/cb578c13ba12855d28a88c3e8ea9f76049739429))
+* **gpui-android:** guard duplicate android_main and settle after adb install ([#114](https://github.com/Seduce0068/openrustbooks/issues/114)) ([444cff9](https://github.com/Seduce0068/openrustbooks/commit/444cff9713b9e2dbc431adfe9e9c83f4e8e86c02))
+* **gpui-android:** handle full configChanges to avoid NativeActivity relaunch crash ([#113](https://github.com/Seduce0068/openrustbooks/issues/113)) ([04fba3c](https://github.com/Seduce0068/openrustbooks/commit/04fba3c99cc41ed2099927635d3b538cad221f6f))
+* **gpui-android:** load openrustbooks_gpui_android JNI library in MainActivity ([#112](https://github.com/Seduce0068/openrustbooks/issues/112)) ([320540e](https://github.com/Seduce0068/openrustbooks/commit/320540e72fb8970a56da580fd3fcb68577a19455))
+
 ## [0.8.0](https://github.com/Seduce0068/openrustbooks/compare/v0.7.0...v0.8.0) (2026-12-21)
 
 ### Features
