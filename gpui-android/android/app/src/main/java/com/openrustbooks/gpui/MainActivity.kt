@@ -26,6 +26,10 @@ import kotlin.math.ceil
  */
 class MainActivity : NativeActivity() {
     companion object {
+        init {
+            System.loadLibrary("openrustbooks_gpui_android")
+        }
+
         private const val REQUEST_OPEN_EPUB = 0x4550
         private const val MIME_EPUB = "application/epub+zip"
         private const val MAX_SAF_BYTES = 256L * 1024L * 1024L
