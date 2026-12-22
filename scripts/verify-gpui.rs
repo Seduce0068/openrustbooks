@@ -84,11 +84,37 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     println!("===== gpui: dependency-hygiene =====");
-    let hygiene = root.join("scripts/check-dependency-hygiene.sh");
-    if hygiene.is_file() {
-        if !run_checked("bash", &[hygiene.to_str().unwrap(), gpui_dir.join("Cargo.lock").to_str().unwrap()], Some(&root)) {
-            return ExitCode::from(1);
-        }
+    let hygiene_rs = root.join("scripts/check-dependency-hygiene.rs");
+    if !hygiene_rs.is_file() {
+        die(&format!("scripts/check-dependency-hygiene.rs がありません: {}", hygiene_rs.display()));
+    }
+    let temp_dir = env::var_os("RUNNER_TEMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let hygiene_bin = temp_dir.join("openrustbooks-check-dependency-hygiene");
+    if !run_checked(
+        "rustc",
+        &[
+            "--edition",
+            "2021",
+            hygiene_rs.to_str().unwrap_or("scripts/check-dependency-hygiene.rs"),
+            "-o",
+            hygiene_bin.to_str().unwrap_or("/tmp/openrustbooks-check-dependency-hygiene"),
+        ],
+        Some(&root),
+    ) {
+        return ExitCode::from(1);
+    }
+    let lock_path = gpui_dir.join("Cargo.lock");
+    let mut hygiene_cmd = Command::new(&hygiene_bin);
+    hygiene_cmd
+        .arg(&lock_path)
+        .env("RUST_SCRIPT_BASE_PATH", root.join("scripts"))
+        .current_dir(&root);
+    let hygiene_ok = matches!(hygiene_cmd.status(), Ok(s) if s.success());
+    let _ = std::fs::remove_file(&hygiene_bin);
+    if !hygiene_ok {
+        return ExitCode::from(1);
     }
     println!("===== gpui: all gates passed =====");
     ExitCode::SUCCESS

@@ -78,7 +78,8 @@ jobs:
             exit 1
           fi
           # desktop/tauri.conf.json に version を重複記載しない契約も含めて検査する。
-          bash scripts/check-version-consistency.sh
+          rustc --edition 2021 scripts/check-version-consistency.rs -o "$RUNNER_TEMP/check-version-consistency"
+          RUST_SCRIPT_BASE_PATH="$PWD/scripts" "$RUNNER_TEMP/check-version-consistency"
           echo "version OK: ${tag} == ${actual}"
 
       - name: JDK 21 を導入
