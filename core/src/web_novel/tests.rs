@@ -897,6 +897,53 @@ mod native_fetch_tests {
     }
 
     #[tokio::test]
+    async fn update_without_cached_epub_does_not_roll_back_chapter_count() {
+        let toc = r#"<html><body>
+            <h1 class="p-novel__title">巻き戻し防止連載</h1>
+            <div class="p-eplist">
+                <a href="/n0000ae/1/">第1話</a>
+                <a href="/n0000ae/2/">第2話</a>
+                <a href="/n0000ae/3/">第3話</a>
+                <a href="/n0000ae/4/">第4話</a>
+                <a href="/n0000ae/5/">第5話</a>
+                <a href="/n0000ae/6/">第6話</a>
+                <a href="/n0000ae/7/">第7話</a>
+            </div>
+        </body></html>"#;
+        let ep1 = r#"<html><body><div class="p-novel__body"><p>一話本文。</p></div></body></html>"#;
+        let ep2 = r#"<html><body><div class="p-novel__body"><p>二話本文。</p></div></body></html>"#;
+        // 再構築経路に落ちても取得できるよう本文を用意し、巻き戻し自体を検出する。
+        let client = MockHttpClient::new(vec![
+            ("https://ncode.syosetu.com/n0000ae/", ok_html(toc)),
+            ("https://ncode.syosetu.com/n0000ae/1/", ok_html(ep1)),
+            ("https://ncode.syosetu.com/n0000ae/2/", ok_html(ep2)),
+        ]);
+        let result = check_web_novel_updates_with_client(
+            &client,
+            "https://ncode.syosetu.com/n0000ae/",
+            5,
+            None,
+            false,
+            Some(2),
+            false,
+        )
+        .await
+        .expect("update check without cached EPUB should succeed");
+
+        // 既存 5 話を下回る 2 話の EPUB を返してはならない。
+        assert!(!result.has_updates);
+        assert!(result.truncated);
+        assert_eq!(result.chapter_count, 5);
+        assert_eq!(result.new_chapters_count, 0);
+        assert_eq!(result.total_available_chapters, 7);
+        assert!(result.epub_bytes.is_empty());
+        assert_eq!(
+            client.requested(),
+            vec!["https://ncode.syosetu.com/n0000ae/".to_string()]
+        );
+    }
+
+    #[tokio::test]
     async fn toc_html_without_episode_body_returns_parse_failed_instead_of_fallback() {
         let toc_only = r#"<html><body>
             <h1 class="p-novel__title">合成目次</h1>
