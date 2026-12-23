@@ -546,6 +546,21 @@ pub async fn check_web_novel_updates_with_client<C: WebNovelHttpClient>(
     } else {
         // 既存 EPUB が未キャッシュの場合は先頭から最大話数まで取得して最新 EPUB3 を構成する。
         let target_total = total_available.min(max_ep);
+        // 再構築後の章数が既存章数を下回ると、呼び出し側が chapter_count を巻き戻して
+        // 既存章と読書位置を失う。その場合は取得せず新着なしとして返す。
+        if existing_chapters > target_total {
+            return Ok(FetchedWebNovel {
+                title: toc.title,
+                author: toc.author,
+                source_url: resolved_url.to_string(),
+                chapter_count: existing_chapters,
+                total_available_chapters: total_available,
+                new_chapters_count: 0,
+                has_updates: false,
+                truncated: true,
+                epub_bytes: Vec::new(),
+            });
+        }
         let mut rebuilt = Vec::with_capacity(target_total);
         for ep in toc.episodes.iter().take(target_total) {
             let ep_url = validate_public_https_url(&ep.url)?;

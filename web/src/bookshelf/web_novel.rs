@@ -365,7 +365,7 @@ async fn check_book_updates_once(
                 book.author = resp.author.clone();
             }
             book.filename = epub_filename;
-            book.chapter_count = resp.chapter_count;
+            book.chapter_count = book.chapter_count.max(resp.chapter_count);
             book.source_url = Some(resp.source_url.clone());
         }
         let _ = save_bookshelf(&current);
