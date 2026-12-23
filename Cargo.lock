@@ -3856,7 +3856,6 @@ name = "openrustbooks-web"
 version = "0.8.1"
 dependencies = [
  "chrono",
- "console_error_panic_hook",
  "js-sys",
  "leptos",
  "leptos_router",
@@ -3867,7 +3866,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
- "tracing-wasm",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
