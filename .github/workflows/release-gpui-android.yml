@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -344,6 +344,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -354,6 +356,13 @@ jobs:
         shell: bash
         working-directory: gpui-android-release
         run: sha256sum -c SHA256SUMS.txt
+
+      - name: Build Provenance Attestation を生成
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            gpui-android-release/openrustbooks-gpui-android-arm64.apk
+            gpui-android-release/SHA256SUMS.txt
 
       - name: Pre-release を作成または更新
         shell: bash
@@ -376,11 +385,17 @@ jobs:
           - 注意: 実験ビルドのため、既存 Tauri 2 Android（\`com.openrustbooks.app\`）とは別アプリとして共存する
           EOF
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "ERROR: ${RELEASE_TAG} は公開済みのため上書きできません (Immutable Releases)" >&2
+              exit 1
+            fi
             gh release upload "$RELEASE_TAG" "$apk" "$sums" --clobber
-            gh release edit "$RELEASE_TAG" --title "OpenRustBooks GPUI ${RELEASE_TAG}" --prerelease=true --draft=false
+            gh release edit "$RELEASE_TAG" --title "OpenRustBooks GPUI ${RELEASE_TAG}" --notes-file "$notes" --prerelease=true --draft=false
           else
-            gh release create "$RELEASE_TAG" "$apk" "$sums" \
-              --prerelease --title "OpenRustBooks GPUI ${RELEASE_TAG}" --notes-file "$notes" --verify-tag
+            gh release create "$RELEASE_TAG" --draft --prerelease --title "OpenRustBooks GPUI ${RELEASE_TAG}" --notes-file "$notes" --verify-tag
+            gh release upload "$RELEASE_TAG" "$apk" "$sums" --clobber
+            gh release edit "$RELEASE_TAG" --prerelease=true --draft=false
           fi
           gh api "repos/${GH_REPO}/releases/tags/${RELEASE_TAG}" > "$RUNNER_TEMP/gpui-release.json"
           python3 - "$RUNNER_TEMP/gpui-release.json" "$RELEASE_TAG" <<'PY'
