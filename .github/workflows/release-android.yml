@@ -27,7 +27,7 @@ on:
         type: string
 
 concurrency:
-  group: release-android-${{ github.ref_name }}
+  group: release-android-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
