@@ -5,6 +5,8 @@
     ".": {
       "release-type": "simple",
       "package-name": "openrustbooks",
+      "draft": true,
+      "force-tag-creation": true,
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
       "extra-files": [
@@ -31,6 +33,11 @@
         {
           "type": "toml",
           "path": "gpui/Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='openrustbooks-core')].version"
+        },
+        {
+          "type": "toml",
+          "path": "gpui-android/Cargo.lock",
           "jsonpath": "$.package[?(@.name=='openrustbooks-core')].version"
         }
       ]
