@@ -353,7 +353,7 @@ jobs:
               exit 1
             fi
             gh release upload "$RELEASE_TAG" android-release/app-universal-release.apk android-release/SHA256SUMS.txt --clobber
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$notes" --draft=false --prerelease=false --latest
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --draft=false --prerelease=false --latest
           else
             gh release create "$RELEASE_TAG" --draft --title "$RELEASE_TAG" --notes-file "$notes" --verify-tag
             gh release upload "$RELEASE_TAG" android-release/app-universal-release.apk android-release/SHA256SUMS.txt --clobber
