@@ -120,3 +120,8 @@ fn AppRoutes() -> impl IntoView {
             </Routes>
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_snapshots;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ui_snapshot;

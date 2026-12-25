@@ -1,0 +1,52 @@
+bookshelf:
+  query: ""
+  favorites_only: false
+  tag_filter: null
+  sort: recent
+  total_items: 3
+  filtered_count: 3
+  page_count: 1
+  current_page: 0
+  page_bounds: "0..3"
+  import_limit_select: "64"
+  import_limit_storage: "64"
+  all_tags:
+    - "お気に入り棚"
+    - "技術書"
+    - "文学"
+    - "短編"
+  visible_items:
+    - id: "book-1"
+      title: "銀河鉄道の夜"
+      author: "宮沢賢治"
+      favorite: false
+      progress_percent: 42
+      chapter_count: 9
+      tags: ["文学", "短編"]
+    - id: "book-2"
+      title: "吾輩は猫である"
+      author: "夏目漱石"
+      favorite: true
+      progress_percent: 100
+      chapter_count: 11
+      tags: ["文学", "お気に入り棚"]
+    - id: "book-3"
+      title: "rust-guide"
+      author: "Rust Team"
+      favorite: true
+      progress_percent: 10
+      chapter_count: 20
+      tags: ["技術書"]
+reader_settings:
+  font_scale_rem: 1.125
+  line_height: 1.8
+  font_family: "sans"
+  reader_width: "standard"
+  dark: false
+  follow_system: true
+  sepia: false
+  vertical: false
+  continuous_scroll: false
+  tap_zones_enabled: false
+  downscale_images: false
+  jpeg_quality: 85
