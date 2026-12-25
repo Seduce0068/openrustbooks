@@ -29,7 +29,7 @@ reader_settings:
   font_family: "serif"
   reader_width: "narrow"
   dark: false
-  follow_system: true
+  follow_system: false
   sepia: true
   vertical: true
   continuous_scroll: true
