@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::reader_settings::{
     FONT_SCALES, LINE_HEIGHTS, READER_FONT_FAMILIES, READER_WIDTHS, ReaderSettings,
@@ -74,22 +74,11 @@ pub(crate) fn capture_web_semantic_snapshot(input: &WebAppSnapshotInput) -> Stri
     let bounds = bookshelf_page_bounds(current_page, filtered.len());
     let page_items = &filtered[bounds.clone()];
 
-    let font_scale_rem = FONT_SCALES
-        .get(input.reader.font_scale)
-        .copied()
-        .unwrap_or(FONT_SCALES[0]);
-    let line_height_val = LINE_HEIGHTS
-        .get(input.reader.line_height)
-        .copied()
-        .unwrap_or(LINE_HEIGHTS[0]);
-    let font_family_name = READER_FONT_FAMILIES
-        .get(input.reader.font_family)
-        .copied()
-        .unwrap_or(READER_FONT_FAMILIES[0]);
-    let reader_width_name = READER_WIDTHS
-        .get(input.reader.reader_width)
-        .copied()
-        .unwrap_or(READER_WIDTHS[0]);
+    let reader = input.reader.normalized();
+    let font_scale_rem = FONT_SCALES[reader.font_scale];
+    let line_height_val = LINE_HEIGHTS[reader.line_height];
+    let font_family_name = READER_FONT_FAMILIES[reader.font_family];
+    let reader_width_name = READER_WIDTHS[reader.reader_width];
 
     let mut out = String::new();
     let _ = writeln!(out, "bookshelf:");
@@ -148,51 +137,86 @@ pub(crate) fn capture_web_semantic_snapshot(input: &WebAppSnapshotInput) -> Stri
     let _ = writeln!(out, "  line_height: {line_height_val}");
     let _ = writeln!(out, "  font_family: {}", yaml_quote(font_family_name));
     let _ = writeln!(out, "  reader_width: {}", yaml_quote(reader_width_name));
-    let _ = writeln!(out, "  dark: {}", input.reader.dark);
-    let _ = writeln!(out, "  follow_system: {}", input.reader.follow_system);
-    let _ = writeln!(out, "  sepia: {}", input.reader.sepia);
-    let _ = writeln!(out, "  vertical: {}", input.reader.vertical);
-    let _ = writeln!(
-        out,
-        "  continuous_scroll: {}",
-        input.reader.continuous_scroll
-    );
-    let _ = writeln!(
-        out,
-        "  tap_zones_enabled: {}",
-        input.reader.tap_zones_enabled
-    );
-    let _ = writeln!(out, "  downscale_images: {}", input.reader.downscale_images);
-    let _ = writeln!(out, "  jpeg_quality: {}", input.reader.jpeg_quality);
+    let _ = writeln!(out, "  dark: {}", reader.dark);
+    let _ = writeln!(out, "  follow_system: {}", reader.follow_system);
+    let _ = writeln!(out, "  sepia: {}", reader.sepia);
+    let _ = writeln!(out, "  vertical: {}", reader.vertical);
+    let _ = writeln!(out, "  continuous_scroll: {}", reader.continuous_scroll);
+    let _ = writeln!(out, "  tap_zones_enabled: {}", reader.tap_zones_enabled);
+    let _ = writeln!(out, "  downscale_images: {}", reader.downscale_images);
+    let _ = writeln!(out, "  jpeg_quality: {}", reader.jpeg_quality);
 
     out
 }
 
 fn snapshot_path(name: &str) -> PathBuf {
+    assert!(
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'),
+        "invalid snapshot name {name:?}: expected ASCII letters, digits, '_' or '-'"
+    );
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("snapshots")
         .join(format!("{name}.snap.yaml"))
 }
 
+fn write_snapshot_atomically(path: &Path, actual: &str) {
+    let Some(parent) = path.parent() else {
+        panic!("golden snapshot path has no parent: {}", path.display());
+    };
+    if let Err(err) = fs::create_dir_all(parent) {
+        panic!(
+            "failed to create snapshot directory {} ({err})",
+            parent.display()
+        );
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("snapshot.snap.yaml");
+    let temp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    if let Err(err) = fs::write(&temp_path, actual) {
+        panic!(
+            "failed to write temporary golden snapshot {} for {} ({err})",
+            temp_path.display(),
+            path.display()
+        );
+    }
+    if let Err(err) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        panic!(
+            "failed to replace golden snapshot {} ({err})",
+            path.display()
+        );
+    }
+}
+
 pub(crate) fn assert_semantic_snapshot(name: &str, actual: &str) {
     let path = snapshot_path(name);
     if std::env::var("UPDATE_SNAPSHOTS").ok().as_deref() == Some("1") {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("create snapshot directory");
+        if std::env::var_os("CI").is_some() {
+            panic!(
+                "refusing to update golden snapshot {} with UPDATE_SNAPSHOTS=1 while CI is set; update snapshots locally",
+                path.display()
+            );
         }
-        fs::write(&path, actual).expect("write golden snapshot");
+        write_snapshot_atomically(&path, actual);
         return;
     }
 
     let expected = fs::read_to_string(&path).unwrap_or_else(|err| {
         panic!(
-            "missing golden snapshot {} ({err}); run with UPDATE_SNAPSHOTS=1 to generate",
+            "missing or unreadable golden snapshot {} ({err}); run with UPDATE_SNAPSHOTS=1 to generate",
             path.display()
         )
     });
     assert_eq!(
-        actual, expected,
-        "semantic UI snapshot mismatch for {name} (run with UPDATE_SNAPSHOTS=1 to update)"
+        actual,
+        expected,
+        "semantic UI snapshot mismatch for {name} at {} (run with UPDATE_SNAPSHOTS=1 to update)",
+        path.display()
     );
 }

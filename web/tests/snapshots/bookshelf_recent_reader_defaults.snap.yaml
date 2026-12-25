@@ -43,7 +43,7 @@ reader_settings:
   font_family: "sans"
   reader_width: "standard"
   dark: false
-  follow_system: true
+  follow_system: false
   sepia: false
   vertical: false
   continuous_scroll: false

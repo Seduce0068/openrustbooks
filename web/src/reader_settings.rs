@@ -149,8 +149,8 @@ impl Default for ReaderSettings {
     }
 }
 
-// `normalized` は wasm の load_settings() からのみ使うため wasm 限定。
-#[cfg(target_arch = "wasm32")]
+// wasm の load_settings() と snapshot harness が同じ正規化挙動を共有する。
+#[cfg(any(target_arch = "wasm32", test))]
 impl ReaderSettings {
     /// 範囲外の値を既定へ戻す。
     pub(crate) fn normalized(self) -> Self {

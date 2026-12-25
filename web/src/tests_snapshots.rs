@@ -1,33 +1,10 @@
 //! Golden semantic UI snapshot tests for `openrustbooks-web`.
 
-use crate::reader_settings::{
-    DEFAULT_FONT_SCALE, DEFAULT_LINE_HEIGHT, DEFAULT_READER_FONT_FAMILY, DEFAULT_READER_WIDTH,
-    ReaderSettings, default_jpeg_quality, default_swipe_threshold,
-    default_vertical_scroll_threshold,
-};
+use crate::reader_settings::ReaderSettings;
 use crate::storage_bookshelf::{BackupImportLimit, BookshelfItem, BookshelfSortOrder};
 use crate::ui_snapshot::{
     WebAppSnapshotInput, assert_semantic_snapshot, capture_web_semantic_snapshot,
 };
-
-fn default_reader_settings() -> ReaderSettings {
-    ReaderSettings {
-        font_scale: DEFAULT_FONT_SCALE,
-        line_height: DEFAULT_LINE_HEIGHT,
-        dark: false,
-        follow_system: true,
-        swipe_threshold: default_swipe_threshold(),
-        vertical_scroll_threshold: default_vertical_scroll_threshold(),
-        downscale_images: false,
-        jpeg_quality: default_jpeg_quality(),
-        font_family: DEFAULT_READER_FONT_FAMILY,
-        reader_width: DEFAULT_READER_WIDTH,
-        sepia: false,
-        vertical: false,
-        continuous_scroll: false,
-        tap_zones_enabled: false,
-    }
-}
 
 fn sample_bookshelf() -> Vec<BookshelfItem> {
     vec![
@@ -89,7 +66,7 @@ fn semantic_snapshot_bookshelf_recent_and_reader_defaults() {
         sort: BookshelfSortOrder::Recent,
         requested_page: 0,
         import_limit: BackupImportLimit::Mib64,
-        reader: default_reader_settings(),
+        reader: ReaderSettings::default(),
     };
 
     let yaml = capture_web_semantic_snapshot(&input);
@@ -98,15 +75,17 @@ fn semantic_snapshot_bookshelf_recent_and_reader_defaults() {
 
 #[test]
 fn semantic_snapshot_bookshelf_filtered_favorites_and_vertical_reader() {
-    let mut reader = default_reader_settings();
-    reader.font_scale = 3;
-    reader.line_height = 2;
-    reader.font_family = 1;
-    reader.reader_width = 0;
-    reader.sepia = true;
-    reader.vertical = true;
-    reader.continuous_scroll = true;
-    reader.tap_zones_enabled = true;
+    let reader = ReaderSettings {
+        font_scale: 3,
+        line_height: 2,
+        font_family: 1,
+        reader_width: 0,
+        sepia: true,
+        vertical: true,
+        continuous_scroll: true,
+        tap_zones_enabled: true,
+        ..ReaderSettings::default()
+    };
 
     let input = WebAppSnapshotInput {
         items: sample_bookshelf(),
@@ -133,7 +112,7 @@ fn semantic_snapshot_detects_filter_sort_and_reader_mode_regressions() {
         sort: BookshelfSortOrder::TitleAsc,
         requested_page: 0,
         import_limit: BackupImportLimit::Mib256,
-        reader: default_reader_settings(),
+        reader: ReaderSettings::default(),
     };
     let snap_base = capture_web_semantic_snapshot(&base);
     assert!(
@@ -156,8 +135,10 @@ fn semantic_snapshot_detects_filter_sort_and_reader_mode_regressions() {
         "favorites_only must filter down to 2 items:\n{snap_fav}"
     );
 
-    let mut vertical_reader = default_reader_settings();
-    vertical_reader.vertical = true;
+    let vertical_reader = ReaderSettings {
+        vertical: true,
+        ..ReaderSettings::default()
+    };
     let vertical_input = WebAppSnapshotInput {
         reader: vertical_reader,
         ..fav_only
