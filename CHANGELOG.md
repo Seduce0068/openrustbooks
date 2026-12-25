@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.2](https://github.com/Seduce0068/openrustbooks/compare/v0.8.1...v0.8.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **web-novel:** prevent chapter count rollback when cached EPUB is missing ([#124](https://github.com/Seduce0068/openrustbooks/issues/124)) ([5ede51e](https://github.com/Seduce0068/openrustbooks/commit/5ede51ef6a79bf5c03e16bc4f790cad2c72ebc05))
+* **web:** remove unused console_error_panic_hook and tracing-wasm deps ([#125](https://github.com/Seduce0068/openrustbooks/issues/125)) ([a623f82](https://github.com/Seduce0068/openrustbooks/commit/a623f82a049a662052af48a1640e177e9699b358))
+
 ## [0.8.1](https://github.com/Seduce0068/openrustbooks/compare/v0.8.0...v0.8.1) (2026-12-21)
 
 ### Bug Fixes
