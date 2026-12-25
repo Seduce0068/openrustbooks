@@ -1,6 +1,6 @@
 # GPUI 独立 workspace の CI ゲート（ADR-0366）。
 #
-# gpui/ は root workspace と分離された standalone workspace で、MSRV 1.100 と
+# gpui/ は root workspace と分離された standalone workspace で、最新 stable と
 # ネイティブ描画スタック（wayland / x11 / Vulkan 等）を要求する。全 PR で
 # ツールチェーンを取得するとコストが高いため、gpui/ か共有 core/ を触った PR だけ
 # 実行する。
@@ -47,12 +47,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Rust ツールチェーン（gpui の MSRV 1.100）
+      - name: Rust ツールチェーン（gpui 用 stable）
         run: |
           # minimal プロファイルには rustfmt / clippy が含まれないため明示する。
-          rustup toolchain install 1.100.0 --profile minimal \
+          rustup toolchain install stable --profile minimal \
             --component rustfmt,clippy --no-self-update
-          rustup default 1.100.0
+          rustup default stable
           rustc --version
 
       - name: ネイティブ依存（wayland / x11 / Vulkan / フォント）
