@@ -1,0 +1,38 @@
+bookshelf:
+  query: "猫"
+  favorites_only: true
+  tag_filter: "文学"
+  sort: favorite_first
+  total_items: 3
+  filtered_count: 1
+  page_count: 1
+  current_page: 0
+  page_bounds: "0..1"
+  import_limit_select: "custom"
+  import_limit_storage: "custom:512"
+  all_tags:
+    - "お気に入り棚"
+    - "技術書"
+    - "文学"
+    - "短編"
+  visible_items:
+    - id: "book-2"
+      title: "吾輩は猫である"
+      author: "夏目漱石"
+      favorite: true
+      progress_percent: 100
+      chapter_count: 11
+      tags: ["文学", "お気に入り棚"]
+reader_settings:
+  font_scale_rem: 1.5
+  line_height: 2.1
+  font_family: "serif"
+  reader_width: "narrow"
+  dark: false
+  follow_system: true
+  sepia: true
+  vertical: true
+  continuous_scroll: true
+  tap_zones_enabled: true
+  downscale_images: false
+  jpeg_quality: 85
