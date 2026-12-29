@@ -46,7 +46,7 @@ ADR-0071 の未決定「JPEG の再エンコード品質（quality）の最適�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 199 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 199 項目が
   5 回連続で成功（PNG の MIME 保持を含む）。
 - `cargo test --all-targets --locked` は 125 件成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。

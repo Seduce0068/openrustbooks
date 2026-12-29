@@ -49,7 +49,7 @@ native の 6 ゲートは `-D warnings` で通っていたが、wasm32 ターゲ
 
 - `cargo clippy -p openrustbooks-web --target wasm32-unknown-unknown --locked`
   が警告 0 件で完了。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 147 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 147 項目が
   5 回連続で成功。
 - `cargo test --all-targets --locked` は 119 件成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。

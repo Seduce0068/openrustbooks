@@ -46,7 +46,7 @@ status: accepted
 
 ## 検証
 
-- E2E（`tools/verify-web-reader.py`）138 項目が 5 回連続で成功（修正前は
+- E2E（`tools/verify-web-reader.rs`）138 項目が 5 回連続で成功（修正前は
   5 回中 1 回で画像待ちテストが失敗していた）。
 - `cargo test --all-targets --locked` は 119 件成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。

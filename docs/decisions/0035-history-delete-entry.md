@@ -55,7 +55,7 @@ ADR-0031 までで履歴の全消去（クリア）はできたが、任意の 1
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 136 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 136 項目が
   5 回中 4 回成功。残り 1 回は既存の画像読み込み待ちテストが
   タイミングで失敗したが、attempts の記録では画像は最終的に
   `complete: true` になっており、今回の削除機能とは無関係。

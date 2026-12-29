@@ -54,7 +54,7 @@ ADR-0043 で SVG のスクリプト実行経路を塞いだが、
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 156 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 156 項目が
   7 回中 6 回成功。残り 1 回は既存のフラグメントスクロールテストが
   タイミングで失敗したが、今回の SVG 変更とは無関係。
   `https://` / `data:` の外部参照が除去され、相対参照 `images/pic.png` が

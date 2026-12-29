@@ -17,7 +17,7 @@ README は実 WebView 未検証と EPUB / ZIP / Markdown を設計段階と記�
 ADR-0282 / 0283 で実 WebView 検証と WDIO ゲートが完了し、
 EPUB / ZIP / Markdown は実装済みだった。
 runbook-verified-build は E2E current を 255 と記載していたが、
-現行は Checker(expected=256) だった。
+現行は Checker::new(256) だった。
 
 ## 決定
 
@@ -36,7 +36,7 @@ runbook-verified-build は E2E current を 255 と記載していたが、
 | --- | --- |
 | 入口文書を現行状態へ更新（採用） | 利用者とコントリビューターの誤認を防ぐ |
 | ADR のみ更新 | README が古いままになる |
-| 255 を現行扱いに戻す | Checker(expected=256) と矛盾するため却下 |
+| 255 を現行扱いに戻す | Checker::new(256) と矛盾するため却下 |
 
 ## 検証（Runtime Proof）
 

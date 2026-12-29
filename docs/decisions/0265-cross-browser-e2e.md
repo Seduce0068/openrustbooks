@@ -15,7 +15,7 @@ status: accepted
 ## 背景
 
 グローバル規約の対象ブラウザは Chrome / Edge / Brave / Firefox / Safari。
-`tools/verify-web-reader.py` は CDP（`--chrome` で実行ファイル指定）で
+`tools/verify-web-reader.rs` は CDP（`--chrome` で実行ファイル指定）で
 単一エンジンを起動し、check 名 255 件（check 238 + equal 17）を検証する
 （[ADR-0263](0263-e2e-count-gate.md)）。
 従来の E2E は Chrome / Chromium のみで、5 ブラウザ検証は未決定だった
@@ -63,7 +63,7 @@ status: accepted
 - Firefox: `Mozilla Firefox 160.0.1` は installed だが CDP 非対応のため未実行。
 - Brave / Safari: `command -v` で not_found。Safari は macOS 専用。
 - `./scripts/verify.sh`: 全ゲート成功、E2E 255 passed / 0 failed。
-- 本 ADR の 255 件は 2026-11-20 時点の履歴値。現行は `Checker(expected=256)`
+- 本 ADR の 255 件は 2026-11-20 時点の履歴値。現行は `Checker::new(256)`
   （check 239 + equal 17、ADR-0272 の Tauri mock +1）で、
   256 件での Chrome / Edge 実機再検証は未実施。
 

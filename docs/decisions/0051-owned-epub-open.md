@@ -51,7 +51,7 @@ ADR-0013 の未決定「読み込み時のメモリコピー（`ArrayBuffer`・`
 - `core/src/epub.rs` に `open_owned_matches_open` テストを追加し、
   メタデータ・章一覧・本文 HTML が `open` と一致することを確認。
 - `cargo test --all-targets --locked` は 121 件成功（119 → 121）。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 166 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 166 項目が
   5 回中 4 回成功。残り 1 回は既知のフラグメントスクロールのフレークで、
   本変更とは無関係（別途調査中）。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。

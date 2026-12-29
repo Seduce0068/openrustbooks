@@ -59,7 +59,7 @@ ADR-0157 の未決定として、`import_positions()` が
 
 - エージェント 2 体（実装担当・監査担当）が独立にコードを追跡し、
   いずれも no-op と結論。
-- `web/src/lib.rs` / `tools/verify-web-reader.py` の差分は HEAD と同一。
+- `web/src/lib.rs` / `tools/verify-web-reader.rs` の差分は HEAD と同一。
 - コード変更がないため compile / test / E2E は再実行せず、
   前回の `./scripts/verify.sh` rc=0（E2E 234/0）を適用。
 - CI は billing issue で実行不可（ローカル検証で代替）。

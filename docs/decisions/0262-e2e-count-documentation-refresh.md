@@ -15,8 +15,8 @@ status: accepted
 
 ## 背景（更新前の現状）
 
-- **コード**: `tools/verify-web-reader.py:887` の `Checker(expected=255)` が期待総数。
-  Python AST 抽出で `checker.check` 238 + `checker.equal` 17 = 255、同名重複 0。
+- **コード**: `tools/verify-web-reader.rs:887` の `Checker::new(255)` が期待総数。
+  Rust ソース抽出で `ctx.check` 238 + `ctx.equal` 17 = 255、同名重複 0。
 - **トレーサビリティ**: `docs/e2e-traceability.md:29,87` は期待総数 255 と
   割り当て 255 件（check 238 + equal 17）で一致していた。
 - **current 表記の残存**: `todo.md` の CI-H01 と
@@ -27,7 +27,7 @@ status: accepted
 ## 決定
 
 - E2E 総数の current 表記は **255 件**（check 238 + equal 17）とする。
-- 出典はコードの `Checker(expected=255)` のみとし、文書側で手計算しない
+- 出典はコードの `Checker::new(255)` のみとし、文書側で手計算しない
   （ADR-0090 を継承）。
 - `todo.md` の CI-H01 と `docs/documentation-operations.md` の出自節を 255 へ追従する。
 - 254 件（check 237 + equal 17）と 253 件は ADR-0225 / ADR-0220 の履歴更新として
@@ -36,7 +36,7 @@ status: accepted
 
 ## 根拠
 
-- ADR-0090: 期待総数は常にコード（`Checker(expected=...)`）を出典とする。
+- ADR-0090: 期待総数は常にコード（`Checker::new(...)`）を出典とする。
 - ADR-0182: 同名 check の重複を検知する。欠落検知は ADR-0090 の期待総数ゲートの役割で、
   両者を合わせて 255 件の内訳の妥当性を担保する。
 - ADR-0220: 253 件への追従（2 件を VC-004 / VC-009 へ割り当て）。
@@ -58,7 +58,7 @@ status: accepted
 
 ## 検証
 
-- AST 抽出: `checker.check` 238 + `checker.equal` 17 = 255、同名重複 0。
+- Rust ソース抽出: `ctx.check` 238 + `ctx.equal` 17 = 255、同名重複 0。
 - `npx markdownlint-cli2 'docs/**/*.md' README.md todo.md`: 0 issues。
 
 ## 参照

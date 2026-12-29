@@ -59,7 +59,7 @@ OKF フロントマター、RFC 3339、見出し階層、索引・log の更新�
 `docs/decisions/index.md`（件数と項目、自動生成領域は HTML コメントで区切る）、
 `docs/index.md`、`docs/log.md`、`README.md` を同じコミットで更新する。
 VC / REQ と E2E の対応は `docs/e2e-traceability.md` を正とし、
-E2E 総数は `Checker(expected=...)` を出典とする。
+E2E 総数は `Checker::new(...)` を出典とする。
 
 ### 検証
 
@@ -70,7 +70,7 @@ E2E 総数は `Checker(expected=...)` を出典とする。
 
 - 共通指示セクション 8 が OKF / RFC 3339 / 見出し階層 / 予約ファイル / lint を規定しており、
   本 ADR は其内容をプロジェクト内へ写したもので、新たな形式を導入しない。
-- `Checker(expected=254)` は `tools/verify-web-reader.py:845` の実測であり、
+- `Checker::new(254)` は `tools/verify-web-reader.rs:845` の実測であり、
   E2E 総数をコード出典にする既存契約（ADR-0090 / 0182 / 0220 / 0225）を維持する。
 - 設定ファイルをリポジトリ直下へ置くことで、一時ファイルの有無に左右されない
   同一の検証を誰でも再現できる。CLI 側の設定自動検出により日常コマンドは短いままである。

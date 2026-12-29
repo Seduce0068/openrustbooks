@@ -51,10 +51,10 @@ DOM 契約変更を伴うため第二段の別 ADR に委ねる。
 
 ## 検証（Runtime Proof）
 
-- `python3 -m py_compile tools/verify-web-reader.py`、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、
   `cargo fmt --all -- --check`、
   `cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked`: 成功。
-- AST 抽出: check 237 + equal 17 = **254**（`Checker(expected=254)` を維持）。
+- AST 抽出: check 237 + equal 17 = **254**（`Checker::new(254)` を維持）。
 - `./scripts/verify.sh`: 全ゲート成功、E2E **254 項目すべて成功**。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

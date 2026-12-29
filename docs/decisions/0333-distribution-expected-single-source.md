@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "ADR-0333: 配布保持ゲートの E2E 期待値を単一情報源化"
-description: "check-distribution-path.sh が Checker(expected=N) を AST 抽出し、manifest と照合する決定。"
+description: "check-distribution-path.sh が Checker::new(N) を Rust ソースから抽出し、manifest と照合する決定。"
 tags:
   - ADR
   - CI
@@ -15,14 +15,14 @@ status: accepted
 ## 背景
 
 check-distribution-path.sh は E2E expected に 256 をハードコードしていたが、
-コード出典は Checker(expected=263) へ更新済みだった。
+コード出典は Checker::new(263) へ更新済みだった。
 verify.sh --dist が全ゲート成功後も配布保持段階で常に失敗し、
 runbook の保持・更新・ロールバック手順が実行不能だった。
 
 ## 決定
 
-- check-distribution-path.sh が tools/verify-web-reader.py を Python AST で解析し、
-  `Checker(expected=N)` の正の整数リテラルを単一情報源として抽出する。
+- check-distribution-path.sh が tools/verify-web-reader.rs と include 先 .rs を Rust ソースとして解析し、
+  `Checker::new(N)` の正の整数リテラルを単一情報源として抽出する。
 - 抽出不能 / 複数 / 不正リテラル / 出典ファイル欠落は fail-closed。
 - manifest の e2e expected を抽出版と照合し、fixture / 自己検査も同じ値を使う。
 - `passed: 0` は「1 件も実行していない」成功風記録として拒否する。

@@ -59,7 +59,7 @@ ADR-0024 で localStorage に永続化されているが、バックアップの
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 116 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 116 項目が
   3 回連続で成功。履歴について、エクスポート対象の履歴が保存されている
   こと、新形式のインポートで履歴が復元されることを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

@@ -62,7 +62,7 @@ ADR-0136 / 0137 で方針と依存の互換性が決定されていたが、未�
   `clippy --all-targets --locked -- -D warnings`: すべて成功。
 - wasm32 core / web check、wasm-bindgen-test: 成功。
 - `cargo audit --no-fetch`: 脆弱性 0、警告 baseline 10 のまま。
-- `python3 -m py_compile tools/verify-web-reader.py`: 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`: 成功。
 - `./scripts/verify.sh` rc=0、E2E **231 項目 5 回連続 0 失敗**。
 - 全テスト: core 192 + desktop 56 + web 2、wasm-test 4。
 - CI は billing issue で実行不可（ローカル検証で代替）。

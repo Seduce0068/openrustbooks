@@ -30,7 +30,7 @@ ADR-0304 の除外 9 件には含まれず、未配線告知も無かった。
   `cargo clippy --all-targets --locked -- -D warnings`: rc=0。
 - `cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked`: rc=0。
 - `npm run build:wdio` / `bash scripts/ci-wdio-test.sh`: rc=0（settings 3 passing）。
-- E2E `Checker(expected=273)` は不変（既存 check 名・件数を変更せず）。
+- E2E `Checker::new(273)` は不変（既存 check 名・件数を変更せず）。
 
 ## 未決定
 

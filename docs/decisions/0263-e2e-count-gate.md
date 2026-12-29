@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "ADR-0263: E2E 期待件数の整合ゲート"
-description: "Checker(expected=N) を唯一の出典として current 文書表記とのズレを fail-closed で検出する静的ゲートを記録する。"
+description: "Checker::new(N) を唯一の出典として current 文書表記とのズレを fail-closed で検出する静的ゲートを記録する。"
 tags:
   - ADR
   - e2e
@@ -14,14 +14,14 @@ status: accepted
 
 ## 背景
 
-`tools/verify-web-reader.py` の `Checker(expected=255)` が E2E 期待総数の出典だが、
+`tools/verify-web-reader.rs` の `Checker::new(255)` が E2E 期待総数の出典だが、
 `todo.md` と `docs/documentation-operations.md` の current 表記は手運用で追従していた。
 ADR-0262 は自動検出ゲートの要否を未決定として残していた。
 
 ## 決定
 
 - `scripts/check-e2e-count-consistency.sh` を追加し、次を fail-closed で検査する:
-  - Python AST で `Checker(expected=N)` が丁度 1 件・正の整数リテラルであること。
+  - Rust ソース解析で `Checker::new(N)` が丁度 1 件・正の整数リテラルであること。
   - `checker.check` + `checker.equal` の第 1 引数文字列リテラル数が N と一致すること。
   - check 名に重複が無いこと（ADR-0182）。
   - `todo.md` の未着手 `CI-H01` 行と

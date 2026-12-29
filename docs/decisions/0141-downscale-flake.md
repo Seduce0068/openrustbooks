@@ -21,7 +21,7 @@ E2E は `wait_until(..., timeout=10)` の戻り値を無視し、
 
 ## 決定
 
-- `tools/verify-web-reader.py:2663-2681` を変更し、
+- `tools/verify-web-reader.rs:2663-2681` を変更し、
   `wait_until` の戻り値を確認する。
 - タイムアウト時は `naturalWidth` / `src` / `status` の診断ログを出してから
   10 秒再待機する（合計最大 20 秒）。

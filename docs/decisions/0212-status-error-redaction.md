@@ -61,7 +61,7 @@ status: accepted
   - 固定 status / console の固定文言。
   - `Err(` / `JsValue` / 型名 / ファイル名 / 本文の非含有。
   - サンプル EPUB の再表示。
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、wasm-web check、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、wasm-web check、
   `./scripts/verify.sh`: すべて成功。
 - E2E **252 項目すべて成功**。
 - CI は billing issue で実行不可（ローカル検証で代替）。

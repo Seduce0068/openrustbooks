@@ -30,7 +30,7 @@ ADR-0012 以来、縦書き・ページ送りは未決定として引き継が�
 - フラグメント: `getBoundingClientRect().top` 差（:249-270）。
 - 画像: `images_settled()` は `complete() && naturalWidth > 0`（:417-446）、
   縮小は `content.client_width()` 基準（:573,589）。
-- E2E: `scrollTop` キー 4 つ固定（`tools/verify-web-reader.py:837-842`）、
+- E2E: `scrollTop` キー 4 つ固定（`tools/verify-web-reader.rs:837-842`）、
   2px / 50px / 30px 閾値（ADR-0140）。
 - キーボード: 既存ハンドラに IME / dialog / 入力欄ガード（:2959-2988）。
   ページ送りキーは未実装。

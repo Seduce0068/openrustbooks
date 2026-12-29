@@ -38,7 +38,7 @@ ADR-0050 の未決定「より深い入れ子（例: 10000 階層）での挙動
 - `cargo test -p openrustbooks-core --lib --locked nesting` が成功
   （10000 階層は 5.54 秒）。
 - `cargo test --all-targets --locked` は 125 件成功（124 → 125）。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 187 項目が成功。
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 187 項目が成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

@@ -48,7 +48,7 @@ E2E では「エクスポートボタンの存在」と「個別のインポー�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 166 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 166 項目が
   5 回連続で成功。エクスポートファイルに `version: 1` / `positions` /
   `settings` / `history` が含まれ、そのファイルをそのままインポートして
   設定（fontScale=2）・履歴・読書位置が復元されることを確認した。

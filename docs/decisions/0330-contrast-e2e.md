@@ -26,14 +26,14 @@ ADR-0236 は静的なコントラスト比再計算のみで E2E 検証が無か
   emulation 前後の変化と WCAG 比（枠線 3:1 / 補助文字 4.5:1）を検証する。
 - 色リテラル固定比較は使わず、実行時の computed style から比を算出する。
 - emulation は try/finally で `features=[]` へ復元する。
-- 5 check を追加し `Checker(expected)` を 258 → 263 に更新する。
+- 5 check を追加し `Checker::new(N)` を 258 → 263 に更新する。
 - e2e-traceability.md / documentation-operations.md も 263 件へ追従する。
 - ADR-0236 の「prefers-contrast E2E なし」という記述は本 ADR が更新する。
 
 ## 検証（Runtime Proof）
 
-- `python3 -m py_compile tools/verify-web-reader.py`: rc=0。
-- check-e2e-count-consistency: `Checker(expected=263)` / 実数 263 一致。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`: rc=0。
+- check-e2e-count-consistency: `Checker::new(263)` / 実数 263 一致。
 - 隔離ポート E2E: **passed: 263, failed: 0 / all checks passed**。
 - `./scripts/verify.sh`: 全ゲート成功、E2E **263 passed / 0 failed**、WDIO gate rc=0。
 

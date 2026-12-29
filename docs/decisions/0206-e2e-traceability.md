@@ -15,7 +15,7 @@ status: accepted
 ## 背景
 
 `docs/requirements.md:140-153` の検証条件には ID が無く、
-`tools/verify-web-reader.py` の 251 件の check 名との対応も無かった（R6 TD-L07）。
+`tools/verify-web-reader.rs` の 251 件の check 名との対応も無かった（R6 TD-L07）。
 ADR-0090 の総数ゲートだけでは、要件から E2E 項目が消えても検出できない。
 TD-L05（期待総数コメントの不整合）は既に解消済みだった。
 
@@ -25,12 +25,12 @@ TD-L05（期待総数コメントの不整合）は既に解消済みだった�
   品質要件 7 件に VC-009〜015 を付与する（元の文言は変更しない）。
 - `docs/e2e-traceability.md` を追加し、
   VC ID / 要件 / E2E check 名 / 備考の対応表を記載する。
-- E2E check 名は `tools/verify-web-reader.py` から AST 抽出した
+- E2E check 名は `tools/verify-web-reader.rs` から AST 抽出した
   **251 件の実名のみ**を完全一致で使う。
 - 未カバー要件（VC-001 フォルダ、VC-005 ZIP、VC-007 Drive、
   VC-008 OS 連携、VC-006 Tauri 実保存、VC-015 実機 5 ブラウザ等）は
   未カバー表に理由を明記する。
-- 期待総数 251 はコード出典（`Checker(expected=251)`）とし、
+- 期待総数 251 はコード出典（`Checker::new(251)`）とし、
   ADR-0090 の方針を維持する。
 
 ## 選択肢と根拠

@@ -49,7 +49,7 @@ core は `landmarks()` と `page_list()` を公開しているが、Web UI は�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 106 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 106 項目が
   3 回連続で成功。landmarks について、ドロップダウンの存在、landmarks が
   読み込まれていること、選択で章が移動することを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

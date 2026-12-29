@@ -20,7 +20,7 @@ ADR-0149 で画像の `width` / `height` 予約を実装したが、
 
 ## 決定
 
-- `tools/verify-web-reader.py` に `CLS_PROBE` を追加し、
+- `tools/verify-web-reader.rs` に `CLS_PROBE` を追加し、
   `Page.addScriptToEvaluateOnNewDocument` で BOOT_PROBE 直後に登録する。
   - `PerformanceObserver('layout-shift')`、`buffered: true`。
   - `entry.hadRecentInput` は入力由来のため除外。
@@ -57,7 +57,7 @@ ADR-0149 で画像の `width` / `height` 予約を実装したが、
 
 ## 検証
 
-- `python3 -m py_compile`、fresh trunk build、`./scripts/verify.sh`: 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、fresh trunk build、`./scripts/verify.sh`: 成功。
 - E2E **5 回連続すべて 235/0**、CLS チェックも全回 ok。
 - 全単体テスト core 196 + desktop 56 + web 2、wasm-test 6、
   audit 脆弱性 0 件。

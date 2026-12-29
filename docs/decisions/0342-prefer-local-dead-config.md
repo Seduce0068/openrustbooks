@@ -28,7 +28,7 @@ ADR-0304 の dead config 方針に含まれていなかったため、利用者�
 - `check-config-dto-contract.sh` に `EXCLUDED_FROM_BOTH = {"prefer_local"}` を追加し、
   どちら側への再登場も fail-closed で拒否する。
 - E2E mock_config / fixture / requirements から dead キー・記述を削除するが、
-  check 名と `Checker(expected=263)` は変更しない。
+  check 名と `Checker::new(263)` は変更しない。
 
 ## 検証（Runtime Proof）
 

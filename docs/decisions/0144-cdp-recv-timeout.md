@@ -14,7 +14,7 @@ status: accepted
 
 ## 背景
 
-`tools/verify-web-reader.py` の `Cdp.send()` は `await self.ws.recv()` に
+`tools/verify-web-reader.rs` の `Cdp.send()` は `await self.ws.recv()` に
 タイムアウトが無く、CDP が応答しない場合 `wait_until` の 20 秒 deadline も
 効かず E2E 全体がハングし得た（ADR-0142 / 0143 の未決定）。
 
@@ -60,7 +60,7 @@ status: accepted
   2. `wait_until` が 0.10 秒で RuntimeError を再送出（False 化しない）。
   3. `run_checks()` が `pageerror: boom` と
      `expected 229 checks, but executed 0` を出力して再送出。
-- `python3 -m py_compile` rc=0。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs` rc=0。
 - 修正後 E2E 5 回連続すべて 229/0（125〜153 秒／回）。
 - `./scripts/verify.sh` rc=0（全 11 ゲート、E2E 229/0）。
 - CI は billing issue で実行不可（ローカル検証で代替）。

@@ -49,7 +49,7 @@ ADR-0026・ADR-0030 まででインポートは同キーを常に上書きして
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 123 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 123 項目が
   3 回連続で成功。インポートのマージについて、既存の savedAt が新しい
   位置が上書きされないこと、既存キーが無い位置が取り込まれることを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

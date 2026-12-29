@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 // Tauri 生成の Android プロジェクトへ ACTION_SEND 共有ターゲットを追加するパッチ。
-// 互換元: scripts/patch-android-share-intent.py
 
 use std::env;
 use std::ffi::OsString;

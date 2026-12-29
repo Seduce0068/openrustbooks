@@ -32,7 +32,7 @@ status: accepted
 - `OPENRUSTBOOKS_GENERAL_TELEMETRY` の env マップは無効化する。
 - web の 6 箇所の form を「未配線」固定表示へ置換する。
 - E2E mock_config から dead キーのみ削除し、
-  check 名・件数・`Checker(expected=256)` は変更しない。
+  check 名・件数・`Checker::new(256)` は変更しない。
 
 ## 旧 ADR との関係
 

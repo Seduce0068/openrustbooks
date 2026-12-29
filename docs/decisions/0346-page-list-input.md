@@ -26,7 +26,7 @@ status: accepted
 - 照合は `trim().to_lowercase()` で行う。
 - 未検出時の status は既存 E2E 契約（数字のページ番号）を維持するが、
   数字以外の入力はエコーせず固定文言「ページが見つかりません。」を出す。
-- E2E check 名 / `Checker(expected=263)` は変更しない。
+- E2E check 名 / `Checker::new(263)` は変更しない。
 
 ## 検証（Runtime Proof）
 

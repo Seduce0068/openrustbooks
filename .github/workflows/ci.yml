@@ -77,6 +77,9 @@ jobs:
         run_rs_gate check-config-dto-contract
         run_rs_gate patch-android-insets --self-test
         run_rs_gate patch-android-share-intent --self-test
+        # CDP E2E ハーネスはブラウザ実行を verify.sh 側に置き、CI ではコンパイルと自己テストを検査する。
+        rustc --edition 2021 -D warnings tools/verify-web-reader.rs -o "$RUNNER_TEMP/verify-web-reader"
+        "$RUNNER_TEMP/verify-web-reader" --self-test
         cargo check -p openrustbooks-core --target wasm32-unknown-unknown --locked
         cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked
         run_rs_gate ci-wasm-test

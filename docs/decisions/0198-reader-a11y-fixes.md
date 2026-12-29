@@ -63,7 +63,7 @@ modern-web-guidance の accessibility では
 
 - E2E「Reader の ARIA 属性が可視ラベルとトグル状態に整合する」が ok。
 - AST 監査: check 234 + equal 17 = 251、check 名一意 251・重複 0（ADR-0182）。
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、wasm check、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、wasm check、
   `./scripts/verify.sh`: すべて成功。
 - E2E **251 項目すべて成功**。
 - CI は billing issue で実行不可（ローカル検証で代替）。

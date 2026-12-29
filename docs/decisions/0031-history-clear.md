@@ -54,7 +54,7 @@ ADR-0029 までで履歴一覧から任意の位置へジャンプできるが�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 121 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 121 項目が
   3 回連続で成功。履歴クリアについて、ボタンの存在、クリア後の履歴 1 件、
   Back ボタンの disabled、表示中の章が変わらないことを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

@@ -63,7 +63,7 @@ parse_table_alignment は未知値を Left へ黙ってフォールバックす�
 
 ## 完了記録（続き4）
 
-- EPUB2 NCX サンプルと 2 check を追加、Checker(expected)=258。
+- EPUB2 NCX サンプルと 2 check を追加、Checker::new(N)=258。
 - e2e-traceability / documentation-operations も 258 へ更新。
 - verify.sh 全ゲート成功（E2E 258、WDIO 1）。
 - VC 行の分割は ADR-0329 の未決定。
@@ -71,7 +71,7 @@ parse_table_alignment は未知値を Left へ黙ってフォールバックす�
 ## 完了記録（続き5）
 
 - prefers-contrast: more を CDP emulation + WCAG 比で検証（5 check）。
-- Checker(expected)=263、E2E/traceability/documentation-operations を更新。
+- Checker::new(N)=263、E2E/traceability/documentation-operations を更新。
 - verify.sh 全ゲート成功（E2E 263、WDIO 1）。
 - 既存リテラル比較の比ベース化は ADR-0330 の未決定。
 
@@ -90,7 +90,7 @@ parse_table_alignment は未知値を Left へ黙ってフォールバックす�
 
 ## 完了記録（第3cycle-1）
 
-- 配布保持ゲートを Checker(expected) AST 抽出へ接続。
+- 配布保持ゲートを Checker::new(N) AST 抽出へ接続。
 - self_test ログを stderr 化し --dist 保持フローを修正。
 - verify.sh --dist 実実行で保持成功、E2E 263 / WDIO gate rc=0。
 - verify.sh 側 grep 抽出の共通化は ADR-0333 の未決定。

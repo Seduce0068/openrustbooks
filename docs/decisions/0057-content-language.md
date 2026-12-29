@@ -44,7 +44,7 @@ ADR-0021 の未決定「スクリーンリーダーでの本文読み上げの�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 174 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 174 項目が
   5 回連続で成功。サンプル EPUB（言語 `ja`）で本文要素に `lang="ja"` が
   付くこと、UI 全体の `<html lang="ja">` が変わらないことを確認した。
 - `cargo test --all-targets --locked` は 121 件成功。

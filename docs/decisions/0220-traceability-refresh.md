@@ -33,8 +33,8 @@ missing / duplicate / extra 0 を要求している。
   - reduce の即時フラグメント移動 → **VC-004** の既存行
     （章移動・リンク解決・フラグメント履歴）へ追加。
 - 概要・集計・参照・`docs/index.md` の件数を 251 → 253 へ更新する。
-- 期待総数はコード出典とし、`tools/verify-web-reader.py:843` の
-  `Checker(expected=253)` を参照する（[ADR-0090](0090-e2e-expected-count.md) を維持）。
+- 期待総数はコード出典とし、`tools/verify-web-reader.rs:843` の
+  `Checker::new(253)` を参照する（[ADR-0090](0090-e2e-expected-count.md) を維持）。
   内訳は AST 実測の checker.check 236 + checker.equal 17 = 253 とする。
 - check 名の抽出は一時ファイル（`docs/e2e-traceability.md` 旧記載の
   `/tmp/e2e-check-names.txt`）に依存せず、Python AST を直接手順として記載する。

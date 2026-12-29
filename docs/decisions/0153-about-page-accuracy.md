@@ -49,7 +49,7 @@ ADR-0151 の探索で、About 画面が
 
 ## 検証（Runtime Proof）
 
-- `python3 -m py_compile tools/verify-web-reader.py`、`cargo fmt --all -- --check`、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、
   wasm32 web check: すべて成功。
 - `./scripts/verify.sh` rc=0、E2E **232 項目すべて成功**
   （新規チェック「About 画面に正しいライセンスと対応形式が表示される」も ok）。

@@ -61,7 +61,7 @@ updater は plugin 初期化のみで、
   input 復活 / merge 行欠落 / test 欠落はすべて rc=1。
 - `cargo test --all-targets --locked`: core 287 / desktop **83** / web 2。
 - `wasm-pack test --node --locked`: 14 passed。
-- AST: check 239 + equal 17 = 256、`Checker(expected=256)`。
+- AST: check 239 + equal 17 = 256、`Checker::new(256)`。
 - `./scripts/verify.sh`: 新ゲート rc=0、全ゲート成功、
   E2E **256 passed / 0 failed**。
 - CI は billing issue で実行不可（ローカル検証で代替）。

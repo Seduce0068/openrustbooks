@@ -52,7 +52,7 @@ ADR-0033 で `prefers-color-scheme` への追従を実装したが、初期値�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 140 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 140 項目が
   5 回連続で成功。初回起動で OS がダークなら追従が有効になること、
   既存設定に `followSystem` が無い場合は追従しないこと（後方互換）を
   `Emulation.setEmulatedMedia` で確認した。

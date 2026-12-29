@@ -99,16 +99,18 @@ OKF `type: Decision` と `##` 見出しで記述する。追加時は次をす�
 ## 要件・E2E トレーサビリティ
 
 - VC / REQ と E2E check 名の対応は `docs/e2e-traceability.md` を正とする。
-- check 名は `tools/verify-web-reader.py` を Python AST で解析し、
-  `checker.check` / `checker.equal` の第 1 引数（文字列リテラル）を完全一致で記載する。
-- E2E 総数はコードの `Checker(expected=...)` を出典とし、文書側で手計算しない。
+- check 名は `tools/verify-web-reader.rs`（include 先 `tools/verify-web-reader/*.rs` を含む）を
+  コメント・文字列を除いた Rust トークン列で解析し、
+  `ctx.check` / `ctx.check_simple` / `ctx.equal` / `ctx.equal_str` の第 1 引数（文字列リテラル）を
+  完全一致で記載する。
+- E2E 総数はコードの `Checker::new(...)` を出典とし、文書側で手計算しない。
   コード出典への固定は [ADR-0090](decisions/0090-e2e-expected-count.md)、
   同名 check の重複検知は [ADR-0182](decisions/0182-e2e-unique-check-names.md)、
   253 件への追従は [ADR-0220](decisions/0220-traceability-refresh.md) が根拠。
 - 254 件（check 237 + equal 17）は
   [ADR-0225](decisions/0225-broken-image-settling.md) の履歴更新として保持する。
 - current 値は 305 件（check 288 + equal 17）で、
-  出典は `tools/verify-web-reader.py` の `Checker(expected=305)` であり、
+  出典は `tools/verify-web-reader.rs` の `Checker::new(305)` であり、
   連続スクロール（`#reader-continuous-scroll`）および縦書き横スクロール位置復元の
   9 件、モバイル 390×844 タッチ CDP 検証ゲートの 5 件、モバイル本棚・ドロワー・
   読書本文領域の 7 件に加え、敵対的 UI スクロール・クリッピング検証の 9 件を
@@ -119,7 +121,7 @@ OKF `type: Decision` と `##` 見出しで記述する。追加時は次をす�
   [ADR-0245](decisions/0245-position-prune-notification.md)）は変更履歴として保持し、
   文書側の current 表記を追従させる決定は
   [ADR-0262](decisions/0262-e2e-count-documentation-refresh.md) に記録する。
-- current 値の単一情報源はコード（`Checker(expected=...)` と `checker.check` / `checker.equal`
+- current 値の単一情報源はコード（`Checker::new(...)` と `ctx.check` / `ctx.equal`
   の実数）であり、文書側の current 表記は頻出 drift を防ぐ補助検査に留める。
   current 表記とコード出典が drift した場合はコード出典が正とし、文書側を更新する。
   ズレは `scripts/check-e2e-count-consistency.sh` が verify.sh / CI extra_gates で

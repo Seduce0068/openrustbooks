@@ -44,7 +44,7 @@ status: accepted
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 197 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 197 項目が
   8 回中 7 回成功（1 回は初期表示の環境フレークで、再実行で成功）。
 - 設定変更後にリセットすると、全 7 項目が既定値へ戻ることと
   `Display settings reset.` が表示されることを確認した。

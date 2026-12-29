@@ -167,10 +167,12 @@ openrustbooks/
 - wasm-pack 0.13.1: `ci-wasm-test.sh` の wasm-test ゲートで使用。未導入なら 0.13.1 を
   自動導入し、導入失敗や版不一致なら fail-closed。
 - Node + npm: WDIO ゲート（Tauri WebView を操作、`npm run test:wdio`）で使用。`npm ci` 済みが前提。
-- Chrome または Chromium: CDP ベースの E2E（`tools/verify-web-reader.py`）専用。
+- Chrome または Chromium: CDP ベースの E2E（`tools/verify-web-reader.rs`）専用。
   `E2E_BROWSER` の既定値は `google-chrome`。
 - DISPLAY（X11 / Xvfb）: WDIO ゲートの Tauri WebView 起動に必要（未設定なら失敗）。
-- Python 3.10 以降 + websockets: `tools/verify-web-reader.py` の CDP E2E ゲートで使用。
+- rust-script: 手動の E2E 実行（`tools/verify-web-reader.rs`）と `scripts/verify.rs` で使用。
+- Python 3: 互換スクリプト `scripts/verify.sh` の audit allowlist 補助検査で使用
+  （E2E は Rust 標準ライブラリのみで動作する）。
 
 ### ビルド
 
@@ -230,7 +232,7 @@ cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked
 ### 一括検証
 
 全ゲートを再現するには「前提条件」のツール（Betterleaks / wasm-pack / Node + npm /
-Chrome または Chromium / DISPLAY / Python 3.10 以降 + websockets）が必要で、不足すると
+Chrome または Chromium / DISPLAY / Python 3（監査補助））が必要で、不足すると
 secrets / E2E / WDIO のいずれかが fail-closed で失敗する。Chrome または Chromium は
 CDP E2E 専用で、WDIO は Tauri WebView を操作するため DISPLAY を要する。wasm-pack は
 未導入時に 0.13.1 を自動導入し、導入失敗や版不一致の場合だけ wasm-test ゲートが
@@ -275,12 +277,12 @@ version・E2E 件数・CSP・Tauri plugin config・updater honesty・capability 
 ### 手動の E2E 検証
 
 Web 版リーダーの表示と移動は、ヘッドレス Chrome を使った
-`tools/verify-web-reader.py` で確認できる。Python 3.10 以降（`websockets`）と
+`tools/verify-web-reader.rs` で確認できる。Rust 標準ライブラリのみで動作し、
 Chrome/Chromium が必要で、サンプル EPUB は一時ディレクトリに生成する。
 
 ```bash
 cd web && trunk build --dist dist
-cd .. && python3 tools/verify-web-reader.py --dist web/dist
+cd .. && rust-script tools/verify-web-reader.rs --dist web/dist
 ```
 
 待機は条件待ちを優先し、到達条件のない固定 sleep は据え置いている
@@ -822,7 +824,7 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [0262-e2e-count-documentation-refresh](docs/decisions/0262-e2e-count-documentation-refresh.md)
   - E2E 総数の current 表記をコード出典（255）へ追従させ、履歴的数値は保持する決定を記録する。
 - [0263-e2e-count-gate](docs/decisions/0263-e2e-count-gate.md)
-  - Checker(expected=N) を唯一の出典として current 文書表記とのズレを fail-closed で検出する静的ゲートを記録する。
+  - Checker::new(N) を唯一の出典として current 文書表記とのズレを fail-closed で検出する静的ゲートを記録する。
 - [0264-tauri-ipc-path-acceptance](docs/decisions/0264-tauri-ipc-path-acceptance.md)
   - withGlobalTauri 未設定で desktop も IPC が動かない可能性を記録し、3 経路を比較してコード変更なしの設計受容を選択する。
 - [0265-cross-browser-e2e](docs/decisions/0265-cross-browser-e2e.md)
@@ -879,7 +881,7 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
 - [0290-ci-reproducibility](docs/decisions/0290-ci-reproducibility.md)
   - wasm-pack 固定、lock 不変検証、dependabot npm、WDIO cleanup の安全化で CI の再現性を高める決定。
 - [0291-e2e-count-single-source](docs/decisions/0291-e2e-count-single-source.md)
-  - E2E 期待件数を Checker(expected=N) のみに依存させ、todo.md の CI-H01 行をゲート条件から外す決定。
+  - E2E 期待件数を Checker::new(N) のみに依存させ、todo.md の CI-H01 行をゲート条件から外す決定。
 - [0292-ai-empty-response](docs/decisions/0292-ai-empty-response.md)
   - choices / content / response が欠落した応答を空文字成功とせず、固定文言の provider エラーへ変換する決定。
 - [0293-lint-retry-feedback](docs/decisions/0293-lint-retry-feedback.md)
@@ -997,7 +999,7 @@ cd .. && python3 tools/verify-web-reader.py --dist web/dist
   - 空／空白のみの API キー入力を保存 command へ送らず、設定済みキーを誤って削除しないようにする決定。
   - lint / auto-fix はローカル処理として LintConfig から直接構築し、既定の AI 無効でも動作可能にする決定。
   - 本文更新・世代前進・unsaved 設定を単一クリティカルセクションで行い、close との競合を防ぐ決定。
-  - check-distribution-path.sh が Checker(expected=N) を AST 抽出し、manifest と照合する決定。
+  - check-distribution-path.sh が Checker::new(N) を Rust ソースから抽出し、manifest と照合する決定。
   - check-capability-scope.sh は web 側ソース検査であり、実 WebView の権限制限ではないことを明示する決定。
   - ブラウザ非対応と desktop IPC 失敗を別の固定文言で表示する決定。
   - 高コントラスト設定の CSS を CDP emulation と WCAG コントラスト比で検証する決定。

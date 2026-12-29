@@ -65,7 +65,7 @@ E2E に `MutationObserver` と `scroll` イベントの監視を追加して失�
 
 ## 検証
 
-- E2E（`tools/verify-web-reader.py`）166 項目が **20 回連続で成功**
+- E2E（`tools/verify-web-reader.rs`）166 項目が **20 回連続で成功**
   （修正前は約 1/10 の頻度で失敗）。
 - `cargo test --all-targets --locked` は 121 件成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。

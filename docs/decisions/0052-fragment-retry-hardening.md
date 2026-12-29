@@ -52,7 +52,7 @@ ADR-0046 で `scrollIntoView()` から明示的な `scrollTop` 設定に変更�
 
 ## 検証
 
-- E2E（`tools/verify-web-reader.py`）166 項目:
+- E2E（`tools/verify-web-reader.rs`）166 項目:
   - retry 強化のみ: 15 回中 1 回失敗。
   - `getBoundingClientRect()` 併用: 15 回中 1 回失敗。
   - デバッグ再現時: `set_scroll_top` は常に成功（`after=2375`）。

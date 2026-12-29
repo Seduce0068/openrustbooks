@@ -57,7 +57,7 @@ ADR-0016 までで章・フラグメント・スクロール位置の保存と�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 45 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 45 項目が
   3 回連続で成功。履歴について、初期状態の disabled、移動後の Back 有効化、
   Back / Forward の章移動、Back 時のスクロール復元、新規移動での Forward
   破棄、開き直しでのリセットを確認した。

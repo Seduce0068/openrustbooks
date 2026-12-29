@@ -14,7 +14,7 @@ status: accepted
 
 ## 背景
 
-`tools/verify-web-reader.py` は `/json` の `pages[0]` に無条件接続していた
+`tools/verify-web-reader.rs` は `/json` の `pages[0]` に無条件接続していた
 （ADR-0090 / 0142 の未決定）。固定 DEBUG_PORT=9222 に既存 Chrome が残っている場合、
 誤ったページへ接続して起動待ちが 20 秒で失敗する可能性があった。
 
@@ -47,7 +47,7 @@ status: accepted
   `[::1]:9222` にフォールバックし、stderr の行は自プロセスのものを指す
   （実機確認）。
 - 起動前に `/json` を読む処理は残るが、接続先選択には使わない。
-- `tools/verify-web-reader.py` のみ変更（+124/-8）。
+- `tools/verify-web-reader.rs` のみ変更（+124/-8）。
 
 ## 検証（Runtime Proof）
 

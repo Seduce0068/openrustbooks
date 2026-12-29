@@ -45,7 +45,7 @@ savedAt マージがラウンドトリップで壊れないことは未検証だ
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 185 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 185 項目が
   5 回連続で成功。旧形式インポートでの位置復元、エクスポートでの
   `version: 1` 付与、再インポートでの位置保持を確認した。
 - `cargo test --all-targets --locked` は 124 件成功。

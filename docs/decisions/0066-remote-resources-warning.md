@@ -47,7 +47,7 @@ ADR-0060 の未決定「`remote-resources` 宣言を根拠に、利用者へ警�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 189 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 189 項目が
   5 回連続で成功。既存サンプル（宣言なし）では警告が出ないこと、
   `remote-resources` を宣言する EPUB で警告が出ることを確認した。
 - `cargo test --all-targets --locked` は 125 件成功。

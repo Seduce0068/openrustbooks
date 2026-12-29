@@ -62,7 +62,7 @@ IPC 経路（ADR-0270）と UI 起点 CAS / 構造化エラー（ADR-0269）は�
   update_config_patch の `expected + 1`、固定成功文言、
   JS エラー 0 を 1 check で検証。
 - AST: `checker.check` 239 + `checker.equal` 17 = **256**、
-  `Checker(expected=256)`、同名 check 0、文書の check 名 256 件と一致。
+  `Checker::new(256)`、同名 check 0、文書の check 名 256 件と一致。
 - `./scripts/verify.sh`: 全ゲート成功、
   E2E **256 passed / 0 failed**。
 - CI は billing issue で実行不可（ローカル検証で代替）。

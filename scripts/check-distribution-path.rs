@@ -6,7 +6,7 @@
 //
 // 第 1 引数省略時は DIST_ROOT（未設定なら既定の保持先）を検査する。
 // 第 2 引数に manifest.txt を渡すと、必須キー / e2e expected（コード出典の
-// Checker(expected=N) と一致）/ failed:0 / SHA256 行形式も検査する。
+// Checker::new(N) と一致）/ failed:0 / SHA256 行形式も検査する。
 // 成功時は readlink -m で正規化した絶対パスを stdout へ出力する。
 // 失敗時はパス不正が rc=2、manifest 不正／期待値抽出失敗が rc=1。
 //
@@ -46,241 +46,122 @@ fn default_dist_root() -> String {
     format!("{}/.local/share/openrustbooks-verified", home)
 }
 
-// ---------- Python tokenizer（AST 代替） ----------
-
-#[derive(Clone, Debug)]
-enum TokenKind {
-    Name(String),
-    Int(i128),
-    Str,
-    OtherNum,
-    Punct(char),
-}
-
-struct Token {
-    kind: TokenKind,
-}
-
-fn is_name(token: &Token, expected: &str) -> bool {
-    matches!(&token.kind, TokenKind::Name(name) if name == expected)
-}
-
-fn is_punct(token: &Token, expected: char) -> bool {
-    matches!(token.kind, TokenKind::Punct(ch) if ch == expected)
-}
-
-fn string_prefix_len(chars: &[char], i: usize) -> Option<usize> {
-    let mut j = i;
-    let mut count = 0;
-    while j < chars.len()
-        && count < 2
-        && matches!(chars[j].to_ascii_lowercase(), 'r' | 'b' | 'u' | 'f')
-    {
-        count += 1;
-        j += 1;
-    }
-    if count > 0 && j < chars.len() && (chars[j] == '\'' || chars[j] == '"') {
-        Some(j - i)
-    } else {
-        None
-    }
-}
-
-fn parse_int_literal(text: &str) -> Option<i128> {
-    let cleaned: String = text.chars().filter(|ch| *ch != '_').collect();
-    if cleaned.is_empty() {
-        return None;
-    }
-    let (radix, digits) = if let Some(rest) = cleaned
-        .strip_prefix("0x")
-        .or_else(|| cleaned.strip_prefix("0X"))
-    {
-        (16, rest)
-    } else if let Some(rest) = cleaned
-        .strip_prefix("0o")
-        .or_else(|| cleaned.strip_prefix("0O"))
-    {
-        (8, rest)
-    } else if let Some(rest) = cleaned
-        .strip_prefix("0b")
-        .or_else(|| cleaned.strip_prefix("0B"))
-    {
-        (2, rest)
-    } else {
-        if cleaned.contains('.') || cleaned.contains('e') || cleaned.contains('E') {
-            return None;
-        }
-        (10, cleaned.as_str())
-    };
-    i128::from_str_radix(digits, radix).ok()
-}
-
-fn tokenize_python(source: &str) -> Result<Vec<Token>, String> {
+// tools/verify-web-reader.rs と include 先 .rs の Checker::new(N) を抽出する。
+fn strip_rust_noise(source: &str) -> String {
     let chars: Vec<char> = source.chars().collect();
-    let mut tokens = Vec::new();
+    let mut out = String::with_capacity(source.len());
     let mut i = 0usize;
-    let mut line = 1usize;
-
     while i < chars.len() {
         let ch = chars[i];
-        if ch == '\n' {
-            line += 1;
-            i += 1;
-            continue;
-        }
-        if ch.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        if ch == '#' {
+        if ch == '/' && chars.get(i + 1) == Some(&'/') {
+            i += 2;
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
             continue;
         }
-        if ch == '\\' && i + 1 < chars.len() && chars[i + 1] == '\n' {
+        if ch == '/' && chars.get(i + 1) == Some(&'*') {
             i += 2;
-            line += 1;
+            let mut depth = 1usize;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
             continue;
         }
-
-        let prefix_len = string_prefix_len(&chars, i).unwrap_or(0);
-        let quote_pos = i + prefix_len;
-        if quote_pos < chars.len() && (chars[quote_pos] == '"' || chars[quote_pos] == '\'') {
-            let quote = chars[quote_pos];
-            let triple = quote_pos + 2 < chars.len()
-                && chars[quote_pos + 1] == quote
-                && chars[quote_pos + 2] == quote;
-            let start_line = line;
-            let mut j = quote_pos + if triple { 3 } else { 1 };
-            let mut terminated = false;
-            while j < chars.len() {
-                let current = chars[j];
-                if current == '\\' && j + 1 < chars.len() {
-                    if chars[j + 1] == '\n' {
-                        line += 1;
-                    }
-                    j += 2;
-                    continue;
-                }
-                if current == '\n' {
-                    line += 1;
-                }
-                if current == quote {
-                    if triple {
-                        if j + 2 < chars.len()
-                            && chars[j + 1] == quote
-                            && chars[j + 2] == quote
-                        {
-                            j += 3;
-                            terminated = true;
+        if (ch == 'r' || ch == 'b' || ch == 'c')
+            && chars.get(i + 1).is_some_and(|next| *next == '"' || *next == '#')
+        {
+            let mut j = i + 1;
+            let mut hashes = 0usize;
+            while j < chars.len() && chars[j] == '#' {
+                hashes += 1;
+                j += 1;
+            }
+            if chars.get(j) == Some(&'"') {
+                j += 1;
+                while j < chars.len() {
+                    if chars[j] == '"' {
+                        let mut k = j + 1;
+                        let mut count = 0usize;
+                        while k < chars.len() && chars[k] == '#' && count < hashes {
+                            count += 1;
+                            k += 1;
+                        }
+                        if count == hashes {
+                            j = k;
                             break;
                         }
-                        j += 1;
-                    } else {
-                        j += 1;
-                        terminated = true;
-                        break;
                     }
-                } else {
                     j += 1;
                 }
+                out.push(' ');
+                i = j;
+                continue;
             }
-            if !terminated {
-                return Err(format!("unterminated string literal (line {})", start_line));
-            }
-            tokens.push(Token {
-                kind: TokenKind::Str,
-            });
-            i = j;
-            continue;
         }
-
-        if ch.is_alphabetic() || ch == '_' {
-            let start = i;
+        if ch == '"' {
             i += 1;
-            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
-                i += 1;
-            }
-            tokens.push(Token {
-                kind: TokenKind::Name(chars[start..i].iter().collect()),
-            });
-            continue;
-        }
-
-        if ch.is_ascii_digit() {
-            let start = i;
-            i += 1;
-            while i < chars.len() && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '.'))
-            {
-                if chars[i] == '.' && i + 1 < chars.len() && chars[i + 1] == '.' {
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                } else if chars[i] == '"' {
+                    i += 1;
                     break;
+                } else {
+                    i += 1;
                 }
-                i += 1;
             }
-            let text: String = chars[start..i].iter().collect();
-            let kind = match parse_int_literal(&text) {
-                Some(value) => TokenKind::Int(value),
-                None => TokenKind::OtherNum,
-            };
-            tokens.push(Token { kind });
+            out.push(' ');
             continue;
         }
-
-        tokens.push(Token {
-            kind: TokenKind::Punct(ch),
-        });
+        if ch == '\'' {
+            if chars.get(i + 1) == Some(&'\\') {
+                i += 4;
+                continue;
+            }
+            if chars.get(i + 1).is_some() && chars.get(i + 2) == Some(&'\'') {
+                i += 3;
+                continue;
+            }
+        }
+        out.push(ch);
         i += 1;
     }
-
-    Ok(tokens)
+    out
 }
 
-fn matching_paren(tokens: &[Token], open: usize) -> Option<usize> {
-    let mut depth = 0i64;
-    for (index, token) in tokens.iter().enumerate().skip(open) {
-        if is_punct(token, '(') {
-            depth += 1;
-        } else if is_punct(token, ')') {
-            depth -= 1;
-            if depth == 0 {
-                return Some(index);
-            }
+fn source_files(root_dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let entry = root_dir.join("tools/verify-web-reader.rs");
+    if entry.is_file() {
+        files.push(entry);
+    }
+    let dir = root_dir.join("tools/verify-web-reader");
+    if dir.is_dir() {
+        if let Ok(read_dir) = fs::read_dir(&dir) {
+            let mut nested: Vec<PathBuf> = read_dir
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "rs"))
+                .collect();
+            nested.sort();
+            files.extend(nested);
         }
     }
-    None
+    files
 }
 
-fn find_keyword(tokens: &[Token], open: usize, close: usize, name: &str) -> Vec<usize> {
-    let mut found = Vec::new();
-    let mut depth = 0i64;
-    for index in open..close {
-        let token = &tokens[index];
-        if is_punct(token, '(') || is_punct(token, '[') || is_punct(token, '{') {
-            depth += 1;
-            continue;
-        }
-        if is_punct(token, ')') || is_punct(token, ']') || is_punct(token, '}') {
-            depth -= 1;
-            continue;
-        }
-        if depth != 1 || !is_name(token, name) {
-            continue;
-        }
-        let previous_is_separator = index > open
-            && (is_punct(&tokens[index - 1], '(') || is_punct(&tokens[index - 1], ','));
-        let next_is_assign = index + 1 < close && is_punct(&tokens[index + 1], '=');
-        let not_double_assign = index + 2 >= close || !is_punct(&tokens[index + 2], '=');
-        if previous_is_separator && next_is_assign && not_double_assign {
-            found.push(index + 2);
-        }
-    }
-    found
-}
-
-// tools/verify-web-reader.py の Checker(expected=N) を抽出する。
 fn extract_expected_count(root_dir: &Path) -> Result<i128, ()> {
-    let source_file = root_dir.join("tools/verify-web-reader.py");
+    let source_file = root_dir.join("tools/verify-web-reader.rs");
     if !source_file.is_file() {
         eprintln!(
             "ERROR: 期待件数の出典が見つかりません: {}",
@@ -288,56 +169,57 @@ fn extract_expected_count(root_dir: &Path) -> Result<i128, ()> {
         );
         return Err(());
     }
-    let source = match fs::read_to_string(&source_file) {
-        Ok(source) => source,
-        Err(err) => {
-            eprintln!("ERROR: 期待件数の出典を解析できません: {}", err);
-            return Err(());
+    let mut found: Vec<i128> = Vec::new();
+    let mut invalid = false;
+    for path in source_files(root_dir) {
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(err) => {
+                eprintln!("ERROR: 期待件数の出典を解析できません: {}", err);
+                return Err(());
+            }
+        };
+        let cleaned = strip_rust_noise(&source);
+        let mut offset = 0usize;
+        while let Some(pos) = cleaned[offset..].find("Checker::new(") {
+            let open = offset + pos + "Checker::new(".len();
+            let rest = &cleaned[open..];
+            let trimmed = rest.trim_start();
+            let skip_ws = rest.len() - trimmed.len();
+            let digits_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digits_len > 0 {
+                let after_digits = trimmed[digits_len..].trim_start();
+                if after_digits.starts_with(')') {
+                    if let Ok(value) = trimmed[..digits_len].parse::<i128>() {
+                        if value > 0 {
+                            found.push(value);
+                        } else {
+                            invalid = true;
+                        }
+                    } else {
+                        invalid = true;
+                    }
+                } else {
+                    invalid = true;
+                }
+            } else {
+                invalid = true;
+            }
+            offset = open + skip_ws + digits_len + 1;
         }
-    };
-    let tokens = match tokenize_python(&source) {
-        Ok(tokens) => tokens,
-        Err(err) => {
-            eprintln!("ERROR: 期待件数の出典を解析できません: {}", err);
-            return Err(());
-        }
-    };
-
-    let checker_calls: Vec<usize> = tokens
-        .windows(2)
-        .enumerate()
-        .filter(|(index, window)| {
-            is_name(&window[0], "Checker")
-                && is_punct(&window[1], '(')
-                && (*index == 0 || !is_punct(&tokens[index - 1], '.'))
-        })
-        .map(|(index, _)| index + 1)
-        .collect();
-    if checker_calls.len() != 1 {
+    }
+    if found.len() != 1 {
         eprintln!(
-            "ERROR: Checker(...) の呼び出しは 1 件である必要があります（実際: {} 件）",
-            checker_calls.len()
+            "ERROR: Checker::new(...) の呼び出しは 1 件である必要があります（実際: {} 件）",
+            found.len()
         );
         return Err(());
     }
-
-    let open = checker_calls[0];
-    let close = matching_paren(&tokens, open).unwrap_or(tokens.len());
-    let expected_kw = find_keyword(&tokens, open, close, "expected");
-    if expected_kw.len() != 1 {
-        eprintln!(
-            "ERROR: Checker(expected=...) は 1 件である必要があります（実際: {} 件）",
-            expected_kw.len()
-        );
+    if invalid {
+        eprintln!("ERROR: Checker::new(...) は正の整数リテラルである必要があります");
         return Err(());
     }
-    match tokens.get(expected_kw[0]).map(|token| &token.kind) {
-        Some(TokenKind::Int(value)) if *value > 0 => Ok(*value),
-        _ => {
-            eprintln!("ERROR: Checker(expected=...) は正の整数リテラルである必要があります");
-            Err(())
-        }
-    }
+    Ok(found[0])
 }
 
 // Python の Path.resolve()/readlink -m 相当。

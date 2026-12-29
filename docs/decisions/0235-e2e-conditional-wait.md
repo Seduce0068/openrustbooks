@@ -15,7 +15,7 @@ status: accepted
 
 ## 目的
 
-E2E（`tools/verify-web-reader.py`）の swipe スタブが同じ TouchEvent を 2 回 dispatch
+E2E（`tools/verify-web-reader.rs`）の swipe スタブが同じ TouchEvent を 2 回 dispatch
 していた問題と、状態変化を固定時間の `asyncio.sleep()` で決めつけていた待機を解消し、
 到達条件が明確な箇所を条件待ちへ統一する。R6 R4-e2e#3,#4 / C08 の契約を満たす。
 
@@ -28,7 +28,7 @@ E2E（`tools/verify-web-reader.py`）の swipe スタブが同じ TouchEvent を
 - `asyncio.sleep()` が多数残り、章移動や DOM 更新・保存完了を固定時間で決めつけていた。
   時間経過は到達条件ではないため、環境差で取りこぼすとフレークの原因になる。
 - `wait_until()` は ADR-0183 で `RuntimeError` と一般例外を再送出する fail-closed 契約のまま。
-- E2E の check 名 254 件（check 237 + equal 17）と `Checker(expected=254)` は不変。
+- E2E の check 名 254 件（check 237 + equal 17）と `Checker::new(254)` は不変。
 
 ## 決定
 
@@ -65,7 +65,7 @@ E2E（`tools/verify-web-reader.py`）の swipe スタブが同じ TouchEvent を
 
 ## 影響
 
-- 変更: `tools/verify-web-reader.py`（実装エージェントが実施）。Rust コード・依存・CI 設定は変更なし。
+- 変更: `tools/verify-web-reader.rs`（実装エージェントが実施）。Rust コード・依存・CI 設定は変更なし。
 - 文書: 本 ADR を追加し、decisions / docs の各 index（234 → 235 件）、README、`docs/log.md`、
   `GOAL.md`、`todo.md`、`docs/e2e-traceability.md`（概要へ 1 行）を追従する。
 - `docs/e2e-traceability.md` の check 名と件数は一字も変更しない。AST 254/254 を維持する。
@@ -74,15 +74,15 @@ E2E（`tools/verify-web-reader.py`）の swipe スタブが同じ TouchEvent を
 
 ## 検証（Runtime Proof）
 
-- 実装エージェントの検証: `python3 -m py_compile` OK、AST 抽出 check 237 + equal 17 = 254、
-  期待総数 `Checker(expected=254)` と一致、`./scripts/verify.sh` 全ゲート終了コード 0、
+- 実装エージェントの検証: `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs` OK、AST 抽出 check 237 + equal 17 = 254、
+  期待総数 `Checker::new(254)` と一致、`./scripts/verify.sh` 全ゲート終了コード 0、
   E2E 254/0。
-- 文書エージェントの再検証（2026-11-19）: `python3 -m py_compile tools/verify-web-reader.py` OK、
+- 文書エージェントの再検証（2026-11-19）: `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs` OK、
   AST 抽出 237 + 17 = 254 / distinct 254 / `expected=254`、`npx markdownlint-cli2` は 0 issues。
 - 再現コマンド（Kubuntu / リポジトリルート）:
 
 ```bash
-python3 -m py_compile tools/verify-web-reader.py
+rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs
 npx --yes markdownlint-cli2 'docs/**/*.md' README.md todo.md
 ```
 

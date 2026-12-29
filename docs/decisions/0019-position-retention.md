@@ -63,7 +63,7 @@ localStorage の容量は有限で、上限に達すると保存が失敗し、�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 67 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 67 項目が
   5 回連続で成功。`savedAt` の記録、45 件投入後の 40 件以下への掃除、
   現在の本の保持、90 日超の削除、90 日以内の保持、設定キーの非対象、
   旧形式（`savedAt` なし）の復元を確認した。

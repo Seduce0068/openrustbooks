@@ -32,7 +32,8 @@ generated:
   pinned 導入が可能（既定 bin-dir は `/tmp/betterleaks-bin`、既存バイナリは上書きしない）。
   CLI は `betterleaks git <repo> --config .betterleaks.toml --redact --verbose` 形式で、Gitleaks の `detect --source` とは異なる。
   pre-commit の betterleaks hook は Go 製のため、初回構築時には Go toolchain が必要。
-- `trunk` 0.22.1。E2E は Python 3.10 以降（`websockets`）と Chrome / Chromium を使う。
+- `trunk` 0.22.1。E2E は Rust 製 `tools/verify-web-reader.rs`（Rust 標準ライブラリのみ）と
+  Chrome / Chromium を使う。
 - `wasm-bindgen` が PATH にあること。`verify.sh` / `build-desktop.sh` は Cargo.lock が
   固定するバージョンを抽出し、`$HOME/.cache/trunk/wasm-bindgen-<抽出版>` を PATH へ
   追加したうえで、解決された CLI の `wasm-bindgen --version` が Cargo.lock 版と
@@ -136,7 +137,7 @@ python3 -m http.server --directory "$DIST" 8000
   判定は `scripts/check-distribution-path.sh` に集約し、CI の `extra_gates` からも同じ
   スクリプトを呼ぶ。同スクリプトは manifest の必須キー / `e2e expected` /
   `passed>=1` かつ `failed: 0` / SHA256 行形式も検査し、不合格なら保持を行わず
-  hard fail する。期待件数はコード出典 `Checker(expected=N)` から抽出して照合し、
+  hard fail する。期待件数はコード出典 `Checker::new(N)` から抽出して照合し、
   抽出不能 / 複数 / 不正値は fail-closed とする（出典更新で自動追従）。
   CI の無引数呼び出しでも自己検査として正負両方を実行する（恒真ゲートではない）。
 - `web/index.html` に第三者フォント参照（`fonts.googleapis` / `fonts.gstatic` /

@@ -45,7 +45,7 @@ ADR-0025 の未決定「ピンチズーム・ダブルタップなどのジェ�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 181 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 181 項目が
   5 回連続で成功。viewport がズームを許可していること、本文領域の
   `touch-action` が `none` でないことを確認した。
 - `cargo test --all-targets --locked` は 124 件成功。

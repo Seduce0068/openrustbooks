@@ -102,7 +102,7 @@ status: "approved"
 
 - 【B04-B06 / C01 残】UX と a11y の残課題。IME・モーダル・reduced-motion・dark ボタンコントラスト、
   `prefers-contrast: more` は完了（ADR-0236）。Chrome / Edge の実機 255/0 は当時の結果
-  （ADR-0265 は履歴値。現行は 273 件、Checker(expected=273)）。273 件での実機再検証は未実施。
+  （ADR-0265 は履歴値。現行は 273 件、Checker::new(273)）。273 件での実機再検証は未実施。
   残るは Firefox（CDP 非対応）、Brave（未インストール）、Safari（macOS 必須）の環境ブロッカー
   （ADR-0230 / 0224 / 0236 / 0265 の未決定を追跡先とする）。
 
@@ -192,7 +192,7 @@ status: "approved"
 - [x] 【GPUI 版ビューア】独立 workspace `gpui/` にプロトタイプを追加（ADR-0354）。
       core 再利用・EPUB プレーンテキスト表示・章送り・fail-closed 入力。fmt/check/test 3 件/clippy 成功。
 - [x] 【E2E 件数ドキュメント追従】README / docs 索引 / runbook-release / runbook-verified-build
-      の current 表記を 263 から 273 へ更新（コード出典 `Checker(expected=273)` と一致）。
+      の current 表記を 263 から 273 へ更新（コード出典 `Checker::new(273)` と一致）。
 - [x] 【REQ-011 モバイル】Android アプリ / iOS PWA / 320px・44px・safe-area 対応（ADR-0352 / 0353）。
 - [x] 【CI シークレットゲート】Betterleaks v1.10.1 を pre-commit 主軸 + CI 最終ゲートで導入（ADR-0351）。
 - [x] 【EPUB サニタイズ】入力長 4 MiB / タグ深度 128 の上限を追加（ADR-0345、重複 TODO を整理）。
@@ -213,7 +213,7 @@ status: "approved"
 - [x] 【API キー】空入力を no-op 化し誤削除を防止（ADR-0336）。
 - [x] 【lint 分離】LintConfig 直接構築で既定 AI 無効でも lint 動作（ADR-0335）。
 - [x] 【set_document_content】本文更新/世代/unsaved を原子化（ADR-0334）。
-- [x] 【配布保持】Checker(expected) を AST 抽出し、--dist 保持を復旧（ADR-0333）。
+- [x] 【配布保持】Checker::new(N) を AST 抽出し、--dist 保持を復旧（ADR-0333）。
 - [x] 【権限表面】capability ゲートの source 検査範囲と実 WebView 到達性を明記（ADR-0332）。
 - [x] 【get_config 失敗】desktop only と IPC 失敗を固定文言で区別（ADR-0331）。
 - [x] 【prefers-contrast E2E】CDP emulation + WCAG 比で 5 check を追加（ADR-0330）。
@@ -264,7 +264,7 @@ status: "approved"
 - [x] 【audit 鮮度】advisory DB の鮮度と監査対象 DB を一致、負向 test 14 件（ADR-0294）。
 - [x] 【lint リトライ】no-op feedback 要求の無駄な再呼び出しを停止、max_retries も内部 clamp（ADR-0293）。
 - [x] 【AI 空レスポンス】choices/content/response 欠落を固定文言の provider error 化（ADR-0292）。
-- [x] 【E2E 件数ゲート】CI-H01 行への依存を削除し、Checker(expected) を単一情報源化（ADR-0291）。
+- [x] 【E2E 件数ゲート】CI-H01 行への依存を削除し、Checker::new(N) を単一情報源化（ADR-0291）。
 - [x] 【CI 再現性】wasm-pack 固定・lock 不変・WDIO cleanup 安全化・dependabot npm（ADR-0290）。
 - [x] 【desktop frontend 依存】build-desktop / check-frontend-dist を追加し、配布生成を明示化（ADR-0289）。
 - [x] 【ホーム導線】Reader/Editor のサンプル導線を追加し、未接続 UI を明示（ADR-0288）。

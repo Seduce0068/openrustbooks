@@ -69,7 +69,7 @@ ADR-0019 は「容量超過時は古い位置を捨てて現在を優先する�
     現在の本の位置が残ることを検証。
 - AST: check 238 + equal 17 = **255**、check 名一意、
   `docs/e2e-traceability.md` の全 check 名と一致。
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、
   wasm-web check、`./scripts/verify.sh`: 成功。
 - E2E **255 項目すべて成功**。
 - CI は billing issue で実行不可（ローカル検証で代替）。

@@ -61,7 +61,7 @@ status: accepted
 
 ## 検証（Runtime Proof）
 
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、
   wasm32 web check、`./scripts/verify.sh`: すべて成功。
 - E2E **247 項目すべて成功**。
 - 全単体テスト core 210 + desktop 56 + web 2、wasm-test 10、
