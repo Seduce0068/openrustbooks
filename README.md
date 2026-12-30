@@ -25,7 +25,7 @@ openrustbooks/
 │       ├── 0009-epub-landmarks-and-page-list.md
 │       ├── 0010-epub-wasm-bindings.md
 │       ├── 0011-web-epub-reader.md
-│       └── ...                   # 全 373 件。一覧は docs/decisions/index.md
+│       └── ...                   # 全 374 件。一覧は docs/decisions/index.md
 ├── core/                         # 共通コアライブラリ (native + wasm)
 │   ├── src/
 │   │   ├── lib.rs
@@ -75,7 +75,7 @@ openrustbooks/
 
 | レイヤー | 技術 |
 |----------|------|
-| **共通コア** | Rust 2024, `rumdl` (markdownlint互換), `async-openai`, `tiktoken-rs` |
+| **共通コア** | Rust 2024, `rumdl` (markdownlint互換), `reqwest` (OpenAI互換), `tiktoken-rs` |
 | **デスクトップ** | Tauri 2.12 (OS WebView / wry) |
 | **Web** | Leptos 0.8 (CSR), Wasm |
 | **Markdown処理** | `comrak` (Markdown→HTML), `ammonia` (sanitize), `rumdl` (lint, Wasm対応) |
@@ -1034,6 +1034,8 @@ cd .. && rust-script tools/verify-web-reader.rs --dist web/dist
   — Tauri 2 Android（`com.openrustbooks.app`）を継続しつつ、`com.openrustbooks.gpui` の独立 workspace で GPUI Android を並行開発（M1〜M4）。
 - [0373-gpui-android-m4-parallel-distribution-decision](docs/decisions/0373-gpui-android-m4-parallel-distribution-decision.md)
   — Tauri 2 Android（`com.openrustbooks.app`）を本番正として維持し、GPUI Android（`com.openrustbooks.gpui`）を手動 `workflow_dispatch` 検証枠の並行実験として継続する決定。
+- [0374-remove-async-openai-eventsource-stream-advisory](docs/decisions/0374-remove-async-openai-eventsource-stream-advisory.md)
+  — RUSTSEC-2026-0733 解消のため `async-openai` を除去し、OpenAI 互換クライアントを `reqwest` と安全な SSE パーサーで直接実装。
 - [gpui-android/README.md](gpui-android/README.md) — GPUI Android 独立ワークスペースの M4 検証ワークフローとローカルビルド手順。
 
 ## ライセンス

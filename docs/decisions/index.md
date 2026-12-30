@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 373 件）。
+openrustbooks の ADR 一覧（全 374 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -752,3 +752,6 @@ openrustbooks の ADR 一覧（全 373 件）。
 - [ADR-0373: GPUI Android の並行配布評価と M4 手動検証ワークフロー](0373-gpui-android-m4-parallel-distribution-decision.md)
   - status: accepted — Tauri 2 Android（`com.openrustbooks.app`）を本番リリース正として維持し、
     GPUI Android（`com.openrustbooks.gpui`）を手動 `workflow_dispatch` 検証枠の並行実験として継続する。
+- [ADR-0374: RUSTSEC-2026-0733 解消のため async-openai を外し OpenAI 互換クライアントを reqwest へ直接実装する](0374-remove-async-openai-eventsource-stream-advisory.md)
+  - status: accepted — eventsource-stream の UTF-8 BOM panic を解消するため `async-openai` を除去し、
+    OpenAI 互換 chat completions を既存の `reqwest` と安全な SSE パーサーで直接実装する。

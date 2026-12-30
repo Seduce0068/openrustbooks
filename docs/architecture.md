@@ -171,7 +171,7 @@ OS WebViewの差に影響する表示・入力は、対象環境で確認する�
 
 ### 依存クレート
 
-- `async-openai` — AI API クライアント
+- `reqwest` — AI API クライアント（OpenAI 互換 chat completions、ADR-0374）
 - `tiktoken-rs` — トークン計算
 - `similar` — 差分アルゴリズム
 - `comrak` — Markdown→HTML 変換 (`default-features = false`)、

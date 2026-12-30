@@ -4,25 +4,18 @@ use super::super::{AiClient, AnthropicClient, OpenAiClient, create_client};
 use super::assert_empty_response_error;
 use crate::CoreError;
 use crate::config::{AiConfig, OpenAiConfig};
-use async_openai::types::chat::{
-    ChatCompletionRequestMessage, ChatCompletionRequestUserMessageContent,
-    CreateChatCompletionResponse,
-};
 
 #[test]
 fn openai_request_has_only_one_user_message() {
     // system role が無く、user message が 1 件だけであることを確認。
     let request = build_openai_request("# Title\n\n本文", "gpt-4o", 128, false).unwrap();
     assert_eq!(request.messages.len(), 1, "messages は user 1 件のみ");
-    assert!(
-        matches!(request.messages[0], ChatCompletionRequestMessage::User(_)),
+    assert_eq!(
+        request.messages[0].role, "user",
         "先頭は user message であるべき"
     );
     assert!(
-        request
-            .messages
-            .iter()
-            .all(|m| !matches!(m, ChatCompletionRequestMessage::System(_))),
+        request.messages.iter().all(|m| m.role != "system"),
         "system role が残っている"
     );
 }
@@ -32,16 +25,12 @@ fn openai_request_user_content_equals_prompt() {
     // 渡された prompt がそのまま user message の content になることを確認。
     let prompt = "# 見出し\n\n- 項目\n\n本文テキスト";
     let request = build_openai_request(prompt, "gpt-4o", 256, true).unwrap();
-    match &request.messages[0] {
-        ChatCompletionRequestMessage::User(user) => match &user.content {
-            ChatCompletionRequestUserMessageContent::Text(text) => {
-                assert_eq!(text, prompt, "prompt が加工されずに渡されるべき");
-            }
-            other => panic!("user content が Text ではない: {other:?}"),
-        },
-        other => panic!("user message ではない: {other:?}"),
-    }
-    assert_eq!(request.stream, Some(true));
+    assert_eq!(request.messages[0].role, "user");
+    assert_eq!(
+        request.messages[0].content, prompt,
+        "prompt が加工されずに渡されるべき"
+    );
+    assert!(request.stream);
 }
 
 #[tokio::test]
@@ -90,6 +79,73 @@ async fn openai_client_rejects_redirects() {
     );
 
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn openai_client_complete_and_stream_handles_bom_and_headers() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let mut captured = Vec::new();
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 4096];
+            let n = stream.read(&mut req_buf).await.unwrap();
+            captured.push(String::from_utf8_lossy(&req_buf[..n]).into_owned());
+            let (content_type, body) = if index == 0 {
+                (
+                    "application/json",
+                    r#"{"choices":[{"message":{"role":"assistant","content":"Hello"},"finish_reason":"stop"}],"usage":{"total_tokens":7}}"#.to_string(),
+                )
+            } else {
+                (
+                    "text/event-stream",
+                    "\u{feff}data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_string(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).await.unwrap();
+        }
+        captured
+    });
+
+    let config = OpenAiConfig {
+        base_url: format!("http://127.0.0.1:{port}/v1/"),
+        api_key: Some("sk-test-key".to_string()),
+        model: "gpt-4o".to_string(),
+        organization: Some("org-test".to_string()),
+        extra_headers: std::collections::HashMap::from([(
+            "X-Custom".to_string(),
+            "custom-value".to_string(),
+        )]),
+    };
+    let client = OpenAiClient::new_unchecked(&config, 5).unwrap();
+
+    let response = client.complete("hi", 32, false).await.unwrap();
+    assert_eq!(response.content, "Hello");
+    assert_eq!(response.tokens_used, 7);
+
+    let mut stream = client.stream_complete("hi", 32).await.unwrap();
+    assert_eq!(stream.next_token().await.unwrap().as_deref(), Some("Hello"));
+    assert_eq!(stream.next_token().await.unwrap(), None);
+
+    let requests = server.await.unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        assert!(request.starts_with("POST /v1/chat/completions "));
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer sk-test-key"));
+        assert!(lower.contains("openai-organization: org-test"));
+        assert!(lower.contains("x-custom: custom-value"));
+    }
+    assert!(requests[0].contains("\"stream\":false"));
+    assert!(requests[1].contains("\"stream\":true"));
 }
 
 // ---- OpenAiClient.extra_headers の配線テスト ----
@@ -180,15 +236,14 @@ async fn openai_reserved_extra_headers_are_rejected_case_insensitively() {
 // ---- 空レスポンス失敗扱いのテスト（GOAL.md / R2-ER01） ----
 
 /// 実際の HTTP 通信なしで OpenAI のレスポンスを組み立てる。
-fn openai_mock_response(choices: serde_json::Value) -> CreateChatCompletionResponse {
-    serde_json::from_value(serde_json::json!({
+fn openai_mock_response(choices: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
         "id": "chatcmpl-mock",
         "object": "chat.completion",
         "created": 0,
         "model": "gpt-4o-mock",
         "choices": choices,
-    }))
-    .expect("mock response must deserialize")
+    })
 }
 
 fn openai_choice(content: serde_json::Value) -> serde_json::Value {

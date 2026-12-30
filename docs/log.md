@@ -1,5 +1,10 @@
 # log
 
+## 2026-12-30
+
+- PR #137 の CI `cargo audit` 失敗（RUSTSEC-2026-0733、`eventsource-stream` の BOM panic）を、
+  `async-openai` 依存の除去と `reqwest` による OpenAI 互換クライアントの直接実装で解消（ADR-0374）。
+
 ## 2026-12-20
 
 - GPUI Android 並行開発の M1 として、ADR-0370 を後継する ADR-0372 を追加し、
