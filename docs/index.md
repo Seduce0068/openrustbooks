@@ -68,7 +68,7 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
 - [ADR-0262: E2E 件数 current 表記のコード出典追従](decisions/0262-e2e-count-documentation-refresh.md)
   — current 表記をコード出典の 255 件へ追従し、254 件は履歴として保持する決定。
 - [ADR-0264: Tauri IPC 経路の設計受容](decisions/0264-tauri-ipc-path-acceptance.md)
-   — desktop も IPC 未接続の可能性を記録し、3 経路比較と CSP 未決定を残して設計受容とする。
+  — desktop も IPC 未接続の可能性を記録し、3 経路比較と CSP 未決定を残して設計受容とする。
 - [ADR-0269: 設定保存 IPC の UI 起点 CAS と構造化エラー](decisions/0269-ipc-cas-contract.md)
   — `ConfigPatch.expected` と `CommandError` で stale 更新を検出し、固定文言のみを JS へ渡す。
 - [ADR-0270: Tauri グローバル IPC 経路の選択](decisions/0270-tauri-global-ipc-path.md)
@@ -84,7 +84,7 @@ openrustbooks の設計・要件・判断記録を置くディレクトリ。
   — 前提 1〜6 を再分類した当時の記録。実 WebView は ADR-0282 / 0283 で検証済み（本 ADR は履歴）。
 - [ADR-0276: 一時調査成果物のスナップショットとしての扱い](decisions/0276-investigation-artifacts-status.md)
   — `docs/investigation/` を未追跡の当時スナップショットとして導線に明示し、生ファイルは変更しない決定。
-- [investigation/](investigation/) — 別セッションの一時調査スナップショット（未追跡・ADR-0083 で変更/コミットしないと決定）。
+- `docs/investigation/` — 別セッションの一時調査スナップショット（未追跡・ADR-0083 で変更/コミットしないと決定）。
   数値は 2026-11-17 時点で現行ではない。成果は `todo.md` / ADR へ吸収済み（ADR-0276）。
 - [ADR-0364: Service Worker のキャッシュ名をビルドハッシュへ連動させ CSP を強化する](decisions/0364-sw-cache-versioning-and-csp.md)
   — Trunk post_build で dist の .js/.wasm 一覧ハッシュを sw.js へ注入し、connect-src を実利用に絞る。
