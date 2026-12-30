@@ -364,11 +364,11 @@ status: "approved"
       E2E 254/0・Cargo.lock 差分なし・markdownlint 0 issues / ADR-0237。
       CI-H01（billing 解消後の実 CI 検証）は低優先度で継続。
 - [x] 【B06 / C01】`prefers-contrast: more` で枠線・補助文字のコントラストを強化。
-       light border 4.83:1 / muted 10.31:1、dark border 6.96:1 / muted 12.02:1 を
-       light / dark と `prefers-color-scheme: dark` の両経路へ適用。
-       forced-colors ブロックは非変更・後方配置を契約化（ADR-0039 維持）。
-       E2E 254/0・verify.sh rc=0・静的計算再現・markdownlint 0 issues / ADR-0236。
-       残る実機 5 ブラウザ検証は未着手に継続。
+      light border 4.83:1 / muted 10.31:1、dark border 6.96:1 / muted 12.02:1 を
+      light / dark と `prefers-color-scheme: dark` の両経路へ適用。
+      forced-colors ブロックは非変更・後方配置を契約化（ADR-0039 維持）。
+      E2E 254/0・verify.sh rc=0・静的計算再現・markdownlint 0 issues / ADR-0236。
+      残る実機 5 ブラウザ検証は未着手に継続。
 - [x] 【R4-e2e#3,#4 / C08】swipe スタブの二重発火と固定 sleep を条件待ちへ統一。
       先頭 evaluate（`arguments[0..2]` 未埋め込み）を削除し、f-string 版 1 回のみ dispatch。
       到達条件が明確な章移動・縦 / マルチタッチ・ダーク切替・ファイル選択後の DOM / 保存・
@@ -448,10 +448,10 @@ status: "approved"
       既存行へ割り当て。対応表は missing / duplicate / extra 0（253/253 一致）、
       markdownlint 0 issues / ADR-0220。E2E コード・check 名・期待総数は不変。
 - [x] 【TD-M16】検証済み配布物をローカルへ保持し復旧の糸口を確保（即時対応完了）。
-       `verify.sh --dist <dir>` で全ゲート成功時のみ保持、manifest で完全性を記録。
-       引数なしの既定動作は不変。引数なし／--dist とも rc=0、E2E 253/0、SHA256 5 行すべて OK。
-       恒久策（保存先・保持期間、本番プロファイル、--locked、共通ワークフロー upload、
-       署名／真正性、Release Workflow との境界）は未決定 / ADR-0219 / Runbook 追加。
+      `verify.sh --dist <dir>` で全ゲート成功時のみ保持、manifest で完全性を記録。
+      引数なしの既定動作は不変。引数なし／--dist とも rc=0、E2E 253/0、SHA256 5 行すべて OK。
+      恒久策（保存先・保持期間、本番プロファイル、--locked、共通ワークフロー upload、
+      署名／真正性、Release Workflow との境界）は未決定 / ADR-0219 / Runbook 追加。
 - [x] 【TD-M17】AI カスタムエンドポイント opt-in を設計受容（見送り）。allowlist の現状契約と
       将来の最小安全設計を記録。フラグは未実装のまま、ADR-0101 の未決定を継続。
       コード・設定・E2E 不変（253 維持）、markdownlint 0 issues / ADR-0218。
@@ -599,7 +599,6 @@ status: "approved"
 - 2026-11-19: 監査で解消済みと判定した TODO を ADR 実績へ照合し、未着手から完了へ
   移動した。CI-H01 は billing 依存の外部要因として低優先度へ移し、E2E は 253 で統一。
   残リスクは個別 TODO を増やさず ADR の「未決定」へ集約（ADR-0224）。
-
 - エージェント動員: Round 1 = 4 観点（初回 3 件失敗 → 再委譲で回収）、
   Round 2 = 4、Round 3 = 4、Round 4 = 4、Round 5 = 3。
   合計 19 観点・22 回起動。全エージェントは `read` / `glob` / `grep` のみ。

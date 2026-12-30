@@ -29,7 +29,7 @@ ADR-0282 / ADR-0283 の補完ゲートとして使う。
 
 ## 手順
 
- 1. 依存をロックファイルどおりにインストールする。
+1. 依存をロックファイルどおりにインストールする。
 
 ```bash
 npm ci
@@ -39,13 +39,13 @@ npm ci
  （fail-closed）。lock を暗黙に書き換える `npm install` は使わない。
  WDIO ゲートも `npm ci` 済みを前提とし、`npm ls --depth=0` で検査する。
 
- 1. TypeScript と WDIO 設定を型チェックする。
+1. TypeScript と WDIO 設定を型チェックする。
 
 ```bash
 npx tsc --noEmit
 ```
 
- 1. WDIO ゲートを実行する。
+1. WDIO ゲートを実行する。
 
 ```bash
 bash scripts/ci-wdio-test.sh

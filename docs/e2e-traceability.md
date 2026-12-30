@@ -107,5 +107,4 @@ status: draft
 - [ADR-0225: 壊れた画像のセトリング待ち解消](decisions/0225-broken-image-settling.md)
 - [ADR-0198: Reader の a11y 修正](decisions/0198-reader-a11y-fixes.md)
 - [ADR-0058: 本文領域の aria-labelledby](decisions/0058-region-aria-labelledby.md)
-
 - ADR-0353: PWA とレスポンシブ UI によるモバイル対応（REQ-011 / VC-016 / E2E +10 件）。
