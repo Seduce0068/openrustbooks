@@ -630,9 +630,21 @@ fn main() -> ExitCode {
 
     // e2e
     println!("===== START: e2e =====");
+    let e2e_bin = std::env::temp_dir().join(format!("verify-web-reader-{}", std::process::id()));
+    println!("===== START: build verify-web-reader =====");
+    let e2e_compile = Command::new("rustc")
+        .args(["--edition", "2021", "-D", "warnings"])
+        .arg(root.join("tools/verify-web-reader.rs"))
+        .arg("-o")
+        .arg(&e2e_bin)
+        .status();
+    let e2e_compile_rc = e2e_compile.map(|s| s.code().unwrap_or(1)).unwrap_or(1);
+    println!("===== END: build verify-web-reader rc={} =====", e2e_compile_rc);
+    if e2e_compile_rc != 0 {
+        return ExitCode::from(e2e_compile_rc as u8);
+    }
     let e2e_file = std::fs::File::create(&e2e_log).unwrap_or_else(|_| std::fs::File::create("/dev/null").unwrap());
-    let e2e_status = Command::new("python3")
-        .arg(root.join("tools/verify-web-reader.py"))
+    let e2e_status = Command::new(&e2e_bin)
         .arg("--dist").arg(&dist_dir)
         .arg("--chrome").arg(&e2e_browser)
         .arg("--port").arg(&e2e_static_port)
@@ -640,6 +652,7 @@ fn main() -> ExitCode {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .status();
+    let _ = std::fs::remove_file(&e2e_bin);
     // We'll just run and tee manually is complex; run simply
     let _ = e2e_file;
     let e2e_rc = e2e_status.map(|s| s.code().unwrap_or(1)).unwrap_or(1);

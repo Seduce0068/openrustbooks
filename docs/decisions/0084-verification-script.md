@@ -22,7 +22,7 @@ status: accepted
 
 `find . -maxdepth 3 -type f \( -name '*.sh' -o -name 'Makefile' -o -name 'justfile' \)`
 の結果、リポジトリ内に既存の検証スクリプトは無い。
-既存の Web/E2E ハーネス（`tools/verify-web-reader.py`）は再利用し、
+既存の Web/E2E ハーネス（`tools/verify-web-reader.rs`）は再利用し、
 新規依存は追加しない。
 
 ## 決定
@@ -30,7 +30,7 @@ status: accepted
 - `scripts/verify.sh` を追加し、次を順に実行する。
   1. 6 ゲート（fmt / check / test / clippy / wasm32 core / wasm32 web）
   2. `trunk build --offline`（一時ディレクトリへ出力）
-  3. `python3 tools/verify-web-reader.py --dist <出力先>`
+  3. `rust-script tools/verify-web-reader.rs --dist <出力先>`
 - ゲート失敗時は E2E を実行せず終了する。
 - 一時ディレクトリは trap で必ず削除する。
 - wasm-bindgen-cli が `$HOME/.cache/trunk/wasm-bindgen-0.2.129` にある場合は

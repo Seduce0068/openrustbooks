@@ -102,7 +102,7 @@ status: "approved"
 
 - 【B04-B06 / C01 残】UX と a11y の残課題。IME・モーダル・reduced-motion・dark ボタンコントラスト、
   `prefers-contrast: more` は完了（ADR-0236）。Chrome / Edge の実機 255/0 は当時の結果
-  （ADR-0265 は履歴値。現行は 273 件、Checker(expected=273)）。273 件での実機再検証は未実施。
+  （ADR-0265 は履歴値。現行は 273 件、Checker::new(273)）。273 件での実機再検証は未実施。
   残るは Firefox（CDP 非対応）、Brave（未インストール）、Safari（macOS 必須）の環境ブロッカー
   （ADR-0230 / 0224 / 0236 / 0265 の未決定を追跡先とする）。
 
@@ -192,7 +192,7 @@ status: "approved"
 - [x] 【GPUI 版ビューア】独立 workspace `gpui/` にプロトタイプを追加（ADR-0354）。
       core 再利用・EPUB プレーンテキスト表示・章送り・fail-closed 入力。fmt/check/test 3 件/clippy 成功。
 - [x] 【E2E 件数ドキュメント追従】README / docs 索引 / runbook-release / runbook-verified-build
-      の current 表記を 263 から 273 へ更新（コード出典 `Checker(expected=273)` と一致）。
+      の current 表記を 263 から 273 へ更新（コード出典 `Checker::new(273)` と一致）。
 - [x] 【REQ-011 モバイル】Android アプリ / iOS PWA / 320px・44px・safe-area 対応（ADR-0352 / 0353）。
 - [x] 【CI シークレットゲート】Betterleaks v1.10.1 を pre-commit 主軸 + CI 最終ゲートで導入（ADR-0351）。
 - [x] 【EPUB サニタイズ】入力長 4 MiB / タグ深度 128 の上限を追加（ADR-0345、重複 TODO を整理）。
@@ -213,7 +213,7 @@ status: "approved"
 - [x] 【API キー】空入力を no-op 化し誤削除を防止（ADR-0336）。
 - [x] 【lint 分離】LintConfig 直接構築で既定 AI 無効でも lint 動作（ADR-0335）。
 - [x] 【set_document_content】本文更新/世代/unsaved を原子化（ADR-0334）。
-- [x] 【配布保持】Checker(expected) を AST 抽出し、--dist 保持を復旧（ADR-0333）。
+- [x] 【配布保持】Checker::new(N) を AST 抽出し、--dist 保持を復旧（ADR-0333）。
 - [x] 【権限表面】capability ゲートの source 検査範囲と実 WebView 到達性を明記（ADR-0332）。
 - [x] 【get_config 失敗】desktop only と IPC 失敗を固定文言で区別（ADR-0331）。
 - [x] 【prefers-contrast E2E】CDP emulation + WCAG 比で 5 check を追加（ADR-0330）。
@@ -264,7 +264,7 @@ status: "approved"
 - [x] 【audit 鮮度】advisory DB の鮮度と監査対象 DB を一致、負向 test 14 件（ADR-0294）。
 - [x] 【lint リトライ】no-op feedback 要求の無駄な再呼び出しを停止、max_retries も内部 clamp（ADR-0293）。
 - [x] 【AI 空レスポンス】choices/content/response 欠落を固定文言の provider error 化（ADR-0292）。
-- [x] 【E2E 件数ゲート】CI-H01 行への依存を削除し、Checker(expected) を単一情報源化（ADR-0291）。
+- [x] 【E2E 件数ゲート】CI-H01 行への依存を削除し、Checker::new(N) を単一情報源化（ADR-0291）。
 - [x] 【CI 再現性】wasm-pack 固定・lock 不変・WDIO cleanup 安全化・dependabot npm（ADR-0290）。
 - [x] 【desktop frontend 依存】build-desktop / check-frontend-dist を追加し、配布生成を明示化（ADR-0289）。
 - [x] 【ホーム導線】Reader/Editor のサンプル導線を追加し、未接続 UI を明示（ADR-0288）。
@@ -364,11 +364,11 @@ status: "approved"
       E2E 254/0・Cargo.lock 差分なし・markdownlint 0 issues / ADR-0237。
       CI-H01（billing 解消後の実 CI 検証）は低優先度で継続。
 - [x] 【B06 / C01】`prefers-contrast: more` で枠線・補助文字のコントラストを強化。
-       light border 4.83:1 / muted 10.31:1、dark border 6.96:1 / muted 12.02:1 を
-       light / dark と `prefers-color-scheme: dark` の両経路へ適用。
-       forced-colors ブロックは非変更・後方配置を契約化（ADR-0039 維持）。
-       E2E 254/0・verify.sh rc=0・静的計算再現・markdownlint 0 issues / ADR-0236。
-       残る実機 5 ブラウザ検証は未着手に継続。
+      light border 4.83:1 / muted 10.31:1、dark border 6.96:1 / muted 12.02:1 を
+      light / dark と `prefers-color-scheme: dark` の両経路へ適用。
+      forced-colors ブロックは非変更・後方配置を契約化（ADR-0039 維持）。
+      E2E 254/0・verify.sh rc=0・静的計算再現・markdownlint 0 issues / ADR-0236。
+      残る実機 5 ブラウザ検証は未着手に継続。
 - [x] 【R4-e2e#3,#4 / C08】swipe スタブの二重発火と固定 sleep を条件待ちへ統一。
       先頭 evaluate（`arguments[0..2]` 未埋め込み）を削除し、f-string 版 1 回のみ dispatch。
       到達条件が明確な章移動・縦 / マルチタッチ・ダーク切替・ファイル選択後の DOM / 保存・
@@ -448,10 +448,10 @@ status: "approved"
       既存行へ割り当て。対応表は missing / duplicate / extra 0（253/253 一致）、
       markdownlint 0 issues / ADR-0220。E2E コード・check 名・期待総数は不変。
 - [x] 【TD-M16】検証済み配布物をローカルへ保持し復旧の糸口を確保（即時対応完了）。
-       `verify.sh --dist <dir>` で全ゲート成功時のみ保持、manifest で完全性を記録。
-       引数なしの既定動作は不変。引数なし／--dist とも rc=0、E2E 253/0、SHA256 5 行すべて OK。
-       恒久策（保存先・保持期間、本番プロファイル、--locked、共通ワークフロー upload、
-       署名／真正性、Release Workflow との境界）は未決定 / ADR-0219 / Runbook 追加。
+      `verify.sh --dist <dir>` で全ゲート成功時のみ保持、manifest で完全性を記録。
+      引数なしの既定動作は不変。引数なし／--dist とも rc=0、E2E 253/0、SHA256 5 行すべて OK。
+      恒久策（保存先・保持期間、本番プロファイル、--locked、共通ワークフロー upload、
+      署名／真正性、Release Workflow との境界）は未決定 / ADR-0219 / Runbook 追加。
 - [x] 【TD-M17】AI カスタムエンドポイント opt-in を設計受容（見送り）。allowlist の現状契約と
       将来の最小安全設計を記録。フラグは未実装のまま、ADR-0101 の未決定を継続。
       コード・設定・E2E 不変（253 維持）、markdownlint 0 issues / ADR-0218。
@@ -599,7 +599,6 @@ status: "approved"
 - 2026-11-19: 監査で解消済みと判定した TODO を ADR 実績へ照合し、未着手から完了へ
   移動した。CI-H01 は billing 依存の外部要因として低優先度へ移し、E2E は 253 で統一。
   残リスクは個別 TODO を増やさず ADR の「未決定」へ集約（ADR-0224）。
-
 - エージェント動員: Round 1 = 4 観点（初回 3 件失敗 → 再委譲で回収）、
   Round 2 = 4、Round 3 = 4、Round 4 = 4、Round 5 = 3。
   合計 19 観点・22 回起動。全エージェントは `read` / `glob` / `grep` のみ。

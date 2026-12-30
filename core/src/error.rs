@@ -39,10 +39,6 @@ pub enum CoreError {
     #[error("AI provider error: {0}")]
     AiProvider(String),
 
-    #[cfg(not(target_arch = "wasm32"))]
-    #[error("AI provider error: {0}")]
-    OpenAiError(#[source] Box<async_openai::error::OpenAIError>),
-
     #[error("Anyhow error: {0}")]
     Anyhow(#[from] anyhow::Error),
 
@@ -77,13 +73,6 @@ pub enum CoreError {
 impl From<figment::Error> for CoreError {
     fn from(err: figment::Error) -> Self {
         Self::Config(Box::new(err))
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl From<async_openai::error::OpenAIError> for CoreError {
-    fn from(err: async_openai::error::OpenAIError) -> Self {
-        Self::OpenAiError(Box::new(err))
     }
 }
 
@@ -135,8 +124,6 @@ impl CoreError {
             // provider の生レスポンス（host / body / API key）は Display に残るため、
             // IPC 側へはこの code 経由で固定文言だけを渡す（ADR-0287）。
             Self::AiProvider(_) => "AI_PROVIDER",
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::OpenAiError(_) => "AI_PROVIDER",
             _ => "CONFIG_INTERNAL",
         }
     }
@@ -267,19 +254,6 @@ mod tests {
         assert!(!err.code().contains(secret));
         assert!(!err.code().contains(host));
         assert!(!err.code().contains(body));
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn code_maps_openai_error_without_embedding_raw_values() {
-        let raw = "sk-openai-leak at https://api.secret.internal body:{secret}";
-        let err = CoreError::from(async_openai::error::OpenAIError::InvalidArgument(
-            raw.into(),
-        ));
-
-        assert!(err.to_string().contains("sk-openai-leak"));
-        assert_eq!(err.code(), "AI_PROVIDER");
-        assert!(!err.code().contains("sk-openai-leak"));
     }
 
     #[test]

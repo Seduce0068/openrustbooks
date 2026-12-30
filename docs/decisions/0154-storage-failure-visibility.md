@@ -56,7 +56,7 @@ ADR-0151 の探索で、`save_position()` / `save_settings()` / `save_history()`
 
 ## 検証（Runtime Proof）
 
-- `python3 -m py_compile tools/verify-web-reader.py`、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、
   `cargo fmt --all -- --check`、wasm32 web check: すべて成功。
 - `./scripts/verify.sh` rc=0、E2E **233 項目すべて成功**。
 - 全単体テスト core 196 + desktop 56 + web 2、wasm-test 4、

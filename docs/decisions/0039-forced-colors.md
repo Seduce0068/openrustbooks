@@ -63,7 +63,7 @@ Windows のハイコントラスト（強制カラーモード）ではブラウ
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 143 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 143 項目が
   5 回連続で成功。CDP の `Emulation.setEmulatedMedia` で
   `forced-colors: active` をエミュレーションし、強制カラーモードが有効に
   なること、ボタンの境界が残ること、章移動ができることを確認した。

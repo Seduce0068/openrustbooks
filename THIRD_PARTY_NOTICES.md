@@ -101,8 +101,6 @@ SOFTWARE.
 | async-io | 2.6.0 | Apache-2.0 OR MIT | <https://crates.io/crates/async-io> |
 | async-lock | 3.4.2 | Apache-2.0 OR MIT | <https://crates.io/crates/async-lock> |
 | async-once-cell | 0.5.4 | MIT OR Apache-2.0 | <https://crates.io/crates/async-once-cell> |
-| async-openai | 0.42.2 | MIT | <https://crates.io/crates/async-openai> |
-| async-openai-macros | 0.3.0 | MIT | <https://crates.io/crates/async-openai-macros> |
 | async-process | 2.5.0 | Apache-2.0 OR MIT | <https://crates.io/crates/async-process> |
 | async-recursion | 1.2.0 | MIT OR Apache-2.0 | <https://crates.io/crates/async-recursion> |
 | async-signal | 0.2.14 | Apache-2.0 OR MIT | <https://crates.io/crates/async-signal> |
@@ -195,11 +193,8 @@ SOFTWARE.
 | cssparser | 0.38.0 | MPL-2.0 | <https://crates.io/crates/cssparser> |
 | cssparser-macros | 0.7.1 | MPL-2.0 | <https://crates.io/crates/cssparser-macros> |
 | ctor | 1.0.13 | Apache-2.0 OR MIT | <https://crates.io/crates/ctor> |
-| darling | 0.20.11 | MIT | <https://crates.io/crates/darling> |
 | darling | 0.24.1 | MIT | <https://crates.io/crates/darling> |
-| darling_core | 0.20.11 | MIT | <https://crates.io/crates/darling_core> |
 | darling_core | 0.24.1 | MIT | <https://crates.io/crates/darling_core> |
-| darling_macro | 0.20.11 | MIT | <https://crates.io/crates/darling_macro> |
 | darling_macro | 0.24.1 | MIT | <https://crates.io/crates/darling_macro> |
 | dbus | 0.9.12 | Apache-2.0/MIT | <https://crates.io/crates/dbus> |
 | defmt | 1.2.0 | MIT OR Apache-2.0 | <https://crates.io/crates/defmt> |
@@ -207,9 +202,6 @@ SOFTWARE.
 | defmt-parser | 1.1.0 | MIT OR Apache-2.0 | <https://crates.io/crates/defmt-parser> |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | <https://crates.io/crates/deranged> |
 | derive-where | 1.7.0 | MIT OR Apache-2.0 | <https://crates.io/crates/derive-where> |
-| derive_builder | 0.20.2 | MIT OR Apache-2.0 | <https://crates.io/crates/derive_builder> |
-| derive_builder_core | 0.20.2 | MIT OR Apache-2.0 | <https://crates.io/crates/derive_builder_core> |
-| derive_builder_macro | 0.20.2 | MIT OR Apache-2.0 | <https://crates.io/crates/derive_builder_macro> |
 | derive_more | 2.1.1 | MIT | <https://crates.io/crates/derive_more> |
 | derive_more-impl | 2.1.1 | MIT | <https://crates.io/crates/derive_more-impl> |
 | digest | 0.10.7 | MIT OR Apache-2.0 | <https://crates.io/crates/digest> |
@@ -244,7 +236,6 @@ SOFTWARE.
 | errno | 0.3.14 | MIT OR Apache-2.0 | <https://crates.io/crates/errno> |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | <https://crates.io/crates/event-listener> |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | <https://crates.io/crates/event-listener-strategy> |
-| eventsource-stream | 0.2.3 | MIT OR Apache-2.0 | <https://crates.io/crates/eventsource-stream> |
 | fancy-regex | 0.17.0 | MIT | <https://crates.io/crates/fancy-regex> |
 | fancy-regex | 0.19.2 | MIT | <https://crates.io/crates/fancy-regex> |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | <https://crates.io/crates/fastrand> |
@@ -420,8 +411,6 @@ SOFTWARE.
 | memoffset | 0.9.1 | MIT | <https://crates.io/crates/memoffset> |
 | mimalloc | 0.1.52 | MIT | <https://crates.io/crates/mimalloc> |
 | mime | 0.3.17 | MIT OR Apache-2.0 | <https://crates.io/crates/mime> |
-| mime_guess | 2.0.5 | MIT | <https://crates.io/crates/mime_guess> |
-| minimal-lexical | 0.2.1 | MIT/Apache-2.0 | <https://crates.io/crates/minimal-lexical> |
 | minisign-verify | 0.3.0 | MIT | <https://crates.io/crates/minisign-verify> |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://crates.io/crates/miniz_oxide> |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://crates.io/crates/miniz_oxide> |
@@ -434,7 +423,6 @@ SOFTWARE.
 | new_debug_unreachable | 1.0.6 | MIT | <https://crates.io/crates/new_debug_unreachable> |
 | next_tuple | 0.1.0 | MIT | <https://crates.io/crates/next_tuple> |
 | nix | 0.31.3 | MIT | <https://crates.io/crates/nix> |
-| nom | 7.1.3 | MIT | <https://crates.io/crates/nom> |
 | nonmax | 0.5.5 | MIT OR Apache-2.0 | <https://crates.io/crates/nonmax> |
 | notify-rust | 4.18.2 | MIT OR Apache-2.0 | <https://crates.io/crates/notify-rust> |
 | nu-ansi-term | 0.50.3 | MIT | <https://crates.io/crates/nu-ansi-term> |
@@ -525,7 +513,6 @@ SOFTWARE.
 | portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT | <https://crates.io/crates/portable-atomic-util> |
 | potential_utf | 0.1.6 | Unicode-3.0 | <https://crates.io/crates/potential_utf> |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | <https://crates.io/crates/powerfmt> |
-| ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | <https://crates.io/crates/ppv-lite86> |
 | precomputed-hash | 0.1.1 | MIT | <https://crates.io/crates/precomputed-hash> |
 | prettyplease | 0.3.0 | MIT OR Apache-2.0 | <https://crates.io/crates/prettyplease> |
 | proc-macro-crate | 1.3.1 | MIT OR Apache-2.0 | <https://crates.io/crates/proc-macro-crate> |
@@ -549,10 +536,7 @@ SOFTWARE.
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | <https://crates.io/crates/r-efi> |
 | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | <https://crates.io/crates/r-efi> |
 | rand | 0.10.3 | MIT OR Apache-2.0 | <https://crates.io/crates/rand> |
-| rand | 0.9.5 | MIT OR Apache-2.0 | <https://crates.io/crates/rand> |
-| rand_chacha | 0.9.0 | MIT OR Apache-2.0 | <https://crates.io/crates/rand_chacha> |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | <https://crates.io/crates/rand_core> |
-| rand_core | 0.9.5 | MIT OR Apache-2.0 | <https://crates.io/crates/rand_core> |
 | rand_pcg | 0.10.2 | MIT OR Apache-2.0 | <https://crates.io/crates/rand_pcg> |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | <https://crates.io/crates/raw-window-handle> |
 | reactive_graph | 0.2.16 | MIT | <https://crates.io/crates/reactive_graph> |
@@ -590,7 +574,6 @@ SOFTWARE.
 | schemars_derive | 0.8.22 | MIT | <https://crates.io/crates/schemars_derive> |
 | schemars_derive | 1.2.3 | MIT | <https://crates.io/crates/schemars_derive> |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | <https://crates.io/crates/scopeguard> |
-| secrecy | 0.10.3 | Apache-2.0 OR MIT | <https://crates.io/crates/secrecy> |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | <https://crates.io/crates/security-framework> |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | <https://crates.io/crates/security-framework-sys> |
 | selectors | 0.38.0 | MPL-2.0 | <https://crates.io/crates/selectors> |
@@ -845,8 +828,6 @@ SOFTWARE.
 | zbus_macros | 5.19.0 | MIT | <https://crates.io/crates/zbus_macros> |
 | zbus_names | 4.3.5 | MIT | <https://crates.io/crates/zbus_names> |
 | zcheapstr | 1.1.0 | MIT | <https://crates.io/crates/zcheapstr> |
-| zerocopy | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | <https://crates.io/crates/zerocopy> |
-| zerocopy-derive | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | <https://crates.io/crates/zerocopy-derive> |
 | zerofrom | 0.1.8 | Unicode-3.0 | <https://crates.io/crates/zerofrom> |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 | <https://crates.io/crates/zerofrom-derive> |
 | zeroize | 1.9.1 | Apache-2.0 OR MIT | <https://crates.io/crates/zeroize> |

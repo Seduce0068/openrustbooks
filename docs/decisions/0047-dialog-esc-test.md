@@ -45,7 +45,7 @@ ADR-0040 でネイティブ `<dialog>` による削除確認を実装したが�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 159 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 159 項目が
   5 回連続で成功。Esc でダイアログが閉じ、履歴件数が変わらないことを確認。
 - `cargo test --all-targets --locked` は 119 件成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。

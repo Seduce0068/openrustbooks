@@ -61,7 +61,7 @@ ADR-0017 までで移動履歴はメモリ上にのみ保持され、本を開�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 97 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 97 項目が
   3 回連続で成功。履歴永続化について、章を移動すると履歴が localStorage に
   保存されること、リロード後に Back が有効になること、復元した履歴で Back
   が動くことを確認した。

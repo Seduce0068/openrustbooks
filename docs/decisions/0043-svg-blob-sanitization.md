@@ -64,7 +64,7 @@ ADR-0012 / ADR-0013 で「DOMPurify などの外部ライブラリを追加し�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 154 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 154 項目が
   5 回連続で成功。スクリプト・onload・foreignObject・javascript リンク・
   SMIL を含む SVG について、Blob の内容からこれらが除去され、
   `window.__pwned` が設定されないことを確認した。

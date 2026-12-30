@@ -3,9 +3,6 @@ use super::super::{ProviderKind, create_client, validate_base_url};
 use crate::CoreError;
 use crate::ai_markdown::prompt::{PromptRegistry, PromptType, PromptVariables};
 use crate::config::{AiConfig, OpenAiConfig};
-use async_openai::types::chat::{
-    ChatCompletionRequestMessage, ChatCompletionRequestUserMessageContent,
-};
 
 #[test]
 fn default_openai_url_is_allowed() {
@@ -114,22 +111,11 @@ fn rendered_prompt_contains_template_system_prompt() {
 
     let request = build_openai_request(&prompt, "gpt-4o", 128, false).unwrap();
     assert_eq!(request.messages.len(), 1);
-    assert!(matches!(
-        request.messages[0],
-        ChatCompletionRequestMessage::User(_)
-    ));
-    match &request.messages[0] {
-        ChatCompletionRequestMessage::User(user) => match &user.content {
-            ChatCompletionRequestUserMessageContent::Text(text) => {
-                assert!(
-                    text.contains(system_prompt),
-                    "system_prompt が prompt に含まれる"
-                );
-            }
-            other => panic!("user content が Text ではない: {other:?}"),
-        },
-        other => panic!("user message ではない: {other:?}"),
-    }
+    assert_eq!(request.messages[0].role, "user");
+    assert!(
+        request.messages[0].content.contains(system_prompt),
+        "system_prompt が prompt に含まれる"
+    );
 }
 
 // ---- 未知 provider のテスト（R6 R4-unit#3 / GOAL.md） ----

@@ -46,7 +46,7 @@ ADR-0025 の未決定「スワイプの閾値を設定で変更できるよう�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 172 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 172 項目が
   5 回連続で成功。閾値入力の存在、変更値（80）の保存、範囲外（999）の
   120 へのクランプを確認した。
 - `cargo test --all-targets --locked` は 121 件成功。

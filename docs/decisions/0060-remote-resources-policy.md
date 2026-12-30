@@ -49,7 +49,7 @@ Blob URL 解決で塞がれている。
 
 - `cargo test -p openrustbooks-core --lib --locked remote_resources` が成功。
 - `cargo test --all-targets --locked` は 124 件成功（123 → 124）。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 176 項目が成功。
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 176 項目が成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

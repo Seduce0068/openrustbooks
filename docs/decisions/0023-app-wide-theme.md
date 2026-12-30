@@ -52,7 +52,7 @@ CSS 変数を切り替える。
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 97 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 97 項目が
   3 回連続で成功。アプリ全体のテーマについて、`Dark` で `<html>` に `dark`
   クラスが付くこと、ツールバーの背景がダークになること、リロード後も
   維持されること、`Light` で外れることを確認した。

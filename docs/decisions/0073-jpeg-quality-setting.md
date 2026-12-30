@@ -46,7 +46,7 @@ ADR-0072 の未決定「JPEG 品質を利用者が設定で変更できるよう
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 202 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 202 項目が
   5 回連続で成功。
 - JPEG 品質入力の存在、変更値（70）の保存、範囲外（999）の 100 への
   クランプを確認した。

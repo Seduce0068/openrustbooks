@@ -61,7 +61,7 @@ updater は plugin 初期化のみで、
   input 復活 / merge 行欠落 / test 欠落はすべて rc=1。
 - `cargo test --all-targets --locked`: core 287 / desktop **83** / web 2。
 - `wasm-pack test --node --locked`: 14 passed。
-- AST: check 239 + equal 17 = 256、`Checker(expected=256)`。
+- AST: check 239 + equal 17 = 256、`Checker::new(256)`。
 - `./scripts/verify.sh`: 新ゲート rc=0、全ゲート成功、
   E2E **256 passed / 0 failed**。
 - CI は billing issue で実行不可（ローカル検証で代替）。
@@ -69,7 +69,6 @@ updater は plugin 初期化のみで、
 ## 未決定
 
 - ADR-0282 で updater plugin 登録そのものを削除済み。`check-updater-honesty.sh` は登録なしを要求する。
-
 - ADR-0222 / 0271 / 0272 / runbook の優先順位と、
   「DTO 不変・E2E 253 維持」という履歴条項の扱い。
 - 実 Tauri WebView で固定表示が描画されるか（ADR-0273 の環境ブロッカー）。

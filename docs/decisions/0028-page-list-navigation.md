@@ -65,7 +65,7 @@ href は相対パスで接頭辞が異なることがあるため、ファイル
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 110 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 110 項目が
   連続で成功。page-list について、入力とボタンの存在、ページ番号での
   章移動、存在しないページ番号の状態メッセージを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

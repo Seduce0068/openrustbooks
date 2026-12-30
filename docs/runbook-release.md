@@ -48,7 +48,7 @@ Android アプリ（APK）のみ GitHub Releases で署名付き配布する。
   ゲートは fmt / check / test / clippy / wasm / dependency-hygiene /
   audit-db-freshness / audit / `trunk build` / build-desktop / check-frontend-dist /
   パス検査 / secrets / E2E / WDIO を含む。E2E の期待総数は現行契約
-  （コード出典 `Checker(expected=273)`、[GOAL.md](../GOAL.md) のモバイル記録では
+  （コード出典 `Checker::new(273)`、[GOAL.md](../GOAL.md) のモバイル記録では
   273 件）に従う。
   [runbook-verified-build.md](runbook-verified-build.md) に残る 253 件は旧実測例であり、
   現行の期待値ではない。

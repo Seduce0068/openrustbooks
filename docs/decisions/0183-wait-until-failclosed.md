@@ -49,7 +49,7 @@ Python 例外（WebSocket `ConnectionClosed` / `JSONDecodeError` 等）が
   - RuntimeError も即送出。
   - truthy は即 `True`。
   - falsy は deadline までポーリングして `False`（既存挙動維持）。
-- `python3 -m py_compile`、`./scripts/verify.sh`: 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`./scripts/verify.sh`: 成功。
 - E2E **249 項目すべて成功**。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

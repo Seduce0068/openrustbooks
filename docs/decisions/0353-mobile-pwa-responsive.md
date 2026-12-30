@@ -37,7 +37,7 @@ Android はアプリ版、iOS はネイティブ版を作らず PWA を各自イ
 - E2E 263 件 → **273 件（check 256 + equal 17）**。新規 10 check:
   PWA ホーム、manifest link、theme-color、SW 登録、install 隠蔽、
   320px 横スクロール、coarse 44px、About iOS 案内、reader 320px、editor 320px。
-- `python3 tools/verify-web-reader.py --dist web/dist`: **passed: 273, failed: 0**。
+- `rust-script tools/verify-web-reader.rs --dist web/dist`: **passed: 273, failed: 0**。
 - `cargo fmt --all -- --check`: rc=0。
 - `cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked`: rc=0。
 - `cargo test -p openrustbooks-web --locked`: 31 passed / 0 failed。

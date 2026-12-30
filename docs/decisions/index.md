@@ -1,6 +1,6 @@
 # decisions
 
-openrustbooks の ADR 一覧（全 373 件）。
+openrustbooks の ADR 一覧（全 374 件）。
 
 - [ADR-0001: デスクトップ版にOS WebViewを採用する](0001-use-system-webview.md)
   - status: accepted — Tauriの標準的なOS WebView方式を採用する決定と、その影響。
@@ -528,7 +528,7 @@ openrustbooks の ADR 一覧（全 373 件）。
 - [ADR-0262: E2E 件数 current 表記のコード出典追従](0262-e2e-count-documentation-refresh.md)
   - status: accepted — E2E 総数の current 表記をコード出典（255）へ追従させ、履歴的数値は保持する決定を記録する。
 - [ADR-0263: E2E 期待件数の整合ゲート](0263-e2e-count-gate.md)
-  - status: accepted — Checker(expected=N) を唯一の出典として current 文書表記とのズレを fail-closed で検出する静的ゲートを記録する。
+  - status: accepted — Checker::new(N) を唯一の出典として current 文書表記とのズレを fail-closed で検出する静的ゲートを記録する。
 - [ADR-0264: Tauri IPC 経路の設計受容](0264-tauri-ipc-path-acceptance.md)
   - status: accepted — withGlobalTauri 未設定で desktop も IPC が動かない可能性を記録し、3 経路を比較してコード変更なしの設計受容を選択する。
 - [ADR-0265: E2E のブラウザ横断実行](0265-cross-browser-e2e.md)
@@ -584,7 +584,7 @@ openrustbooks の ADR 一覧（全 373 件）。
 - [ADR-0290: CI / WDIO の再現性と安全性の改善](0290-ci-reproducibility.md)
   - status: accepted — wasm-pack 固定、lock 不変検証、dependabot npm、WDIO cleanup の安全化で CI の再現性を高める決定。
 - [ADR-0291: E2E 件数ゲートの単一情報源化](0291-e2e-count-single-source.md)
-  - status: accepted — E2E 期待件数を Checker(expected=N) のみに依存させ、todo.md の CI-H01 行をゲート条件から外す決定。
+  - status: accepted — E2E 期待件数を Checker::new(N) のみに依存させ、todo.md の CI-H01 行をゲート条件から外す決定。
 - [ADR-0292: AI provider の空レスポンスを失敗扱いにする](0292-ai-empty-response.md)
   - status: accepted — choices / content / response が欠落した応答を空文字成功とせず、固定文言の provider エラーへ変換する決定。
 - [ADR-0293: lint feedback が no-op な要求のリトライ停止](0293-lint-retry-feedback.md)
@@ -669,7 +669,7 @@ openrustbooks の ADR 一覧（全 373 件）。
 - [ADR-0332: capability ゲートの検査範囲を明示](0332-capability-scope-visibility.md)
   - status: accepted — check-capability-scope.sh は web 側ソース検査であり、実 WebView の権限制限ではないことを明示する決定。
 - [ADR-0333: 配布保持ゲートの E2E 期待値を単一情報源化](0333-distribution-expected-single-source.md)
-  - status: accepted — check-distribution-path.sh が Checker(expected=N) を AST 抽出し、manifest と照合する決定。
+  - status: accepted — check-distribution-path.sh が Checker::new(N) を AST 抽出し、manifest と照合する決定。
 - [ADR-0334: set_document_content の原子化](0334-document-content-atomic.md)
   - status: accepted — 本文更新・世代前進・unsaved 設定を単一クリティカルセクションで行い、close との競合を防ぐ決定。
 - [ADR-0335: lint を AI service 依存から分離](0335-lint-without-ai-service.md)
@@ -752,3 +752,6 @@ openrustbooks の ADR 一覧（全 373 件）。
 - [ADR-0373: GPUI Android の並行配布評価と M4 手動検証ワークフロー](0373-gpui-android-m4-parallel-distribution-decision.md)
   - status: accepted — Tauri 2 Android（`com.openrustbooks.app`）を本番リリース正として維持し、
     GPUI Android（`com.openrustbooks.gpui`）を手動 `workflow_dispatch` 検証枠の並行実験として継続する。
+- [ADR-0374: RUSTSEC-2026-0733 解消のため async-openai を外し OpenAI 互換クライアントを reqwest へ直接実装する](0374-remove-async-openai-eventsource-stream-advisory.md)
+  - status: accepted — eventsource-stream の UTF-8 BOM panic を解消するため `async-openai` を除去し、
+    OpenAI 互換 chat completions を既存の `reqwest` と安全な SSE パーサーで直接実装する。

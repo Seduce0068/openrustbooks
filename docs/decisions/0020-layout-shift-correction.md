@@ -60,7 +60,7 @@ ADR-0016・0019 までで章内のスクロール位置を保存・復元する�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 73 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 73 項目が
   7 回連続で成功。
 - 判別力の確認: 待機を 0ms にしたビルドでは
   「位置の適用は画像の読み込み完了を待つ」が失敗する（`complete: false` で

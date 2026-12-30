@@ -23,8 +23,8 @@ status: accepted
 - `Checker` に `expected` を追加する。
 - `run_checks()` で期待総数を設定する。実装時は 220
   （`checker.check` 203 + `checker.equal` 17）、その後 E2E 追加に伴い
-  223 → 228 へ更新された。件数は常に `tools/verify-web-reader.py` の
-  `Checker(expected=...)` を出典とする。
+  223 → 228 へ更新された。件数は常に `tools/verify-web-reader.rs` の
+  `Checker::new(...)` を出典とする。
 - `finish()` で `passed + len(failures) == expected` を検証し、
   乖離があれば「expected N checks, but executed M」を表示して失敗（rc=1）とする。
 

@@ -79,7 +79,7 @@ OS が dark なら暗色側の強化値が適用される。
 | dark border（`--color-border` / 背景） | 1.72:1 | **6.96:1** |
 | dark muted（`--color-muted` / 背景） | 6.96:1 | **12.02:1** |
 
-- E2E の色非依存: `tools/verify-web-reader.py` に 16 進色リテラル、
+- E2E の色非依存: `tools/verify-web-reader.rs` に 16 進色リテラル、
   `--color-border` / `--color-muted` への参照は存在しない。
   強制カラーモードの既存チェック（2777 / 2781 行）は
   `matchMedia` と境界の有無（`borderTopWidth` / `visibility`）を確認するだけで、
@@ -105,7 +105,7 @@ for fg, bg in [('#6b7280', '#ffffff'), ('#374151', '#ffffff'),
                ('#94a3b8', '#0f172a'), ('#cbd5e1', '#0f172a')]:
     print(f'{fg}/{bg} = {ratio(fg, bg):.2f}:1')
 PY
-grep -nE '#[0-9a-fA-F]{6}|color-border|color-muted' tools/verify-web-reader.py
+grep -nE '#[0-9a-fA-F]{6}|color-border|color-muted' tools/verify-web-reader.rs
 npx markdownlint-cli2 'docs/**/*.md' README.md todo.md
 ```
 

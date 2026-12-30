@@ -47,7 +47,7 @@ ADR-0013 の未決定「深い入れ子の XHTML によるスタック消費」�
 - `cargo test -p openrustbooks-core --lib sanitize --locked` は 19 件成功
   （新規 1 件を含む）。1000 階層の入れ子でも正常に処理された。
 - `cargo test --all-targets --locked` は 120 件成功。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 166 項目が成功。
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 166 項目が成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

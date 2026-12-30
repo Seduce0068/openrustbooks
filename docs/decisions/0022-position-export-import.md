@@ -62,7 +62,7 @@ ADR-0019 までで読書位置を localStorage に保存・掃除するように
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 93 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 93 項目が
   3 回連続で成功。エクスポート・インポートについて、ボタンの存在、
   インポート後の状態メッセージ、読書位置の取り込み、不正 JSON の拒否、
   表示設定の保持を確認した。

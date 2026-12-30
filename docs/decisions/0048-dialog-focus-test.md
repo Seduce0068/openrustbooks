@@ -43,7 +43,7 @@ ADR-0047 の未決定「ダイアログのフォーカスが Cancel に当たっ
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 160 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 160 項目が
   5 回連続で成功。ダイアログを開いた直後に Cancel にフォーカスが当たる
   ことを確認。
 - `cargo test --all-targets --locked` は 119 件成功。

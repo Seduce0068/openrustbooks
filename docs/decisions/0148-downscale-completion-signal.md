@@ -54,7 +54,7 @@ ADR-0141 で待機改善を入れた後も画像縮小 E2E がフレークした
 ## 検証（Runtime Proof）
 
 - `cargo fmt --all -- --check` / wasm32 check / clippy: すべて exit 0。
-- `python3 -m py_compile tools/verify-web-reader.py`: 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`: 成功。
 - `./scripts/verify.sh` rc=0（E2E 229/0）。
 - 修正後 E2E **10 回連続 229/0**（画像縮小フレーク再発なし）。
 - CI は billing issue で実行不可（ローカル検証で代替）。

@@ -40,7 +40,7 @@ status: accepted
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 212 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 212 項目が
   5 回連続で成功。
 - `/` キーでフィルター入力にフォーカスすること、ヘルプに `/` の記載が
   あることを確認した。

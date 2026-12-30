@@ -42,7 +42,7 @@ ADR-0057 の未決定「ページ見出しへの `aria-labelledby` 設定など�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 176 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 176 項目が
   5 回連続で成功。`.reader-content` の `aria-labelledby` が
   `reader-chapter-title` を指し、参照先に章タイトルが入ることを確認した。
 - `cargo test --all-targets --locked` は 121 件成功。

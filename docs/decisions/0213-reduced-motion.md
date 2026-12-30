@@ -63,7 +63,7 @@ modern-web-guidance (`motion`) は、色や背景色の非空間 transition は�
   - `animationName` / `transform` が none。
   - フラグメント移動が 3 秒以内に scrollTop > 0 で反映。
 - `cargo fmt --all -- --check`、wasm32 core / web check、
-  `python3 -m py_compile`、`./scripts/verify.sh`: すべて成功。
+  `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`./scripts/verify.sh`: すべて成功。
 - E2E **253 項目すべて成功**。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

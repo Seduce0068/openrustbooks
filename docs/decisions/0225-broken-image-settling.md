@@ -59,7 +59,7 @@ status: accepted
   - `#broken` が `blob:` src・`complete() === true`・`naturalWidth === 0` を確認。
   - 本文出現から位置適用完了までの `performance.now()` 差が 1500ms 未満。
 - AST 抽出: check 237 + equal 17 = **254**、同名重複 0。
-- `python3 -m py_compile`、wasm-web check、`./scripts/verify.sh`: 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、wasm-web check、`./scripts/verify.sh`: 成功。
 - E2E **254 項目すべて成功**。
 - `docs/e2e-traceability.md` を 254 件へ追従。新規 check を VC-004 の読書位置行へ
   割り当て、AST 照合で missing / extra 0（ADR-0206 の運用課題を解消）。

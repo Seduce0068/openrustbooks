@@ -18,16 +18,14 @@ status: draft
 - 検証条件は [requirements.md](requirements.md) の「検証条件の提案」と
   「追加検討する品質要件」で VC-001 〜 VC-016 として定義している。
 - VC は [ADR-0233](decisions/0233-solution-selection-rationale.md) により初版の測定可能な受け入れ基準として参照する。
-- E2E check 名は `tools/verify-web-reader.py` を Python AST で解析し、
-  `checker.check` / `checker.equal` の第 1 引数（文字列リテラル）を抽出した
-  実名のみを完全一致で記載する。一時ファイルは介さず、ソースを直接出典とする。
-  抽出手順は `python3` で `ast.parse` し、`ast.Call` のうち
-  `func` が `checker` の `check` / `equal` 属性であるものの第 1 引数を集める。
-- 期待総数 282 はコード出典とする。
+- E2E check 名は `tools/verify-web-reader.rs`（include 先 `tools/verify-web-reader/*.rs` を含む）を
+  コメント・文字列を除いた Rust トークン列で解析し、
+  `ctx.check` / `ctx.check_simple` / `ctx.equal` / `ctx.equal_str` の第 1 引数（文字列リテラル）を
+  抽出した実名のみを完全一致で記載する。一時ファイルは介さず、ソースを直接出典とする。
+- 期待総数 305 はコード出典とする。
   [ADR-0090](decisions/0090-e2e-expected-count.md) は期待総数を常にコードを
-  出典とすることを定め、実体は `tools/verify-web-reader.py` の
-  `Checker(expected=282)` である。EPUB2 NCX の 2 件、REQ-011（PWA / 小画面対応）の
-  10 件、連続スクロールおよび縦書き横位置復元の 9 件を含む。
+  出典とすることを定め、実体は `tools/verify-web-reader.rs` の
+  `Checker::new(305)` である。
 - 1 セルに複数 check を列挙する場合は「；」で区切る。
   check 名自身に「 / 」を含むものがあるため、区切りには「；」を用いる。
 - `<html>` と `_blank` を含む check 名 3 件のみ、markdownlint MD033 / MD037 回避のため
@@ -109,5 +107,4 @@ status: draft
 - [ADR-0225: 壊れた画像のセトリング待ち解消](decisions/0225-broken-image-settling.md)
 - [ADR-0198: Reader の a11y 修正](decisions/0198-reader-a11y-fixes.md)
 - [ADR-0058: 本文領域の aria-labelledby](decisions/0058-region-aria-labelledby.md)
-
 - ADR-0353: PWA とレスポンシブ UI によるモバイル対応（REQ-011 / VC-016 / E2E +10 件）。

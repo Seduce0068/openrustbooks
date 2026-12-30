@@ -45,7 +45,7 @@ ADR-0044 で SVG の外部スキーム参照を塞いだが、XML 処理命令
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 157 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 157 項目が
   5 回中 4 回成功。残り 1 回は既存のフラグメントスクロールテストが
   タイミングで失敗したが、今回の XML 処理命令の変更とは無関係
   （後述のとおり別途調査中）。`xml-stylesheet` と外部 CSS の URL が

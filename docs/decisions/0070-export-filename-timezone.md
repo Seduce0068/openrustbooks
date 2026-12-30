@@ -45,7 +45,7 @@ ADR-0069 の未決定「ファイル名へのタイムゾーン明示」。
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 198 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 198 項目が
   5 回連続で成功。
 - ダウンロード名が `openrustbooks-\d{8}-\d{6}[+-]\d{4}(?: \(\d+\))?\.json`
   の形式であることを確認した。

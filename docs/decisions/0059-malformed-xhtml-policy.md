@@ -50,7 +50,7 @@ Web 側の `sanitize_epub_html`（ammonia）が HTML としてサニタイズし
 
 - `cargo test -p openrustbooks-core --lib --locked malformed` は 2 件成功。
 - `cargo test --all-targets --locked` は 123 件成功（121 → 123）。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 176 項目が成功。
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 176 項目が成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

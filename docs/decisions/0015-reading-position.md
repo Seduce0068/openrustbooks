@@ -65,7 +65,7 @@ ADR-0014 は本文内の相対リンクで章を移動できるようにした�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 28 項目が成功。
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 28 項目が成功。
   読書位置について、保存値が `{chapterIndex, fragment}` だけであること、
   章の移動で保存されること、リロード後の復元、フラグメント付きの復元と
   スクロール、範囲外の保存値での先頭章フォールバックを確認した。

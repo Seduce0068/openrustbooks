@@ -4,7 +4,7 @@
 #
 # 第 1 引数省略時は DIST_ROOT（未設定なら既定の保持先）を検査する。
 # 第 2 引数に manifest.txt を渡すと、必須キー / e2e expected（コード出典の
-# Checker(expected=N) と一致）/ failed:0 / SHA256 行形式も検査する。
+# Checker::new(N) と一致）/ failed:0 / SHA256 行形式も検査する。
 # 成功時は readlink -m で正規化した絶対パスを stdout へ出力する。
 # 失敗時はパス不正が rc=2、manifest 不正／期待値抽出失敗が rc=1。
 #
@@ -17,58 +17,112 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DEFAULT_DIST_ROOT="/home/user/.local/share/openrustbooks-verified"
 
-# 期待件数の単一情報源は tools/verify-web-reader.py の Checker(expected=N)。
-# AST で厳密に 1 件の正の整数リテラルを抽出し、抽出不能 / 複数 / 不正値は
-# fail-closed で rc=1 とする（grep の先頭一致やコメント混入を避ける）。
+# 期待件数の単一情報源は tools/verify-web-reader.rs と include 先の Checker::new(N)。
+# コメント・文字列を除いた Rust ソースから厳密に 1 件の正の整数リテラルを抽出し、
+# 抽出不能 / 複数 / 不正値は fail-closed で rc=1 とする。
 extract_expected_count() {
-	local source_file="$ROOT_DIR/tools/verify-web-reader.py"
-	if [[ ! -f "$source_file" ]]; then
-		echo "ERROR: 期待件数の出典が見つかりません: $source_file" >&2
+	local entry="$ROOT_DIR/tools/verify-web-reader.rs"
+	if [[ ! -f "$entry" ]]; then
+		echo "ERROR: 期待件数の出典が見つかりません: $entry" >&2
 		return 1
 	fi
-	python3 - "$source_file" <<'PY'
-import ast
+	python3 - "$ROOT_DIR" <<'PY'
+import re
 import sys
 from pathlib import Path
 
-path = Path(sys.argv[1])
-try:
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(path))
-except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-    print(f"ERROR: 期待件数の出典を解析できません: {exc}", file=sys.stderr)
-    sys.exit(1)
+root = Path(sys.argv[1])
+entry = root / "tools" / "verify-web-reader.rs"
+files = [entry]
+nested = root / "tools" / "verify-web-reader"
+if nested.is_dir():
+    files.extend(sorted(p for p in nested.iterdir() if p.is_file() and p.suffix == ".rs"))
 
-calls = [
-    node
-    for node in ast.walk(tree)
-    if isinstance(node, ast.Call)
-    and isinstance(node.func, ast.Name)
-    and node.func.id == "Checker"
-]
-if len(calls) != 1:
+
+def strip_rust_noise(source: str) -> str:
+    out = []
+    i = 0
+    n = len(source)
+    while i < n:
+        if source.startswith("//", i):
+            j = source.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if source.startswith("/*", i):
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if source.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif source.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            out.append(" ")
+            continue
+        raw_start = i
+        if source[i] in "bc" and i + 1 < n and source[i + 1] in 'r"':
+            raw_start += 1
+        if raw_start < n and source[raw_start] == "r":
+            j = raw_start + 1
+            hashes = 0
+            while j < n and source[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and source[j] == '"':
+                j += 1
+                closing = '"' + "#" * hashes
+                k = source.find(closing, j)
+                i = n if k < 0 else k + len(closing)
+                out.append(" ")
+                continue
+        if source[i] == '"':
+            j = i + 1
+            while j < n:
+                if source[j] == "\\":
+                    j += 2
+                elif source[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            i = j
+            out.append(" ")
+            continue
+        out.append(source[i])
+        i += 1
+    return "".join(out)
+
+
+values = []
+invalid = False
+for path in files:
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"ERROR: 期待件数の出典を解析できません: {exc}", file=sys.stderr)
+        sys.exit(1)
+    cleaned = strip_rust_noise(source)
+    matches = list(re.finditer(r"Checker::new\(", cleaned))
+    for match in matches:
+        rest = cleaned[match.end():].lstrip()
+        m = re.match(r"(\d+)\s*\)", rest)
+        if m and int(m.group(1)) > 0:
+            values.append(int(m.group(1)))
+        else:
+            invalid = True
+if len(values) != 1:
     print(
-        f"ERROR: Checker(...) の呼び出しは 1 件である必要があります（実際: {len(calls)} 件）",
+        f"ERROR: Checker::new(...) の呼び出しは 1 件である必要があります（実際: {len(values)} 件）",
         file=sys.stderr,
     )
     sys.exit(1)
-expected_kw = [kw for kw in calls[0].keywords if kw.arg == "expected"]
-if len(expected_kw) != 1:
-    print(
-        f"ERROR: Checker(expected=...) は 1 件である必要があります（実際: {len(expected_kw)} 件）",
-        file=sys.stderr,
-    )
+if invalid:
+    print("ERROR: Checker::new(...) は正の整数リテラルである必要があります", file=sys.stderr)
     sys.exit(1)
-value = expected_kw[0].value
-if not (
-    isinstance(value, ast.Constant)
-    and isinstance(value.value, int)
-    and not isinstance(value.value, bool)
-    and value.value > 0
-):
-    print("ERROR: Checker(expected=...) は正の整数リテラルである必要があります", file=sys.stderr)
-    sys.exit(1)
-print(value.value)
+print(values[0])
 PY
 }
 
@@ -138,7 +192,7 @@ check_manifest() {
 		return 1
 	fi
 	# passed: 0 は「1件も実行していない」成功風の記録なので拒否する。
-	# 期待件数はコード出典（Checker(expected=N)）から抽出した $EXPECTED を使い、
+	# 期待件数はコード出典（Checker::new(N)）から抽出した $EXPECTED を使い、
 	# ハードコードしない。変更時は出典を更新すれば自動追従する。
 	if ! grep -q -E '^e2e result[[:space:]]*:[[:space:]]*passed:[[:space:]]*[1-9][0-9]*,[[:space:]]*failed:[[:space:]]*0[[:space:]]*$' "$manifest"; then
 		echo "ERROR: manifest の e2e result が passed>=1 / failed: 0 ではありません: $manifest" >&2

@@ -61,7 +61,7 @@ ADR-0029 で履歴一覧からのジャンプ、ADR-0035 で個別削除を実�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 147 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 147 項目が
   5 回連続で成功。章移動後に履歴一覧のラベルへ `YYYY-MM-DD HH:MM` 形式の
   日時が表示されることを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

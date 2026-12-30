@@ -61,7 +61,7 @@ ADR-0073 の未決定「JPEG 品質変更による実際のファイルサイズ
 ## 検証
 
 - `cargo test --all-targets --locked` は 125 件成功。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 202 項目が成功。
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 202 項目が成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

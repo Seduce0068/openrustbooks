@@ -22,7 +22,7 @@ ADR-0140 の 10 回連続実行で `Reader ルートが表示される` が 20 �
 
 ## 決定
 
-- `tools/verify-web-reader.py`:
+- `tools/verify-web-reader.rs`:
   - `Cdp.send()` が診断対象イベント（console / exception / Log /
     loadingFailed / dom / load）を退避する。
   - navigate 前に `Runtime` / `Log` / `Network` を有効化。

@@ -54,7 +54,7 @@ status: accepted
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 101 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 101 項目が
   3 回連続で成功。タッチについて、左スワイプでの次章移動、右スワイプでの
   前章移動、縦移動が大きいジェスチャーの無視、マルチタッチの無視を確認
   した。

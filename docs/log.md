@@ -1,5 +1,10 @@
 # log
 
+## 2026-12-30
+
+- PR #137 の CI `cargo audit` 失敗（RUSTSEC-2026-0733、`eventsource-stream` の BOM panic）を、
+  `async-openai` 依存の除去と `reqwest` による OpenAI 互換クライアントの直接実装で解消（ADR-0374）。
+
 ## 2026-12-20
 
 - GPUI Android 並行開発の M1 として、ADR-0370 を後継する ADR-0372 を追加し、
@@ -109,7 +114,7 @@
 - cargo audit advisory DB の鮮度ゲートを追加（ADR-0294）。
 - lint feedback が no-op な要求の無駄な AI リトライを停止（ADR-0293）。
 - AI provider の空レスポンスを失敗扱いに変更（ADR-0292）。
-- E2E 件数ゲートを Checker(expected) 単一情報源へ変更（ADR-0291）。
+- E2E 件数ゲートを Checker::new(N) 単一情報源へ変更（ADR-0291）。
 - CI / WDIO の再現性と安全性を改善（ADR-0290）。
 - desktop ビルド前の frontend dist 生成と検証を明示化（ADR-0289）。
 - ホーム画面に Reader/Editor 導線を追加し、未接続 UI を明示（ADR-0288）。
@@ -189,9 +194,9 @@
   ADR-0264 を追加し ADR-0253 の背景と未決定を追記、decisions / docs 各 index
   （264 件）、README、todo を追従。コード・CSP・capability・E2E は未変更で
   E2E 255 件は不変。markdownlint 0 issues（ADR-0264）。
-- Checker(expected=N) と文書 current 値を突き合わせる静的ゲートを追加（ADR-0263）。
+- Checker::new(N) と文書 current 値を突き合わせる静的ゲートを追加（ADR-0263）。
 - R6 ドキュメント整合: E2E 件数の current 表記をコード出典（255）へ追従。
-  `Checker(expected=255)`（check 238 + equal 17）と
+  `Checker::new(255)`（check 238 + equal 17）と
   `docs/e2e-traceability.md` の 255 件は一致していたが、`todo.md` の CI-H01 と
   `docs/documentation-operations.md` の出自節に 254 件が current 値として残存。
   current は 255 件とし、254 件（check 237 + equal 17）は ADR-0225、

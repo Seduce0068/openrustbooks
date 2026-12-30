@@ -50,7 +50,7 @@ ADR-0020 までで画像の読み込み完了を待ってから位置を適用�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 131 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 131 項目が
   3 回連続で成功。本文画像に `decoding="async"` が付いていること、
   `loading="lazy"` が付いていないことを確認した。
 - `cargo test --all-targets --locked` は 119 件成功。

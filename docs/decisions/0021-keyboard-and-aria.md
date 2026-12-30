@@ -66,7 +66,7 @@ status: accepted
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 86 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 86 項目が
   3 回連続で成功。キーボードについて、`]` / `[` の章移動、`+` / `-` の文字
   サイズ変更、`d` のダーク表示切り替え、`select` フォーカス中の `d` 無効、
   `Ctrl` 併用の無効、`Alt+ArrowLeft` / `Alt+ArrowRight` の履歴移動を確認

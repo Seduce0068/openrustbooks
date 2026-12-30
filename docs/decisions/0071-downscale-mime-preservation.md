@@ -45,7 +45,7 @@ ADR-0067 の未決定「縮小後の画質比較と、JPEG 再エンコードの
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 199 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 199 項目が
   5 回連続で成功。
 - PNG 画像を縮小した後も Blob の MIME が `image/png` であることを確認した。
 - `cargo test --all-targets --locked` は 125 件成功。

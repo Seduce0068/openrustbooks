@@ -88,7 +88,7 @@ core には章の `href` を基準にした `resolve_reference` と spine の章
 - `cargo check -p openrustbooks-core --target wasm32-unknown-unknown --locked` と
   `cargo check -p openrustbooks-web --target wasm32-unknown-unknown --locked` が成功。
 - `trunk build --offline --dist <一時出力先>` が成功。
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` で Web ビルドを検証
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` で Web ビルドを検証
   （19 項目）。章の表示、サニタイズ（`script`・イベントハンドラ・
   `javascript:`・外部画像）、Blob URL の画像、目次、章タイトル、相対リンクの
   章移動、フラグメント付き移動のスクロール、解決できないリンクの状態表示を

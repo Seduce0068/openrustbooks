@@ -50,7 +50,7 @@ web の外部スキーム前方一致判定が対象。
 - `cargo clippy --all-targets --locked -- -D warnings`: rc=0。
 - wasm core / web check: rc=0。
 - `npx tsc --noEmit`: rc=0。
-- `scripts/check-e2e-count-consistency.sh`: rc=0（Checker(expected=256)）。
+- `scripts/check-e2e-count-consistency.sh`: rc=0（Checker::new(256)）。
 - `./scripts/verify.sh`: 全ゲート成功、E2E **256 passed / 0 failed**、WDIO gate rc=0。
 
 ## 未決定

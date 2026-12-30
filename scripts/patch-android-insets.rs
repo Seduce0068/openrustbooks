@@ -3,7 +3,6 @@
 
 // Tauri 生成の Android MainActivity.kt に systemBars / displayCutout の
 // WindowInsetsCompat パディングを適用するパッチ。
-// 互換元: scripts/patch-android-insets.py
 
 use std::env;
 use std::fs;

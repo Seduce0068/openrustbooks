@@ -50,7 +50,7 @@ ADR-0167 で新規保存は 1 MiB に制限したが、
 - E2E **244 項目すべて成功**。
 - 全単体テスト core 202 + desktop 56 + web 2、wasm-test 10、
   audit 脆弱性 0 件。
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、wasm check、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、wasm check、
   `./scripts/verify.sh`: すべて成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

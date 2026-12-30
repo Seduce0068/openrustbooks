@@ -429,7 +429,7 @@ retain_verified_dist() {
 	# 抽出不能なら "unknown" を記録したうえで失敗扱いとし、成功風の数値は書かない。
 	local metadata_ok=1
 	local e2e_expected e2e_result trunk_ver
-	e2e_expected="$(grep -o -m1 -E 'Checker\(expected=[0-9]+\)' tools/verify-web-reader.py | grep -o -E '[0-9]+' || true)"
+	e2e_expected="$(grep -rho -m1 -E 'Checker::new\([0-9]+\)' tools/verify-web-reader.rs tools/verify-web-reader/ | head -n 1 | grep -o -E '[0-9]+' || true)"
 	if [[ -z "$e2e_expected" ]]; then
 		e2e_expected="unknown"
 		metadata_ok=0
@@ -616,9 +616,10 @@ check_wasm_bindgen_version || exit 1
 DIST_DIR="$(mktemp -d)"
 # E2E 出力を保持して manifest の結果欄に使う（常に一時ファイルとして扱う）。
 E2E_LOG="$(mktemp)"
+E2E_BIN="${E2E_LOG}.bin"
 # STAGE_DIR は retain_verified_dist が設定する。中途失敗時は EXIT trap で掃除する。
 STAGE_DIR=""
-trap 'rm -rf "$DIST_DIR" "$E2E_LOG"; [[ -z "$STAGE_DIR" ]] || rm -rf "$STAGE_DIR"' EXIT
+trap 'rm -rf "$DIST_DIR" "$E2E_LOG" "$E2E_BIN"; [[ -z "$STAGE_DIR" ]] || rm -rf "$STAGE_DIR"' EXIT
 
 echo "===== START: trunk build ====="
 # 開発ホストの絶対パスを配布 WASM に残さない（rustc の正しいフラグは --remap-path-prefix）。
@@ -681,8 +682,16 @@ echo "===== END: wasm path check rc=0 ====="
 
 echo "===== START: e2e ====="
 # 出力は従来どおりストリーミング表示しつつ、manifest 用に E2E_LOG へも保存する。
-# pipefail により python3 の失敗はパイプラインの終了コードへ伝播する。
-if python3 tools/verify-web-reader.py --dist "$DIST_DIR" --chrome "$E2E_BROWSER" --port "$E2E_STATIC_PORT" --debug-port "$E2E_CDP_PORT" 2>&1 | tee "$E2E_LOG"; then
+echo "===== START: build verify-web-reader ====="
+if rustc --edition 2021 -D warnings tools/verify-web-reader.rs -o "$E2E_BIN"; then
+	echo "===== END: build verify-web-reader rc=0 ====="
+else
+	rc=$?
+	echo "===== END: build verify-web-reader rc=$rc ====="
+	exit "$rc"
+fi
+# pipefail により verify-web-reader の失敗はパイプラインの終了コードへ伝播する。
+if "$E2E_BIN" --dist "$DIST_DIR" --chrome "$E2E_BROWSER" --port "$E2E_STATIC_PORT" --debug-port "$E2E_CDP_PORT" 2>&1 | tee "$E2E_LOG"; then
 	echo "===== END: e2e rc=0 ====="
 else
 	rc=$?

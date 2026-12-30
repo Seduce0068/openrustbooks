@@ -16,12 +16,12 @@ status: accepted
 
 ADR-0145 の最初のステップとして、縦書き導入前に
 E2E のスクロール読み書きを軸非依存ヘルパーへ集約する必要があった。
-`tools/verify-web-reader.py` には `scrollTop` が 49 箇所あったが、
+`tools/verify-web-reader.rs` には `scrollTop` が 49 箇所あったが、
 内訳は DOM プロパティアクセス 14 箇所と JSON キー／メッセージ／コメント等だった。
 
 ## 決定
 
-- `tools/verify-web-reader.py` に次を追加:
+- `tools/verify-web-reader.rs` に次を追加:
   - `_scroll_axis_js(target)`（内部）: computed `writing-mode` が
     `vertical-*` / `sideways-*` なら `scrollLeft`、それ以外 `scrollTop`。
   - `scroll_axis_expr()` / `scroll_read_expr()` / `scroll_set_expr()` /
@@ -55,7 +55,7 @@ E2E のスクロール読み書きを軸非依存ヘルパーへ集約する必�
 
 ## 検証
 
-- `python3 -m py_compile tools/verify-web-reader.py` 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs` 成功。
 - `grep -E '\.scrollTop\b'` は 0 件（DOM 直接参照なし）。
   JSON キー `scrollTop` と期待総数 229 は残存。
 - E2E 1 回 229/0、`./scripts/verify.sh` rc=0（6 ゲート + audit + wasm-test すべて成功）。

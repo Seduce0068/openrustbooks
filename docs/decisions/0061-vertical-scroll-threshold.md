@@ -44,7 +44,7 @@ ADR-0056 の未決定「縦スクロール判定閾値（30px）の設定化」�
 
 ## 検証
 
-- ヘッドレス Chrome 157 と `tools/verify-web-reader.py` の E2E 179 項目が
+- ヘッドレス Chrome 157 と `tools/verify-web-reader.rs` の E2E 179 項目が
   5 回連続で成功。縦スクロール閾値入力の存在、変更値（60）の保存、
   範囲外（999）の 80 へのクランプを確認した。
 - `cargo test --all-targets --locked` は 124 件成功。

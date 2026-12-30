@@ -51,7 +51,7 @@ ADR-0090 の期待総数ゲートは `passed + failures == expected` のみを�
 - 一時スクリプトで重複名を渡すと
   `FAIL A (duplicate check name)` が出力され、
   `passed` が増えず `failures` に記録されることを確認。
-- `python3 -m py_compile`、`./scripts/verify.sh`: 成功。
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`./scripts/verify.sh`: 成功。
 - E2E **249 項目すべて成功**、`duplicate check name` の出現 0 件。
 - CI は billing issue で実行不可（ローカル検証で代替）。
 

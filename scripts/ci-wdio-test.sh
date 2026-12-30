@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # WebdriverIO で実 Tauri WebView の settings 画面を検証する（fail-closed）。
-# 既存 CDP E2E (tools/verify-web-reader.py) の代替ではなく、別ゲートとして実行する。
+# 既存 CDP E2E (tools/verify-web-reader.rs) の代替ではなく、別ゲートとして実行する。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

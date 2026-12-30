@@ -21,7 +21,7 @@ ADR-0156 で fail-closed 化した `WasmAiMarkdownService` /
 が、追跡対象の web / E2E / wasm test には参照が無く、根拠は失効している
 （R6 R2-crates#3）。
 
-- 追跡ソース（`web/src` / `tools/verify-web-reader.py` / wasm test）の参照は 0 件。
+- 追跡ソース（`web/src` / `tools/verify-web-reader.rs` / wasm test）の参照は 0 件。
   `web/dist` の生成 JS は stale 成果物で追跡対象外（ADR-0243 / 0244 と同じ扱い）。
 - ADR-0156 の残置根拠は「将来接続された際に JS の型が壊れないようにする」だったが、
   型を生成する API 自体が未使用であり、接続計画も無い。

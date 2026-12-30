@@ -42,7 +42,7 @@ ADR-0053 で世代号による古い適用の破棄を導入したが、世代�
 
 ## 検証
 
-- E2E（`tools/verify-web-reader.py`）166 項目を 10 回連続実行し、失敗 0 件を確認。
+- E2E（`tools/verify-web-reader.rs`）166 項目を 10 回連続実行し、失敗 0 件を確認。
 - `cargo test --all-targets --locked` は 121 件成功。
 - 6 ゲート（fmt / check / test / clippy / wasm32 × 2）と `trunk build` が成功。
 - CI は billing issue で実行不可（ローカル検証で代替）。

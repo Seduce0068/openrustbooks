@@ -61,7 +61,7 @@ ADR-0151 の監査で、古いバックアップのインポートが現在の�
   位置 savedAt=未来）を流入させて、現在値が維持されつつ
   新規位置（scrollTop=42）だけ取り込まれることを確認。
 - 期待総数 233 → **234**（check 217 + equal 17）。
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、wasm32 web check、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、wasm32 web check、
   `./scripts/verify.sh`: すべて成功、E2E **234 項目すべて成功**。
 - 全単体テスト core 196 + desktop 56 + web 2、wasm-test 6、
   audit 脆弱性 0 件。

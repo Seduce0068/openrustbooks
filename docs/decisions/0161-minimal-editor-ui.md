@@ -59,7 +59,7 @@ Preview へ入力が届かなかった。
 
 ## 検証（Runtime Proof）
 
-- `python3 -m py_compile`、`cargo fmt --all -- --check`、wasm32 web check、
+- `rustc --edition 2021 --emit=metadata tools/verify-web-reader.rs`、`cargo fmt --all -- --check`、wasm32 web check、
   `./scripts/verify.sh`: すべて成功。
 - E2E **237 項目すべて成功**。
   - 「エディタの textarea 入力が Preview に反映される」
