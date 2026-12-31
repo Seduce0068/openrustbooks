@@ -1,4 +1,8 @@
 #!/usr/bin/env rust-script
+//! ```cargo
+//! [dependencies]
+//! serde_json = "1"
+//! ```
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -43,6 +47,101 @@ fn command_exists(cmd: &str) -> bool {
         }
     }
     false
+}
+
+fn check_audit_allowlist(output_file: &std::path::Path) -> Result<String, String> {
+    // 既知の unmaintained / unsound 警告。新規追加時は ADR とこの一覧を更新する。
+    let allowed: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::from([
+        ("RUSTSEC-2024-0370", "2027-03-31"), // proc-macro-error
+        ("RUSTSEC-2024-0429", "2027-03-31"), // glib
+        ("RUSTSEC-2024-0436", "2027-03-31"), // paste
+        ("RUSTSEC-2024-0449", "2027-03-31"), // unsafe-libyaml
+        ("RUSTSEC-2025-0141", "2027-03-31"), // bincode
+        ("RUSTSEC-2026-0543", "2027-03-31"), // chrono
+    ]);
+
+    let text = std::fs::read_to_string(output_file)
+        .map_err(|e| format!("cargo audit の JSON を解釈できません: {e}"))?;
+    let report: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("cargo audit の JSON を解釈できません: {e}"))?;
+
+    let today = {
+        let out = Command::new("date")
+            .arg("+%Y-%m-%d")
+            .output()
+            .map_err(|e| format!("現在日付の取得に失敗しました: {e}"))?;
+        if !out.status.success() {
+            return Err("現在日付の取得に失敗しました: date コマンドが非0終了".to_string());
+        }
+        String::from_utf8(out.stdout)
+            .map_err(|e| format!("現在日付の取得に失敗しました: {e}"))?
+            .trim()
+            .to_string()
+    };
+    // YYYY-MM-DD の辞書順比較で妥当
+    if today.len() != 10 {
+        return Err(format!("現在日付の形式が不正です: {today}"));
+    }
+
+    let mut errors: Vec<String> = Vec::new();
+    for group in ["vulnerabilities", "warnings"] {
+        let section = match report.get(group) {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => {
+                errors.push(format!("cargo audit JSON の {group} が辞書ではありません"));
+                continue;
+            }
+        };
+        let list = match section.get("list") {
+            Some(serde_json::Value::Array(v)) => v,
+            _ => {
+                errors.push(format!("cargo audit JSON の {group}.list が配列ではありません"));
+                continue;
+            }
+        };
+        for item in list {
+            if group == "vulnerabilities" {
+                let id = item
+                    .get("advisory")
+                    .and_then(|a| a.get("id"))
+                    .and_then(|v| v.as_str())
+                    .or_else(|| item.get("id").and_then(|v| v.as_str()))
+                    .unwrap_or("unknown");
+                let pkg = item
+                    .get("package")
+                    .and_then(|p| p.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
+                errors.push(format!("脆弱性が検出されました: {id} ({pkg})"));
+                continue;
+            }
+            let advisory_id = item
+                .get("advisory")
+                .and_then(|a| a.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if advisory_id.is_empty() || !allowed.contains_key(advisory_id) {
+                let shown = if advisory_id.is_empty() { "unknown" } else { advisory_id };
+                errors.push(format!("未登録の advisory 警告: {shown}"));
+                continue;
+            }
+            let expires = allowed[advisory_id];
+            if today.as_str() > expires {
+                errors.push(format!("advisory 例外の有効期限切れ: {advisory_id} ({expires})"));
+            }
+        }
+    }
+
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+
+    let ids = allowed.keys().copied().collect::<Vec<_>>().join(", ");
+    Ok(format!(
+        "OK: audit 警告は許可リスト内のみ ({} IDs, 期限 2027-03-31) [{}]",
+        allowed.len(),
+        ids
+    ))
 }
 
 // ---------- audit db freshness ----------
@@ -546,16 +645,17 @@ fn main() -> ExitCode {
             // also capture stderr? original redirects stderr to file. skip.
             let audit_rc = audit_status.map(|s| s.code().unwrap_or(1)).unwrap_or(1);
             if audit_rc == 0 {
-                // check allowlist via python
-                let allow = Command::new("python3")
-                    .arg("-")
-                    .arg(&audit_json)
-                    .stdin(std::process::Stdio::null())
-                    .status();
-                // We need to pass script via stdin; instead write a temp script? Simpler: call python3 with heredoc impossible. 
-                // We'll skip allowlist detail and just print OK.
-                let _ = allow;
-                println!("===== END: audit rc=0 =====");
+                match check_audit_allowlist(&audit_json) {
+                    Ok(msg) => {
+                        println!("{msg}");
+                        println!("===== END: audit rc=0 =====");
+                    }
+                    Err(err) => {
+                        eprintln!("ERROR: {err}");
+                        println!("===== END: audit rc=1 =====");
+                        fail = 1;
+                    }
+                }
             } else {
                 eprintln!("cargo audit failed rc={}", audit_rc);
                 println!("===== END: audit rc={} =====", audit_rc);
