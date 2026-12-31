@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>Seduce0068/workflows"],
+  "packageRules": [
+    {
+      "description": "Group WebdriverIO packages together (migrated from dependabot.yml)",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["/^@wdio\\//", "webdriverio"],
+      "groupName": "wdio"
+    }
+  ]
+}
