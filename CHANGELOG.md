@@ -2,7 +2,6 @@
 
 ## [0.8.2](https://github.com/Seduce0068/openrustbooks/compare/v0.8.1...v0.8.2) (2026-12-31)
 
-
 ### Bug Fixes
 
 * **deps:** remove async-openai to resolve RUSTSEC-2026-0733 ([03136e9](https://github.com/Seduce0068/openrustbooks/commit/03136e977a7dc386dcd87bc9137a6a46421c0f00))
