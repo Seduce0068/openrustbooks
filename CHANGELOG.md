@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.3](https://github.com/Seduce0068/openrustbooks/compare/v0.8.2...v0.8.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* make scripts portable on macOS Bash 3.2 and BSD tools ([#143](https://github.com/Seduce0068/openrustbooks/issues/143)) ([38811c7](https://github.com/Seduce0068/openrustbooks/commit/38811c762cdcfa7e79585537ada80c496a2a6ef6))
+* **windows:** guard PermissionsExt in build-android/build-desktop and use split_paths/PATHEXT ([#146](https://github.com/Seduce0068/openrustbooks/issues/146)) ([c5bfd97](https://github.com/Seduce0068/openrustbooks/commit/c5bfd9794df6005dc77e7f87405669b2daf8cf54))
+* **windows:** guard unix symlink and handle USERPROFILE/is_absolute in check-distribution-path.rs ([#145](https://github.com/Seduce0068/openrustbooks/issues/145)) ([90bf13f](https://github.com/Seduce0068/openrustbooks/commit/90bf13fd656209a1e9f81fd413bfeeb2b1f45e59))
+
 ## [0.8.2](https://github.com/Seduce0068/openrustbooks/compare/v0.8.1...v0.8.2) (2026-12-31)
 
 ### Bug Fixes
