@@ -45,17 +45,34 @@ LOCK_DIR="$(cd "$(dirname "$LOCK_FILE")" && pwd)" || die "lock の親ディレ�
 #   EXPIRY  : 有効期限（ISO date）。今日 > EXPIRY なら失敗。
 #   CHAIN   : 目標 crate から rumdl までの想定ホップ（空白区切り）。
 #   REASON  : 許容理由。
-declare -A EXC_ID EXC_EXPIRY EXC_CHAIN EXC_REASON
-
-EXC_ID[serde_yaml]="EXC-DEP-001"
-EXC_EXPIRY[serde_yaml]="2027-03-31"
-EXC_CHAIN[serde_yaml]="rumdl"
-EXC_REASON[serde_yaml]="rumdl v0.3.x（ルート lock 0.3.2 / gpui lock 0.3.4）の非 optional 依存。core は rumdl を default-features=false で宣言済みだが、rumdl 本体が serde_yaml をハード依存するため lock に残存する。rumdl 側の削除には依存更新が必要でスコープ外のため、期限まで明示例外とする。"
-
-EXC_ID["tikv-jemalloc-sys"]="EXC-DEP-002"
-EXC_EXPIRY["tikv-jemalloc-sys"]="2027-03-31"
-EXC_CHAIN["tikv-jemalloc-sys"]="tikv-jemallocator rumdl"
-EXC_REASON["tikv-jemalloc-sys"]="rumdl v0.3.x（ルート lock 0.3.2 / gpui lock 0.3.4）の native target 向け非 optional 依存 tikv-jemallocator 経由（wasm ターゲットでは入らない）。core の rumdl は default-features=false だが rumdl 本体がハード依存するため lock に残存する。依存更新はスコープ外のため期限まで明示例外とする。"
+exc_id() {
+	case "$1" in
+	serde_yaml) echo "EXC-DEP-001" ;;
+	"tikv-jemalloc-sys") echo "EXC-DEP-002" ;;
+	*) return 1 ;;
+	esac
+}
+exc_expiry() {
+	case "$1" in
+	serde_yaml) echo "2027-03-31" ;;
+	"tikv-jemalloc-sys") echo "2027-03-31" ;;
+	*) return 1 ;;
+	esac
+}
+exc_chain() {
+	case "$1" in
+	serde_yaml) echo "rumdl" ;;
+	"tikv-jemalloc-sys") echo "tikv-jemallocator rumdl" ;;
+	*) return 1 ;;
+	esac
+}
+exc_reason() {
+	case "$1" in
+	serde_yaml) echo "rumdl v0.3.x（ルート lock 0.3.2 / gpui lock 0.3.4）の非 optional 依存。core は rumdl を default-features=false で宣言済みだが、rumdl 本体が serde_yaml をハード依存するため lock に残存する。rumdl 側の削除には依存更新が必要でスコープ外のため、期限まで明示例外とする。" ;;
+	"tikv-jemalloc-sys") echo "rumdl v0.3.x（ルート lock 0.3.2 / gpui lock 0.3.4）の native target 向け非 optional 依存 tikv-jemallocator 経由（wasm ターゲットでは入らない）。core の rumdl は default-features=false だが rumdl 本体がハード依存するため lock に残存する。依存更新はスコープ外のため期限まで明示例外とする。" ;;
+	*) return 1 ;;
+	esac
+}
 
 TARGETS=(serde_yaml tikv-jemalloc-sys)
 
@@ -79,7 +96,7 @@ else
 	today="$(date +%F)" || die "現在日付を取得できません"
 fi
 [[ "$today" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "日付形式が不正です: ${today:-<empty>}"
-normalized_today="$(date -d "$today" +%F 2>/dev/null || true)"
+normalized_today="$(date -d "$today" +%F 2>/dev/null || date -j -f "%Y-%m-%d" "$today" +%F 2>/dev/null || true)"
 [[ "$normalized_today" == "$today" ]] || die "実在しない日付です: $today"
 today="$normalized_today"
 
@@ -192,8 +209,8 @@ check_crate() {
 		return 1
 	fi
 
-	id="${EXC_ID[$crate]:-}"
-	expiry="${EXC_EXPIRY[$crate]:-}"
+	id="$(exc_id "$crate" || true)"
+	expiry="$(exc_expiry "$crate" || true)"
 	if [[ -z "$id" || -z "$expiry" ]]; then
 		echo "ERROR: $crate の既知例外定義がありません（fail-closed）" >&2
 		return 1
@@ -203,7 +220,7 @@ check_crate() {
 		return 1
 	fi
 
-	read -r -a hops <<<"${EXC_CHAIN[$crate]:-}"
+	read -r -a hops <<<"$(exc_chain "$crate" || true)"
 	if ((${#hops[@]} == 0)); then
 		echo "ERROR: 既知例外 $id ($crate) の許容経路が定義されていません" >&2
 		return 1
@@ -225,8 +242,8 @@ check_crate() {
 		current="$hop"
 	done
 
-	echo "OK: $crate は既知例外 $id として許容 (expiry=$expiry, chain=${EXC_CHAIN[$crate]})"
-	echo "    理由: ${EXC_REASON[$crate]}"
+	echo "OK: $crate は既知例外 $id として許容 (expiry=$expiry, chain=$(exc_chain "$crate" || true))"
+	echo "    理由: $(exc_reason "$crate" || true)"
 	return 0
 }
 

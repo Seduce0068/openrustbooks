@@ -37,8 +37,11 @@ fi
 
 # .js / .wasm のファイル名を安定順で並べ、その一覧の sha256 先頭 12 桁を使う。
 # 1 件も無い場合は「ビルド前」と判断して失敗させる（fail-closed）。
-mapfile -t assets < <(
-	find "$dist" -maxdepth 1 -type f \( -name '*.js' -o -name '*.wasm' \) -printf '%f\n' | LC_ALL=C sort
+assets=()
+while IFS= read -r _asset; do
+	assets+=("$_asset")
+done < <(
+	find "$dist" -maxdepth 1 -type f \( -name '*.js' -o -name '*.wasm' \) -print | sed 's|.*/||' | LC_ALL=C sort
 )
 if [[ ${#assets[@]} -eq 0 ]]; then
 	echo "ERROR: ハッシュ対象の .js / .wasm が dist にありません: $dist" >&2

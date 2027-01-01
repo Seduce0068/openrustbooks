@@ -144,11 +144,19 @@ check_path() {
 	fi
 
 	# シンボリックリンクと .. を解決し、リポジトリ配下への生成を拒否する。
-	resolved="$(readlink -m "$candidate")" || {
+	resolved="$(python3 - "$candidate" <<'PY'
+import os, sys
+print(os.path.realpath(sys.argv[1]))
+PY
+)" || {
 		echo "ERROR: 配布保持先を正規化できません: $candidate" >&2
 		return 2
 	}
-	root_canon="$(readlink -f "$ROOT_DIR")" || {
+	root_canon="$(python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+print(os.path.realpath(sys.argv[1]))
+PY
+)" || {
 		echo "ERROR: リポジトリルートを正規化できません: $ROOT_DIR" >&2
 		return 2
 	}
