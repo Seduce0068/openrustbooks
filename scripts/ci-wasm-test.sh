@@ -55,7 +55,10 @@ wasm_bindgen_locked_version() {
 	# [[package]] ブロック単位で name / version を追跡し、name がちょうど
 	# "wasm-bindgen" のブロックの version のみを出力する。
 	# wasm-bindgen-futures 等の接頭辞一致はアンカーで拒否する。
-	mapfile -t versions < <(
+	versions=()
+	while IFS= read -r _ver; do
+		versions+=("$_ver")
+	done < <(
 		awk '
 			function emit() {
 				if (is_target && version != "") print version

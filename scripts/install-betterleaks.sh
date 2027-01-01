@@ -13,12 +13,15 @@ DEFAULT_BIN_DIR="/tmp/betterleaks-bin"
 
 # v1.10.1 の公式 checksums.txt から取得した固定 digest（独立 pin）。
 # ダウンロードした checksums.txt との二重照合でサプライチェーンを確認する。
-declare -A PINNED_SHA256=(
-	["betterleaks_1.10.1_linux_x64.tar.gz"]="c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"
-	["betterleaks_1.10.1_linux_arm64.tar.gz"]="62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf"
-	["betterleaks_1.10.1_darwin_x64.tar.gz"]="1ae2e3885d161918d8ad2e911e205e73f0d9ffba52c85b38126586c52d355ef4"
-	["betterleaks_1.10.1_darwin_arm64.tar.gz"]="ca91eb3b006f15478411f235b5e2712fb15cea74f6701ebadc2364efe0af1403"
-)
+pinned_sha256_for() {
+	case "$1" in
+	"betterleaks_1.10.1_linux_x64.tar.gz") echo "c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e" ;;
+	"betterleaks_1.10.1_linux_arm64.tar.gz") echo "62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf" ;;
+	"betterleaks_1.10.1_darwin_x64.tar.gz") echo "1ae2e3885d161918d8ad2e911e205e73f0d9ffba52c85b38126586c52d355ef4" ;;
+	"betterleaks_1.10.1_darwin_arm64.tar.gz") echo "ca91eb3b006f15478411f235b5e2712fb15cea74f6701ebadc2364efe0af1403" ;;
+	*) return 1 ;;
+	esac
+}
 
 log() {
 	printf '%s\n' "$*" >&2
@@ -95,7 +98,7 @@ expected="$(awk -v name="$asset" '$2 == name { print $1; exit }' "$work/checksum
 case "$expected" in
 *[!0-9a-fA-F]*) die "checksums.txt の ${asset} のハッシュに 16 進以外が含まれています" ;;
 esac
-pinned="${PINNED_SHA256[$asset]:-}"
+pinned="$(pinned_sha256_for "$asset" || true)"
 [ -n "$pinned" ] || die "固定 digest がありません: ${asset}"
 [ "$expected" = "$pinned" ] || die "checksums.txt と固定 digest が不一致: release=${expected} pinned=${pinned}"
 if [ "$sha_tool" = "sha256sum" ]; then
