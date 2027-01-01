@@ -12,6 +12,7 @@
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
@@ -36,17 +37,48 @@ fn script_dir() -> PathBuf {
 
 fn is_executable(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(metadata) => metadata.is_file() && (metadata.permissions().mode() & 0o111 != 0),
+        Ok(metadata) => {
+            if !metadata.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                metadata.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
         Err(_) => false,
     }
 }
 
 fn command_exists(name: &str) -> bool {
-    let path = env::var("PATH").unwrap_or_default();
-    path.split(':').any(|dir| {
-        let dir = if dir.is_empty() { "." } else { dir };
-        is_executable(&Path::new(dir).join(name))
-    })
+    let Some(path) = env::var_os("PATH") else {
+        return false;
+    };
+    for dir in env::split_paths(&path) {
+        let base = if dir.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            dir
+        };
+        if is_executable(&base.join(name)) {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            let pathext = env::var("PATHEXT")
+                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+            for ext in pathext.split(';').filter(|e| !e.is_empty()) {
+                if is_executable(&base.join(format!("{name}{ext}"))) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn run_script(script: &Path, args: &[String]) -> std::io::Result<ExitStatus> {
