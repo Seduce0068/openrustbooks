@@ -9,6 +9,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -47,7 +48,19 @@ fn non_empty_env(name: &str) -> Option<OsString> {
 
 fn is_executable(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(metadata) => metadata.is_file() && (metadata.permissions().mode() & 0o111 != 0),
+        Ok(metadata) => {
+            if !metadata.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                metadata.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
         Err(_) => false,
     }
 }
