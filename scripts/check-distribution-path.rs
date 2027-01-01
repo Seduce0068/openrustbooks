@@ -19,6 +19,7 @@
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
@@ -42,8 +43,15 @@ fn script_dir() -> PathBuf {
 }
 
 fn default_dist_root() -> String {
-    let home = env::var("HOME").unwrap_or_default();
-    format!("{}/.local/share/openrustbooks-verified", home)
+    let home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join(".local")
+        .join("share")
+        .join("openrustbooks-verified")
+        .to_string_lossy()
+        .into_owned()
 }
 
 // tools/verify-web-reader.rs と include 先 .rs の Checker::new(N) を抽出する。
@@ -274,7 +282,7 @@ fn check_path(candidate: &str, root_dir: &Path) -> Result<PathBuf, (i32, String)
     if candidate.is_empty() {
         return Err((2, "ERROR: 配布保持先が空です".to_string()));
     }
-    if !candidate.starts_with('/') {
+    if !Path::new(candidate).is_absolute() {
         return Err((
             2,
             format!(
@@ -587,14 +595,17 @@ fn self_test(root_dir: &Path, expected: i128) -> bool {
         Some(tmp) => tmp,
         None => return false,
     };
-    let inside = tmp.join("inside");
-    if symlink(root_dir, &inside).is_err() {
-        let _ = fs::remove_dir_all(&tmp);
-        return false;
-    }
-    if !expect_path_reject(&inside.to_string_lossy(), root_dir) {
-        let _ = fs::remove_dir_all(&tmp);
-        return false;
+    #[cfg(unix)]
+    {
+        let inside = tmp.join("inside");
+        if symlink(root_dir, &inside).is_err() {
+            let _ = fs::remove_dir_all(&tmp);
+            return false;
+        }
+        if !expect_path_reject(&inside.to_string_lossy(), root_dir) {
+            let _ = fs::remove_dir_all(&tmp);
+            return false;
+        }
     }
     // repo 外の一時ディレクトリ自体は受け入れられる（正の制御）。
     if check_path(&tmp.to_string_lossy(), root_dir).is_err() {
