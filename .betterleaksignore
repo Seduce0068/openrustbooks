@@ -7,3 +7,11 @@
 # 現在は .betterleaks.toml の「EXC-BL-001/002」節（path + match 完全一致 filter）で
 # 明示的に除外している（行番号・コミットハッシュに依存しない）。有効期限 2027-03-31。
 # 対象ファイル: core/src/ai_markdown/client.rs（行番号は ignore に使わない）。
+
+# Synthetic credential-shaped fixtures in tests/betterleaks config (no real secrets).
+# Fingerprints baselined for full-history scan.
+30bc1de23f6479eb71f5937220018ea141522f2f:core/src/ai_markdown/client/tests/url_and_factory.rs:generic-credential-uri:49
+30bc1de23f6479eb71f5937220018ea141522f2f:core/src/ai_markdown/client/tests/url_and_factory.rs:generic-credential-uri:61
+c9f4bf1c334b9c4a311d843369df37900d69db41:.betterleaks.toml:generic-credential-uri:75
+c7f184522bb3673a66a763af210c8dbc57990c4a:core/src/ai_markdown/client.rs:generic-credential-uri:515
+c7f184522bb3673a66a763af210c8dbc57990c4a:core/src/ai_markdown/client.rs:generic-credential-uri:528
